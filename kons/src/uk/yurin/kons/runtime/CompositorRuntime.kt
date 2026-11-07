@@ -1,0 +1,272 @@
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
+package uk.yurin.kons.runtime
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.unit.IntSize
+import java.lang.foreign.MemorySegment
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.jetbrains.skia.Canvas
+import uk.yurin.kons.input.SeatInputRouter
+import uk.yurin.kons.window.*
+import uk.yurin.skiko.wlroots.WlrootsGraphics
+import uk.yurin.wlroots.NativeRect
+import uk.yurin.wlroots.WlrootsBackend
+import uk.yurin.wlroots.WlrootsEvents
+import uk.yurin.wlroots.WlrootsOutput
+import uk.yurin.wlroots.WlrootsInputDevice
+import uk.yurin.wlroots.WlrootsToplevel
+import uk.yurin.wlroots.ToplevelConfigure
+
+/** Runs the compositor on the calling thread. Layout is supplied entirely by [content]. */
+fun runCompose(content: @Composable () -> Unit) {
+    val runtime = CompositorRuntime(content)
+    try {
+        runtime.run()
+    } finally {
+        runtime.close()
+    }
+    runtime.backend.failure?.let { throw IllegalStateException("Compositor terminated after a native/rendering failure", it) }
+}
+
+internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvents, ComposeHostCallbacks, AutoCloseable {
+    override val backend = WlrootsBackend(this)
+    internal var focusedWindow: NativeWindow? = null
+    /** WM key bindings consulted by the keyboard adapter before Compose. */
+    internal val keyBindings = KeyBindings()
+    lateinit var registry: WindowRegistry
+        private set
+    lateinit var input: SeatInputRouter
+        private set
+    lateinit var host: ComposeSceneHost
+        private set
+    override lateinit var graphics: WlrootsGraphics
+        private set
+    private lateinit var dragIcon: DragIconRenderer
+    private val configurations = LinkedHashSet<NativeWindow>()
+    private val terminated = CountDownLatch(1)
+    private var closed = false
+    private var pointerFocusTransitions = 0
+    private val shutdown = Thread({
+        backend.requestStop()
+        terminated.await(5, TimeUnit.SECONDS)
+    }, "kons-shutdown")
+
+    init {
+        try {
+            registry = WindowRegistry(this)
+            input = SeatInputRouter(this)
+            host = ComposeSceneHost(this)
+            graphics = WlrootsGraphics(backend, host) { output, time ->
+                registry.sendFrameDone(output, time)
+                if (::dragIcon.isInitialized) dragIcon.framePresented(output, time)
+            }
+            // The drag icon is WM policy and needs both the seat router and the
+            // graphics service; construct it only after both exist.
+            dragIcon = DragIconRenderer(this)
+            // Skia graphics are runtime-owned; seed any outputs already
+            // published by the native backend.
+            for (output in backend.outputs.value) graphics.outputAdded(output)
+            graphics.desktopChanged(backend.desktopBounds)
+            input.setScene(host.scene)
+            input.onDragIconChanged = ::invalidate
+            host.setContent {
+                CompositionLocalProvider(
+                    LocalWindows provides registry.windowSlots,
+                    LocalKeyBindings provides keyBindings,
+                ) {
+                    content()
+                }
+            }
+        } catch (failure: Throwable) {
+            close()
+            throw failure
+        }
+    }
+
+    fun run() {
+        Runtime.getRuntime().addShutdownHook(shutdown)
+        try {
+            backend.start()
+            backend.run()
+        } finally {
+            try {
+                Runtime.getRuntime().removeShutdownHook(shutdown)
+            } catch (_: IllegalStateException) {
+                // JVM shutdown is already executing this hook.
+            }
+        }
+    }
+
+    override fun invalidate() {
+        if (closed) return
+        if (::graphics.isInitialized) graphics.contentChanged()
+        backend.invalidateOutputs()
+    }
+
+    override fun afterLayout() {
+        flushConfigurations()
+    }
+
+    override fun rootModifier(): Modifier = input.rootInputModifier()
+
+    override fun drawOverlay(canvas: Canvas, frameTimeNanos: Long) {
+        if (closed || !::dragIcon.isInitialized) return
+        dragIcon.draw(canvas, frameTimeNanos)
+    }
+
+    /**
+     * Marks a Compose focus transaction as pointer-driven. Native focus is
+     * changed by [SeatInputRouter] after the pointer dispatch, so focus
+     * callbacks triggered inside [requestComposeFocus] must not steal or
+     * clear native keyboard focus (and its held-key bookkeeping).
+     */
+    fun beginPointerFocusTransition() {
+        pointerFocusTransitions++
+    }
+
+    fun endPointerFocusTransition() {
+        if (pointerFocusTransitions > 0) pointerFocusTransitions--
+    }
+
+    val inPointerFocusTransition: Boolean get() = pointerFocusTransitions > 0
+
+    /**
+     * Requests Compose focus for a window presentation. Pointer-driven
+     * requests suppress the `onFocusChanged` native-focus synchronisation:
+     * the router moves native keyboard focus after the pointer dispatch, and
+     * clearing it in the middle would drop the transfer of held keys.
+     * Returns whether the request was accepted by an attached focus target.
+     */
+    fun requestComposeFocus(requester: FocusRequester, suppressNativeFocusSync: Boolean): Boolean {
+        if (suppressNativeFocusSync) beginPointerFocusTransition()
+        return try {
+            requester.requestFocus()
+        } catch (_: IllegalStateException) {
+            // The focus target is not attached yet.
+            false
+        } finally {
+            if (suppressNativeFocusSync) endPointerFocusTransition()
+        }
+    }
+
+    fun attachPresentation(window: NativeWindow, presentation: WindowPresentation) {
+        backend.assertThread()
+        check(window.isAlive) { "Window ${window.id} has been destroyed" }
+        check(window.presentation == null || window.presentation === presentation) {
+            "Window ${window.id} is already presented by another Compose node"
+        }
+        window.presentation = presentation
+        invalidate()
+    }
+
+    fun detachPresentation(window: NativeWindow, presentation: WindowPresentation) {
+        backend.assertThread()
+        if (window.presentation !== presentation) return
+        unplacePresentation(window, presentation)
+        window.presentation = null
+        for (surface in window.surfaces) graphics.forgetSurface(surface.handle)
+        invalidate()
+    }
+
+    /**
+     * Clears one presentation's placement after it left layout.
+     *
+     * The identity check first is what makes stale `onUnplaced`/global
+     * callbacks and a late detach harmless: they must never clear a newer
+     * presentation's coordinates, pending configure or focus.
+     */
+    fun unplacePresentation(window: NativeWindow, presentation: WindowPresentation) {
+        backend.assertThread()
+        if (window.presentation !== presentation) return
+        presentation.clearPlacement()
+        window.desiredSize = null
+        configurations.remove(window)
+        input.forgetWindow(window)
+    }
+
+    fun updatePresentation(
+        window: NativeWindow,
+        presentation: WindowPresentation,
+        size: IntSize,
+        configuration: WindowConfiguration,
+    ) {
+        backend.assertThread()
+        if (!window.isAlive || !window.isMapped) return
+        if (window.presentation !== presentation) return
+        if (!presentation.isPlaced) return
+        if (size.width <= 0 || size.height <= 0) return
+        presentation.size = size
+        window.desiredSize = size
+        window.desiredConfiguration = configuration
+        configurations.add(window)
+    }
+
+    fun flushConfigurations() {
+        backend.assertThread()
+        val iterator = configurations.iterator()
+        while (iterator.hasNext()) {
+            val window = iterator.next()
+            iterator.remove()
+            if (!window.isAlive || !window.isMapped) continue
+            val presentation = window.presentation ?: continue
+            if (!presentation.isPlaced) continue
+            val size = window.desiredSize ?: continue
+            if (size.width <= 0 || size.height <= 0) continue
+            val configuration = window.desiredConfiguration
+            window.toplevel.configure(
+                ToplevelConfigure(
+                    size = size.toNativeSize(),
+                    maximized = configuration.maximized,
+                    fullscreen = configuration.fullscreen,
+                    resizing = configuration.resizing,
+                    tiled = configuration.tiled,
+                ),
+            )
+        }
+    }
+
+    override fun outputAdded(output: WlrootsOutput) {
+        graphics.outputAdded(output)
+    }
+
+    override fun outputRemoved(output: WlrootsOutput) {
+        graphics.outputRemoved(output)
+    }
+
+    override fun outputLayoutChanged(bounds: NativeRect) {
+        graphics.desktopChanged(bounds)
+        host.resize(IntSize(bounds.width.coerceAtLeast(0), bounds.height.coerceAtLeast(0)))
+    }
+
+    override fun outputFrame(output: WlrootsOutput) {
+        graphics.frame(output)
+    }
+
+    override fun newInput(device: WlrootsInputDevice) = input.addDevice(device)
+    override fun newToplevel(toplevel: WlrootsToplevel) = registry.newToplevel(toplevel)
+    override fun newPopup(popup: MemorySegment) = registry.newPopup(popup)
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        fun release(block: () -> Unit) {
+            try { block() } catch (failure: Throwable) { backend.requestStop(failure) }
+        }
+        try {
+            release { backend.destroyClients() }
+            if (::registry.isInitialized) release { registry.close() }
+            if (::input.isInitialized) release { input.close() }
+            if (::dragIcon.isInitialized) release { dragIcon.close() }
+            if (::host.isInitialized) release { host.close() }
+            if (::graphics.isInitialized) release { graphics.close() }
+            release { backend.close() }
+        } finally {
+            terminated.countDown()
+        }
+    }
+}

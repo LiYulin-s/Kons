@@ -1,0 +1,18 @@
+*.iml
+.gradle/
+.kotlin
+build/
+# Downloaded by :skiko on first build (pinned, SHA-256 verified); never source.
+skiko/dependencies/
+# IDE local state; the committed .idea project files stay tracked.
+.idea/workspace.xml
+.idea/shelf/
+.DS_Store
+captures
+*.hprof
+**/module.xcodeproj/*
+!**/module.xcodeproj/project.pbxproj
+!**/module.xcodeproj/xcshareddata/
+!**/module.xcodeproj/project.xcworkspace/
+**/xcshareddata/WorkspaceSettings.xcsettings
+xcuserdata

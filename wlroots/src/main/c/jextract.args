@@ -1,0 +1,871 @@
+# Exact system libraries loaded by the generated WlrootsNative class. These
+# are passed through jextract's arg-file support so the generated code keeps
+# using SymbolLookup.libraryLookup with the same sonames as the ABI target.
+-l :libwlroots-0.21.so
+-l :libwayland-server.so.0
+-l :libxkbcommon.so.0
+-l :libEGL.so.1
+-l :libGLESv2.so.2
+-l :libpixman-1.so.0
+-l :libc.so.6
+--include-typedef EGLAttrib                                       # header: /usr/include/EGL/egl.h
+--include-typedef EGLBoolean                                      # header: /usr/include/EGL/egl.h
+--include-typedef EGLClientBuffer                                 # header: /usr/include/EGL/egl.h
+--include-typedef EGLConfig                                       # header: /usr/include/EGL/egl.h
+--include-typedef EGLContext                                      # header: /usr/include/EGL/egl.h
+--include-typedef EGLDisplay                                      # header: /usr/include/EGL/egl.h
+--include-typedef EGLImage                                        # header: /usr/include/EGL/egl.h
+--include-typedef EGLSurface                                      # header: /usr/include/EGL/egl.h
+--include-typedef EGLSync                                         # header: /usr/include/EGL/egl.h
+--include-typedef EGLTime                                         # header: /usr/include/EGL/egl.h
+--include-typedef EGLenum                                         # header: /usr/include/EGL/egl.h
+--include-struct EGLClientPixmapHI                                    # header: /usr/include/EGL/eglext.h
+--include-struct wl_buffer                                            # header: /usr/include/EGL/eglext.h
+--include-struct wl_display                                           # header: /usr/include/EGL/eglext.h
+--include-typedef EGLAttribKHR                                        # header: /usr/include/EGL/eglext.h
+--include-typedef EGLDEBUGPROCKHR                                     # header: /usr/include/EGL/eglext.h
+--include-typedef EGLDeviceEXT                                        # header: /usr/include/EGL/eglext.h
+--include-typedef EGLGetBlobFuncANDROID                               # header: /usr/include/EGL/eglext.h
+--include-typedef EGLImageKHR                                         # header: /usr/include/EGL/eglext.h
+--include-typedef EGLLabelKHR                                         # header: /usr/include/EGL/eglext.h
+--include-typedef EGLNativeFileDescriptorKHR                          # header: /usr/include/EGL/eglext.h
+--include-typedef EGLObjectKHR                                        # header: /usr/include/EGL/eglext.h
+--include-typedef EGLOutputLayerEXT                                   # header: /usr/include/EGL/eglext.h
+--include-typedef EGLOutputPortEXT                                    # header: /usr/include/EGL/eglext.h
+--include-typedef EGLSetBlobFuncANDROID                               # header: /usr/include/EGL/eglext.h
+--include-typedef EGLStreamKHR                                        # header: /usr/include/EGL/eglext.h
+--include-typedef EGLSyncKHR                                          # header: /usr/include/EGL/eglext.h
+--include-typedef EGLSyncNV                                           # header: /usr/include/EGL/eglext.h
+--include-typedef EGLTimeKHR                                          # header: /usr/include/EGL/eglext.h
+--include-typedef EGLTimeNV                                           # header: /usr/include/EGL/eglext.h
+--include-typedef EGLnsecsANDROID                                     # header: /usr/include/EGL/eglext.h
+--include-typedef EGLsizeiANDROID                                     # header: /usr/include/EGL/eglext.h
+--include-typedef EGLuint64KHR                                        # header: /usr/include/EGL/eglext.h
+--include-typedef EGLuint64NV                                         # header: /usr/include/EGL/eglext.h
+--include-typedef EGLNativeDisplayType  # header: /usr/include/EGL/eglplatform.h
+--include-typedef EGLNativePixmapType   # header: /usr/include/EGL/eglplatform.h
+--include-typedef EGLNativeWindowType   # header: /usr/include/EGL/eglplatform.h
+--include-typedef EGLint                # header: /usr/include/EGL/eglplatform.h
+--include-struct __GLsync                                          # header: /usr/include/GLES2/gl2.h
+--include-typedef GLbitfield                                       # header: /usr/include/GLES2/gl2.h
+--include-typedef GLboolean                                        # header: /usr/include/GLES2/gl2.h
+--include-typedef GLbyte                                           # header: /usr/include/GLES2/gl2.h
+--include-typedef GLchar                                           # header: /usr/include/GLES2/gl2.h
+--include-typedef GLclampf                                         # header: /usr/include/GLES2/gl2.h
+--include-typedef GLenum                                           # header: /usr/include/GLES2/gl2.h
+--include-typedef GLfixed                                          # header: /usr/include/GLES2/gl2.h
+--include-typedef GLfloat                                          # header: /usr/include/GLES2/gl2.h
+--include-typedef GLint                                            # header: /usr/include/GLES2/gl2.h
+--include-typedef GLint64                                          # header: /usr/include/GLES2/gl2.h
+--include-typedef GLintptr                                         # header: /usr/include/GLES2/gl2.h
+--include-typedef GLshort                                          # header: /usr/include/GLES2/gl2.h
+--include-typedef GLsizei                                          # header: /usr/include/GLES2/gl2.h
+--include-typedef GLsizeiptr                                       # header: /usr/include/GLES2/gl2.h
+--include-typedef GLsync                                           # header: /usr/include/GLES2/gl2.h
+--include-typedef GLubyte                                          # header: /usr/include/GLES2/gl2.h
+--include-typedef GLuint                                           # header: /usr/include/GLES2/gl2.h
+--include-typedef GLuint64                                         # header: /usr/include/GLES2/gl2.h
+--include-typedef GLushort                                         # header: /usr/include/GLES2/gl2.h
+--include-typedef GLvoid                                           # header: /usr/include/GLES2/gl2.h
+--include-typedef GLDEBUGPROCKHR                                                              # header: /usr/include/GLES2/gl2ext.h
+--include-typedef GLVULKANPROCNV                                                              # header: /usr/include/GLES2/gl2ext.h
+--include-typedef GLdouble                                                                    # header: /usr/include/GLES2/gl2ext.h
+--include-typedef GLeglClientBufferEXT                                                        # header: /usr/include/GLES2/gl2ext.h
+--include-typedef GLeglImageOES                                                               # header: /usr/include/GLES2/gl2ext.h
+--include-typedef GLint64EXT                                                                  # header: /usr/include/GLES2/gl2ext.h
+--include-typedef GLuint64EXT                                                                 # header: /usr/include/GLES2/gl2ext.h
+--include-union pixman_image                                  # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_box16                                 # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_box32                                 # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_box64f                                # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_color                                 # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_edge                                  # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_f_transform                           # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_f_vector                              # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_glyph_cache_t                         # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_gradient_stop                         # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_indexed                               # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_line_fixed                            # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_point_fixed                           # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_rectangle16                           # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_rectangle32                           # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_rectangle64f                          # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_region16                              # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_region16_data                         # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_region32                              # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_region32_data                         # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_region64f                             # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_region64f_data                        # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_span_fix                              # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_transform                             # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_trap                                  # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_trapezoid                             # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_triangle                              # header: /usr/include/pixman-1/pixman.h
+--include-struct pixman_vector                                # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_bool_t                               # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_box16_t                              # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_box32_t                              # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_box64f_t                             # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_color_t                              # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_dither_t                             # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_edge_t                               # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_f_transform_t                        # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_f_vector_t                           # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_filter_t                             # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_fixed_16_16_t                        # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_fixed_1_16_t                         # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_fixed_1_31_t                         # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_fixed_32_32_t                        # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_fixed_48_16_t                        # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_fixed_t                              # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_format_code_t                        # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_glyph_t                              # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_gradient_stop_t                      # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_image_destroy_func_t                 # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_image_t                              # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_index_type                           # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_indexed_t                            # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_kernel_t                             # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_line_fixed_t                         # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_op_t                                 # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_point_fixed_t                        # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_read_memory_func_t                   # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_rectangle16_t                        # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_rectangle32_t                        # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_rectangle64f_t                       # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_region16_data_t                      # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_region16_t                           # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_region32_data_t                      # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_region32_t                           # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_region64f_data_t                     # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_region64f_t                          # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_region_overlap_t                     # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_repeat_t                             # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_span_fix_t                           # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_transform_t                          # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_trap_t                               # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_trapezoid_t                          # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_triangle_t                           # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_vector_t                             # header: /usr/include/pixman-1/pixman.h
+--include-typedef pixman_write_memory_func_t                  # header: /usr/include/pixman-1/pixman.h
+--include-struct wl_client                                     # header: /usr/include/wayland-server-core.h
+--include-struct wl_display                                    # header: /usr/include/wayland-server-core.h
+--include-struct wl_event_loop                                 # header: /usr/include/wayland-server-core.h
+--include-struct wl_event_source                               # header: /usr/include/wayland-server-core.h
+--include-struct wl_global                                     # header: /usr/include/wayland-server-core.h
+--include-struct wl_listener                                   # header: /usr/include/wayland-server-core.h
+--include-struct wl_protocol_logger                            # header: /usr/include/wayland-server-core.h
+--include-struct wl_protocol_logger_message                    # header: /usr/include/wayland-server-core.h
+--include-struct wl_shm_buffer                                 # header: /usr/include/wayland-server-core.h
+--include-struct wl_shm_pool                                   # header: /usr/include/wayland-server-core.h
+--include-struct wl_signal                                     # header: /usr/include/wayland-server-core.h
+--include-typedef wl_client_for_each_resource_iterator_func_t  # header: /usr/include/wayland-server-core.h
+--include-typedef wl_display_global_filter_func_t              # header: /usr/include/wayland-server-core.h
+--include-typedef wl_event_loop_fd_func_t                      # header: /usr/include/wayland-server-core.h
+--include-typedef wl_event_loop_idle_func_t                    # header: /usr/include/wayland-server-core.h
+--include-typedef wl_event_loop_signal_func_t                  # header: /usr/include/wayland-server-core.h
+--include-typedef wl_event_loop_timer_func_t                   # header: /usr/include/wayland-server-core.h
+--include-typedef wl_global_bind_func_t                        # header: /usr/include/wayland-server-core.h
+--include-typedef wl_global_withdrawn_func_t                   # header: /usr/include/wayland-server-core.h
+--include-typedef wl_notify_func_t                             # header: /usr/include/wayland-server-core.h
+--include-typedef wl_protocol_logger_func_t                    # header: /usr/include/wayland-server-core.h
+--include-typedef wl_resource_destroy_func_t                   # header: /usr/include/wayland-server-core.h
+--include-typedef wl_user_data_destroy_func_t                  # header: /usr/include/wayland-server-core.h
+--include-struct wl_buffer                                                 # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_callback                                               # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_client                                                 # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_compositor                                             # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_data_device                                            # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_data_device_interface                                  # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_data_device_manager                                    # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_data_device_manager_interface                          # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_data_offer                                             # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_data_source                                            # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_display                                                # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_fixes                                                  # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_keyboard                                               # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_output                                                 # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_output_interface                                       # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_pointer                                                # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_pointer_interface                                      # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_region                                                 # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_registry                                               # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_registry_interface                                     # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_seat                                                   # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_shell                                                  # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_shell_interface                                        # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_shell_surface                                          # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_shell_surface_interface                                # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_shm                                                    # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_shm_pool                                               # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_shm_pool_interface                                     # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_subcompositor                                          # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_subcompositor_interface                                # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_subsurface                                             # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_subsurface_interface                                   # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_surface                                                # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_surface_interface                                      # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_touch                                                  # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_touch_interface                                        # header: /usr/include/wayland-server-protocol.h
+--include-struct wl_object                  # header: /usr/include/wayland-server.h
+--include-struct wl_resource                # header: /usr/include/wayland-server.h
+--include-union wl_argument             # header: /usr/include/wayland-util.h
+--include-struct wl_array               # header: /usr/include/wayland-util.h
+--include-struct wl_interface           # header: /usr/include/wayland-util.h
+--include-struct wl_list                # header: /usr/include/wayland-util.h
+--include-struct wl_message             # header: /usr/include/wayland-util.h
+--include-typedef wl_dispatcher_func_t  # header: /usr/include/wayland-util.h
+--include-typedef wl_fixed_t            # header: /usr/include/wayland-util.h
+--include-typedef wl_log_func_t         # header: /usr/include/wayland-util.h
+--include-struct wlr_backend                # header: /usr/include/wlroots-0.21/wlr/backend.h
+--include-struct wlr_backend_impl           # header: /usr/include/wlroots-0.21/wlr/backend.h
+--include-struct wlr_backend_output_state   # header: /usr/include/wlroots-0.21/wlr/backend.h
+--include-struct wlr_session                # header: /usr/include/wlroots-0.21/wlr/backend.h
+--include-struct wlr_allocator                 # header: /usr/include/wlroots-0.21/wlr/render/allocator.h
+--include-struct wlr_allocator_interface       # header: /usr/include/wlroots-0.21/wlr/render/allocator.h
+--include-struct wlr_color_cie1931_xy                                  # header: /usr/include/wlroots-0.21/wlr/render/color.h
+--include-struct wlr_color_luminances                                  # header: /usr/include/wlroots-0.21/wlr/render/color.h
+--include-struct wlr_color_primaries                                   # header: /usr/include/wlroots-0.21/wlr/render/color.h
+--include-struct wlr_color_transform                                   # header: /usr/include/wlroots-0.21/wlr/render/color.h
+--include-struct wlr_dmabuf_attributes          # header: /usr/include/wlroots-0.21/wlr/render/dmabuf.h
+--include-struct wlr_drm_format                 # header: /usr/include/wlroots-0.21/wlr/render/drm_format_set.h
+--include-struct wlr_drm_format_set             # header: /usr/include/wlroots-0.21/wlr/render/drm_format_set.h
+--include-struct wlr_egl                       # header: /usr/include/wlroots-0.21/wlr/render/egl.h
+--include-struct wlr_egl                                 # header: /usr/include/wlroots-0.21/wlr/render/gles2.h
+--include-struct wlr_gles2_texture_attribs               # header: /usr/include/wlroots-0.21/wlr/render/gles2.h
+--include-struct wlr_buffer_pass_options               # header: /usr/include/wlroots-0.21/wlr/render/pass.h
+--include-struct wlr_render_color                      # header: /usr/include/wlroots-0.21/wlr/render/pass.h
+--include-struct wlr_render_pass                       # header: /usr/include/wlroots-0.21/wlr/render/pass.h
+--include-struct wlr_render_rect_options               # header: /usr/include/wlroots-0.21/wlr/render/pass.h
+--include-struct wlr_render_texture_options            # header: /usr/include/wlroots-0.21/wlr/render/pass.h
+--include-struct wlr_render_timer                      # header: /usr/include/wlroots-0.21/wlr/render/pass.h
+--include-struct wlr_swapchain              # header: /usr/include/wlroots-0.21/wlr/render/swapchain.h
+--include-struct wlr_swapchain_slot         # header: /usr/include/wlroots-0.21/wlr/render/swapchain.h
+--include-struct wlr_renderer                       # header: /usr/include/wlroots-0.21/wlr/render/wlr_renderer.h
+--include-struct wlr_renderer_impl                  # header: /usr/include/wlroots-0.21/wlr/render/wlr_renderer.h
+--include-struct wlr_texture                         # header: /usr/include/wlroots-0.21/wlr/render/wlr_texture.h
+--include-struct wlr_texture_impl                    # header: /usr/include/wlroots-0.21/wlr/render/wlr_texture.h
+--include-struct wlr_texture_read_pixels_options     # header: /usr/include/wlroots-0.21/wlr/render/wlr_texture.h
+--include-struct wlr_buffer                                   # header: /usr/include/wlroots-0.21/wlr/types/wlr_buffer.h
+--include-struct wlr_client_buffer                            # header: /usr/include/wlroots-0.21/wlr/types/wlr_buffer.h
+--include-struct wlr_shm_attributes                           # header: /usr/include/wlroots-0.21/wlr/types/wlr_buffer.h
+--include-struct wlr_single_pixel_buffer_v1                   # header: /usr/include/wlroots-0.21/wlr/types/wlr_buffer.h
+--include-struct wlr_compositor                               # header: /usr/include/wlroots-0.21/wlr/types/wlr_compositor.h
+--include-struct wlr_surface                                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_compositor.h
+--include-struct wlr_surface_output                           # header: /usr/include/wlroots-0.21/wlr/types/wlr_compositor.h
+--include-struct wlr_surface_role                             # header: /usr/include/wlroots-0.21/wlr/types/wlr_compositor.h
+--include-struct wlr_surface_state                            # header: /usr/include/wlroots-0.21/wlr/types/wlr_compositor.h
+--include-struct wlr_surface_synced                           # header: /usr/include/wlroots-0.21/wlr/types/wlr_compositor.h
+--include-struct wlr_surface_synced_impl                      # header: /usr/include/wlroots-0.21/wlr/types/wlr_compositor.h
+--include-typedef wlr_surface_iterator_func_t                 # header: /usr/include/wlroots-0.21/wlr/types/wlr_compositor.h
+--include-struct wlr_cursor                             # header: /usr/include/wlroots-0.21/wlr/types/wlr_cursor.h
+--include-struct wlr_cursor_state                       # header: /usr/include/wlroots-0.21/wlr/types/wlr_cursor.h
+--include-struct wlr_data_device_manager          # header: /usr/include/wlroots-0.21/wlr/types/wlr_data_device.h
+--include-struct wlr_data_offer                   # header: /usr/include/wlroots-0.21/wlr/types/wlr_data_device.h
+--include-struct wlr_data_source                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_data_device.h
+--include-struct wlr_data_source_impl             # header: /usr/include/wlroots-0.21/wlr/types/wlr_data_device.h
+--include-struct wlr_drag                         # header: /usr/include/wlroots-0.21/wlr/types/wlr_data_device.h
+--include-struct wlr_drag_drop_event              # header: /usr/include/wlroots-0.21/wlr/types/wlr_data_device.h
+--include-struct wlr_drag_icon                    # header: /usr/include/wlroots-0.21/wlr/types/wlr_data_device.h
+--include-struct wlr_drag_motion_event            # header: /usr/include/wlroots-0.21/wlr/types/wlr_data_device.h
+--include-struct wlr_input_device              # header: /usr/include/wlroots-0.21/wlr/types/wlr_input_device.h
+--include-struct wlr_keyboard                            # header: /usr/include/wlroots-0.21/wlr/types/wlr_keyboard.h
+--include-struct wlr_keyboard_impl                       # header: /usr/include/wlroots-0.21/wlr/types/wlr_keyboard.h
+--include-struct wlr_keyboard_key_event                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_keyboard.h
+--include-struct wlr_keyboard_modifiers                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_keyboard.h
+--include-struct wlr_output                                       # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_cursor                                # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_event_bind                            # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_event_commit                          # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_event_damage                          # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_event_precommit                       # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_event_present                         # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_event_request_state                   # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_image_description                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_impl                                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_mode                                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_state                                 # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_render_pass                                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_output.h
+--include-struct wlr_output_layout                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_output_layout.h
+--include-struct wlr_output_layout_output              # header: /usr/include/wlroots-0.21/wlr/types/wlr_output_layout.h
+--include-struct wlr_pointer                         # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_axis_event              # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_button_event            # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_hold_begin_event        # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_hold_end_event          # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_impl                    # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_motion_absolute_event   # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_motion_event            # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_pinch_begin_event       # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_pinch_end_event         # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_pinch_update_event      # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_swipe_begin_event       # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_swipe_end_event         # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_pointer_swipe_update_event      # header: /usr/include/wlroots-0.21/wlr/types/wlr_pointer.h
+--include-struct wlr_keyboard_grab_interface                    # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_pointer_grab_interface                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_primary_selection_source                   # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat                                       # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_client                                # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_keyboard_focus_change_event           # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_keyboard_grab                         # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_keyboard_state                        # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_pointer_button                        # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_pointer_focus_change_event            # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_pointer_grab                          # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_pointer_request_set_cursor_event      # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_pointer_state                         # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_request_set_primary_selection_event   # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_request_set_selection_event           # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_request_start_drag_event              # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_touch_grab                            # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_seat_touch_state                           # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_serial_range                               # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_serial_ringset                             # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_touch_grab_interface                       # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_touch_point                                # header: /usr/include/wlroots-0.21/wlr/types/wlr_seat.h
+--include-struct wlr_subcompositor                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_subcompositor.h
+--include-struct wlr_subsurface                        # header: /usr/include/wlroots-0.21/wlr/types/wlr_subcompositor.h
+--include-struct wlr_subsurface_parent_state           # header: /usr/include/wlroots-0.21/wlr/types/wlr_subcompositor.h
+--include-struct wlr_touch                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
+--include-struct wlr_touch_cancel_event        # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
+--include-struct wlr_touch_down_event          # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
+--include-struct wlr_touch_impl                # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
+--include-struct wlr_touch_motion_event        # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
+--include-struct wlr_touch_up_event            # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
+--include-struct wlr_viewporter          # header: /usr/include/wlroots-0.21/wlr/types/wlr_viewporter.h
+--include-struct wlr_xcursor_manager               # header: /usr/include/wlroots-0.21/wlr/types/wlr_xcursor_manager.h
+--include-struct wlr_xcursor_manager_theme         # header: /usr/include/wlroots-0.21/wlr/types/wlr_xcursor_manager.h
+--include-struct wlr_xdg_decoration_manager_v1                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_decoration_v1.h
+--include-struct wlr_xdg_toplevel_decoration_v1                    # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_decoration_v1.h
+--include-struct wlr_xdg_toplevel_decoration_v1_configure          # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_decoration_v1.h
+--include-struct wlr_xdg_toplevel_decoration_v1_state              # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_decoration_v1.h
+--include-struct wlr_xdg_client                                 # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_popup                                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_popup_configure                        # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_popup_grab                             # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_popup_state                            # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_positioner                             # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_positioner_rules                       # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_shell                                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_surface                                # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_surface_configure                      # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_surface_state                          # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_toplevel                               # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_toplevel_configure                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_toplevel_move_event                    # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_toplevel_requested                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_toplevel_resize_event                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_toplevel_show_window_menu_event        # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_xdg_toplevel_state                         # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
+--include-struct wlr_addon              # header: /usr/include/wlroots-0.21/wlr/util/addon.h
+--include-struct wlr_addon_interface    # header: /usr/include/wlroots-0.21/wlr/util/addon.h
+--include-struct wlr_addon_set          # header: /usr/include/wlroots-0.21/wlr/util/addon.h
+--include-struct wlr_box                  # header: /usr/include/wlroots-0.21/wlr/util/box.h
+--include-struct wlr_fbox                 # header: /usr/include/wlroots-0.21/wlr/util/box.h
+--include-struct wlr_xcursor                    # header: /usr/include/wlroots-0.21/wlr/xcursor.h
+--include-struct wlr_xcursor_image              # header: /usr/include/wlroots-0.21/wlr/xcursor.h
+--include-struct wlr_xcursor_theme              # header: /usr/include/wlroots-0.21/wlr/xcursor.h
+--include-struct xkb_component_names                       # header: /usr/include/xkbcommon/xkbcommon.h
+--include-struct xkb_context                               # header: /usr/include/xkbcommon/xkbcommon.h
+--include-struct xkb_keymap                                # header: /usr/include/xkbcommon/xkbcommon.h
+--include-struct xkb_rmlvo_builder                         # header: /usr/include/xkbcommon/xkbcommon.h
+--include-struct xkb_rule_names                            # header: /usr/include/xkbcommon/xkbcommon.h
+--include-struct xkb_state                                 # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_keycode_t                            # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_keymap_key_iter_t                    # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_keysym_t                             # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_layout_index_t                       # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_layout_mask_t                        # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_led_index_t                          # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_led_mask_t                           # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_level_index_t                        # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_mod_index_t                          # header: /usr/include/xkbcommon/xkbcommon.h
+--include-typedef xkb_mod_mask_t                           # header: /usr/include/xkbcommon/xkbcommon.h
+--include-struct timespec
+--include-constant DRM_FORMAT_ARGB8888
+--include-constant DRM_FORMAT_MOD_INVALID
+--include-constant DRM_FORMAT_MOD_LINEAR
+--include-constant DRM_FORMAT_XRGB8888
+--include-constant EGL_CONDITION_SATISFIED
+--include-constant EGL_CONDITION_SATISFIED_KHR
+--include-constant EGL_CONTEXT_LOST
+--include-constant EGL_DRAW
+--include-constant EGL_READ
+--include-constant EGL_TRUE
+--include-constant EGL_FALSE
+--include-constant EGL_FOREVER
+--include-constant EGL_FOREVER_KHR
+--include-constant EGL_NO_CONTEXT
+--include-constant EGL_NO_DISPLAY
+--include-constant EGL_NO_SURFACE
+--include-constant EGL_SIGNALED
+--include-constant EGL_SIGNALED_KHR
+--include-constant EGL_SYNC_FENCE
+--include-constant EGL_SYNC_FENCE_KHR
+--include-constant EGL_SYNC_FLUSH_COMMANDS_BIT
+--include-constant EGL_SYNC_FLUSH_COMMANDS_BIT_KHR
+--include-constant EGL_SYNC_STATUS
+--include-constant EGL_SYNC_STATUS_KHR
+--include-constant EGL_TIMEOUT_EXPIRED
+--include-constant EGL_TIMEOUT_EXPIRED_KHR
+--include-constant EGL_UNSIGNALED
+--include-constant EGL_UNSIGNALED_KHR
+--include-constant GL_FRAMEBUFFER
+--include-constant GL_FRAMEBUFFER_BINDING
+--include-constant GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE
+--include-constant GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME
+--include-constant GL_COLOR_ATTACHMENT0
+--include-constant GL_NO_ERROR
+--include-constant GL_RGBA8_OES
+--include-constant GL_SAMPLES
+--include-constant GL_STENCIL_BITS
+--include-constant GL_RGBA
+--include-constant GL_TEXTURE_2D
+--include-constant GL_TEXTURE_EXTERNAL_OES
+--include-constant GL_UNSIGNED_BYTE
+--include-constant WLR_BUFFER_CAP_DATA_PTR
+--include-constant WLR_BUFFER_CAP_DMABUF
+--include-constant WLR_BUFFER_CAP_SHM
+--include-constant WLR_BUTTON_PRESSED
+--include-constant WLR_BUTTON_RELEASED
+--include-constant WLR_DMABUF_MAX_PLANES
+--include-constant WLR_EDGE_BOTTOM
+--include-constant WLR_EDGE_LEFT
+--include-constant WLR_EDGE_NONE
+--include-constant WLR_EDGE_RIGHT
+--include-constant WLR_EDGE_TOP
+--include-constant WLR_INPUT_DEVICE_KEYBOARD
+--include-constant WLR_INPUT_DEVICE_POINTER
+--include-constant WLR_INPUT_DEVICE_TOUCH
+--include-constant WLR_LED_CAPS_LOCK
+--include-constant WLR_LED_COMPOSE
+--include-constant WLR_LED_KANA
+--include-constant WLR_LED_NUM_LOCK
+--include-constant WLR_LED_SCROLL_LOCK
+--include-constant WLR_MODIFIER_ALT
+--include-constant WLR_MODIFIER_CAPS
+--include-constant WLR_MODIFIER_CTRL
+--include-constant WLR_MODIFIER_LOGO
+--include-constant WLR_MODIFIER_MOD2
+--include-constant WLR_MODIFIER_MOD3
+--include-constant WLR_MODIFIER_MOD5
+--include-constant WLR_MODIFIER_SHIFT
+--include-constant WLR_OUTPUT_ADAPTIVE_SYNC_DISABLED
+--include-constant WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED
+--include-constant WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED
+--include-constant WLR_OUTPUT_STATE_BUFFER
+--include-constant WLR_OUTPUT_STATE_DAMAGE
+--include-constant WLR_OUTPUT_STATE_ENABLED
+--include-constant WLR_OUTPUT_STATE_MODE
+--include-constant WLR_OUTPUT_STATE_MODE_CUSTOM
+--include-constant WLR_OUTPUT_STATE_MODE_FIXED
+--include-constant WLR_OUTPUT_STATE_RENDER_FORMAT
+--include-constant WLR_OUTPUT_STATE_SCALE
+--include-constant WLR_OUTPUT_STATE_SUBPIXEL
+--include-constant WLR_OUTPUT_STATE_TRANSFORM
+--include-constant WLR_RENDER_BLEND_MODE_NONE
+--include-constant WLR_RENDER_BLEND_MODE_PREMULTIPLIED
+--include-constant WLR_SCALE_FILTER_BILINEAR
+--include-constant WLR_SCALE_FILTER_NEAREST
+--include-constant WLR_SURFACE_STATE_BUFFER
+--include-constant WLR_SURFACE_STATE_BUFFER_DAMAGE
+--include-constant WLR_SURFACE_STATE_FRAME_CALLBACK_LIST
+--include-constant WLR_SURFACE_STATE_INPUT_REGION
+--include-constant WLR_SURFACE_STATE_OFFSET
+--include-constant WLR_SURFACE_STATE_OPAQUE_REGION
+--include-constant WLR_SURFACE_STATE_SCALE
+--include-constant WLR_SURFACE_STATE_SURFACE_DAMAGE
+--include-constant WLR_SURFACE_STATE_TRANSFORM
+--include-constant WLR_SURFACE_STATE_VIEWPORT
+--include-constant WLR_SWAPCHAIN_CAP
+--include-constant WLR_VERSION_STR
+--include-constant WLR_XDG_SURFACE_ROLE_NONE
+--include-constant WLR_XDG_SURFACE_ROLE_POPUP
+--include-constant WLR_XDG_SURFACE_ROLE_TOPLEVEL
+--include-constant WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+--include-constant WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE
+--include-constant WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+--include-constant WL_KEYBOARD_KEY_STATE_PRESSED
+--include-constant WL_KEYBOARD_KEY_STATE_RELEASED
+--include-constant WL_OUTPUT_SUBPIXEL_HORIZONTAL_BGR
+--include-constant WL_OUTPUT_SUBPIXEL_HORIZONTAL_RGB
+--include-constant WL_OUTPUT_SUBPIXEL_NONE
+--include-constant WL_OUTPUT_SUBPIXEL_UNKNOWN
+--include-constant WL_OUTPUT_SUBPIXEL_VERTICAL_BGR
+--include-constant WL_OUTPUT_SUBPIXEL_VERTICAL_RGB
+--include-constant WL_OUTPUT_TRANSFORM_180
+--include-constant WL_OUTPUT_TRANSFORM_270
+--include-constant WL_OUTPUT_TRANSFORM_90
+--include-constant WL_OUTPUT_TRANSFORM_FLIPPED
+--include-constant WL_OUTPUT_TRANSFORM_FLIPPED_180
+--include-constant WL_OUTPUT_TRANSFORM_FLIPPED_270
+--include-constant WL_OUTPUT_TRANSFORM_FLIPPED_90
+--include-constant WL_OUTPUT_TRANSFORM_NORMAL
+--include-constant WL_POINTER_AXIS_HORIZONTAL_SCROLL
+--include-constant WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL
+--include-constant WL_POINTER_AXIS_RELATIVE_DIRECTION_INVERTED
+--include-constant WL_POINTER_AXIS_SOURCE_CONTINUOUS
+--include-constant WL_POINTER_AXIS_SOURCE_FINGER
+--include-constant WL_POINTER_AXIS_SOURCE_WHEEL
+--include-constant WL_POINTER_AXIS_SOURCE_WHEEL_TILT
+--include-constant WL_POINTER_AXIS_VERTICAL_SCROLL
+--include-constant WL_POINTER_BUTTON_STATE_PRESSED
+--include-constant WL_POINTER_BUTTON_STATE_RELEASED
+--include-function close
+--include-function eglClientWaitSync
+--include-function eglClientWaitSyncKHR
+--include-function eglCreateSync
+--include-function eglCreateSyncKHR
+--include-function eglDestroySync
+--include-function eglDestroySyncKHR
+--include-function eglGetCurrentContext
+--include-function eglGetCurrentDisplay
+--include-function eglGetCurrentSurface
+--include-function eglGetError
+--include-function eglGetProcAddress
+--include-function eglGetSyncAttrib
+--include-function eglGetSyncAttribKHR
+--include-function eglMakeCurrent
+--include-function eglQueryString
+--include-function eglWaitSync
+--include-function eglWaitSyncKHR
+--include-function eventfd
+--include-function getenv
+--include-constant GL_ARRAY_BUFFER
+--include-function glBindBuffer
+--include-function glBindFramebuffer
+--include-function glGetFramebufferAttachmentParameteriv
+--include-function glGetIntegerv
+--include-function glIsTexture
+--include-function glFinish
+--include-function glFlush
+--include-function glGetError
+--include-function glGetString
+--include-function pixman_region32_clear
+--include-function pixman_region32_copy
+--include-function pixman_region32_fini
+--include-function pixman_region32_init
+--include-function pixman_region32_intersect
+--include-function pixman_region32_not_empty
+--include-function pixman_region32_rectangles
+--include-function pixman_region32_union
+--include-function read
+--include-function setenv
+--include-function unsetenv
+--include-function wl_array_add
+--include-function wl_array_copy
+--include-function wl_array_init
+--include-function wl_array_release
+--include-function wl_display_add_socket_auto
+--include-function wl_display_create
+--include-function wl_display_destroy
+--include-function wl_display_destroy_clients
+--include-function wl_display_flush_clients
+--include-function wl_display_get_event_loop
+--include-function wl_display_get_serial
+--include-function wl_display_next_serial
+--include-function wl_display_run
+--include-function wl_display_terminate
+--include-function wl_event_loop_add_fd
+--include-function wl_event_loop_add_idle
+--include-function wl_event_loop_add_timer
+--include-function wl_event_loop_dispatch
+--include-function wl_event_loop_dispatch_idle
+--include-function wl_event_loop_get_fd
+--include-function wl_event_source_fd_update
+--include-function wl_event_source_remove
+--include-function wl_event_source_timer_update
+--include-function wl_list_empty
+--include-function wl_list_init
+--include-function wl_list_insert
+--include-function wl_list_insert_list
+--include-function wl_list_length
+--include-function wl_list_remove
+--include-function wl_signal_emit_mutable
+--include-function wlr_allocator_autocreate
+--include-function wlr_allocator_create_buffer
+--include-function wlr_allocator_destroy
+--include-function wlr_backend_autocreate
+--include-function wlr_backend_destroy
+--include-function wlr_backend_get_drm_fd
+--include-function wlr_backend_start
+--include-function wlr_box_closest_point
+--include-function wlr_box_contains_box
+--include-function wlr_box_contains_point
+--include-function wlr_box_empty
+--include-function wlr_box_intersection
+--include-function wlr_box_transform
+--include-function wlr_buffer_drop
+--include-function wlr_buffer_get_dmabuf
+--include-function wlr_buffer_get_shm
+--include-function wlr_buffer_is_opaque
+--include-function wlr_buffer_lock
+--include-function wlr_buffer_unlock
+--include-function wlr_compositor_create
+--include-function wlr_compositor_set_renderer
+--include-function wlr_cursor_absolute_to_layout_coords
+--include-function wlr_cursor_attach_input_device
+--include-function wlr_cursor_attach_output_layout
+--include-function wlr_cursor_create
+--include-function wlr_cursor_destroy
+--include-function wlr_cursor_detach_input_device
+--include-function wlr_cursor_map_input_to_output
+--include-function wlr_cursor_map_input_to_region
+--include-function wlr_cursor_map_to_output
+--include-function wlr_cursor_map_to_region
+--include-function wlr_cursor_move
+--include-function wlr_cursor_set_buffer
+--include-function wlr_cursor_set_surface
+--include-function wlr_cursor_set_xcursor
+--include-function wlr_cursor_unset_image
+--include-function wlr_cursor_warp
+--include-function wlr_cursor_warp_absolute
+--include-function wlr_cursor_warp_closest
+--include-function wlr_data_device_manager_create
+--include-function wlr_dmabuf_attributes_copy
+--include-function wlr_dmabuf_attributes_finish
+--include-function wlr_drm_format_finish
+--include-function wlr_drm_format_set_add
+--include-function wlr_drm_format_set_finish
+--include-function wlr_drm_format_set_get
+--include-function wlr_drm_format_set_has
+--include-function wlr_drm_format_set_intersect
+--include-function wlr_drm_format_set_remove
+--include-function wlr_drm_format_set_union
+--include-function wlr_egl_get_context
+--include-function wlr_egl_get_display
+--include-function wlr_fbox_empty
+--include-function wlr_fbox_transform
+--include-function wlr_gles2_renderer_check_ext
+--include-function wlr_gles2_renderer_get_buffer_fbo
+--include-function wlr_gles2_renderer_get_egl
+--include-function wlr_gles2_texture_get_attribs
+--include-function wlr_keyboard_from_input_device
+--include-function wlr_keyboard_get_modifiers
+--include-function wlr_keyboard_led_update
+--include-function wlr_keyboard_set_keymap
+--include-function wlr_keyboard_set_repeat_info
+--include-function wlr_output_add_software_cursors_to_render_pass
+--include-function wlr_output_begin_render_pass
+--include-function wlr_output_commit_state
+--include-function wlr_output_configure_primary_swapchain
+--include-function wlr_output_effective_resolution
+--include-function wlr_output_get_primary_formats
+--include-function wlr_output_init_render
+--include-function wlr_output_layout_add
+--include-function wlr_output_layout_add_auto
+--include-function wlr_output_layout_closest_point
+--include-function wlr_output_layout_contains_point
+--include-function wlr_output_layout_create
+--include-function wlr_output_layout_destroy
+--include-function wlr_output_layout_get
+--include-function wlr_output_layout_get_box
+--include-function wlr_output_layout_get_center_output
+--include-function wlr_output_layout_intersects
+--include-function wlr_output_layout_output_at
+--include-function wlr_output_layout_output_coords
+--include-function wlr_output_layout_remove
+--include-function wlr_output_preferred_mode
+--include-function wlr_output_schedule_frame
+--include-function wlr_output_state_copy
+--include-function wlr_output_state_finish
+--include-function wlr_output_state_init
+--include-function wlr_output_state_set_adaptive_sync_enabled
+--include-function wlr_output_state_set_buffer
+--include-function wlr_output_state_set_custom_mode
+--include-function wlr_output_state_set_damage
+--include-function wlr_output_state_set_enabled
+--include-function wlr_output_state_set_mode
+--include-function wlr_output_state_set_render_format
+--include-function wlr_output_state_set_scale
+--include-function wlr_output_state_set_subpixel
+--include-function wlr_output_state_set_transform
+--include-function wlr_output_test_state
+--include-function wlr_output_transformed_resolution
+--include-function wlr_pointer_from_input_device
+--include-function wlr_region_scale
+--include-function wlr_region_transform
+--include-function wlr_render_pass_add_rect
+--include-function wlr_render_pass_add_texture
+--include-function wlr_render_pass_submit
+--include-function wlr_renderer_autocreate
+--include-function wlr_renderer_begin_buffer_pass
+--include-function wlr_renderer_destroy
+--include-function wlr_renderer_get_drm_fd
+--include-function wlr_renderer_get_texture_formats
+--include-function wlr_renderer_init_wl_display
+--include-function wlr_renderer_is_gles2
+--include-function wlr_seat_client_for_wl_client
+--include-function wlr_seat_client_from_pointer_resource
+--include-function wlr_seat_client_from_resource
+--include-function wlr_seat_client_next_serial
+--include-function wlr_seat_client_validate_event_serial
+--include-function wlr_seat_create
+--include-function wlr_seat_destroy
+--include-function wlr_seat_get_keyboard
+--include-function wlr_seat_keyboard_clear_focus
+--include-function wlr_seat_keyboard_end_grab
+--include-function wlr_seat_keyboard_enter
+--include-function wlr_seat_keyboard_has_grab
+--include-function wlr_seat_keyboard_notify_clear_focus
+--include-function wlr_seat_keyboard_notify_enter
+--include-function wlr_seat_keyboard_notify_key
+--include-function wlr_seat_keyboard_notify_modifiers
+--include-function wlr_seat_keyboard_send_key
+--include-function wlr_seat_keyboard_send_modifiers
+--include-function wlr_seat_keyboard_start_grab
+--include-function wlr_seat_pointer_clear_focus
+--include-function wlr_seat_pointer_end_grab
+--include-function wlr_seat_pointer_enter
+--include-function wlr_seat_pointer_has_grab
+--include-function wlr_seat_pointer_notify_axis
+--include-function wlr_seat_pointer_notify_button
+--include-function wlr_seat_pointer_notify_clear_focus
+--include-function wlr_seat_pointer_notify_enter
+--include-function wlr_seat_pointer_notify_frame
+--include-function wlr_seat_pointer_notify_motion
+--include-function wlr_seat_pointer_send_axis
+--include-function wlr_seat_pointer_send_button
+--include-function wlr_seat_pointer_send_frame
+--include-function wlr_seat_pointer_send_motion
+--include-function wlr_seat_pointer_start_grab
+--include-function wlr_seat_pointer_surface_has_focus
+--include-function wlr_seat_pointer_warp
+--include-function wlr_seat_request_set_selection
+--include-function wlr_seat_set_capabilities
+--include-function wlr_seat_set_keyboard
+--include-function wlr_seat_set_name
+--include-function wlr_seat_set_selection
+--include-function wlr_seat_request_start_drag
+--include-function wlr_seat_start_drag
+--include-function wlr_seat_start_pointer_drag
+--include-function wlr_seat_start_touch_drag
+--include-function wlr_seat_touch_end_grab
+--include-function wlr_seat_touch_get_point
+--include-function wlr_seat_touch_has_grab
+--include-function wlr_seat_touch_notify_cancel
+--include-function wlr_seat_touch_notify_clear_focus
+--include-function wlr_seat_touch_notify_down
+--include-function wlr_seat_touch_notify_frame
+--include-function wlr_seat_touch_notify_motion
+--include-function wlr_seat_touch_notify_up
+--include-function wlr_seat_touch_num_points
+--include-function wlr_seat_touch_point_clear_focus
+--include-function wlr_seat_touch_point_focus
+--include-function wlr_seat_touch_send_cancel
+--include-function wlr_seat_touch_send_down
+--include-function wlr_seat_touch_send_frame
+--include-function wlr_seat_touch_send_motion
+--include-function wlr_seat_touch_send_up
+--include-function wlr_seat_touch_start_grab
+--include-function wlr_seat_validate_pointer_grab_serial
+--include-function wlr_seat_validate_touch_grab_serial
+--include-function wlr_subcompositor_create
+--include-function wlr_subsurface_try_from_wlr_surface
+--include-function wlr_surface_for_each_surface
+--include-function wlr_surface_get_buffer_source_box
+--include-function wlr_surface_get_effective_damage
+--include-function wlr_surface_get_extents
+--include-function wlr_surface_get_root_surface
+--include-function wlr_surface_get_texture
+--include-function wlr_surface_has_buffer
+--include-function wlr_surface_lock_pending
+--include-function wlr_surface_point_accepts_input
+--include-function wlr_surface_send_enter
+--include-function wlr_surface_send_frame_done
+--include-function wlr_surface_send_leave
+--include-function wlr_surface_set_preferred_buffer_scale
+--include-function wlr_surface_set_preferred_buffer_transform
+--include-function wlr_surface_set_role
+--include-function wlr_surface_state_has_buffer
+--include-function wlr_surface_surface_at
+--include-function wlr_surface_unlock_cached
+--include-function wlr_swapchain_acquire
+--include-function wlr_swapchain_create
+--include-function wlr_swapchain_destroy
+--include-function wlr_swapchain_has_buffer
+--include-function wlr_texture_destroy
+--include-function wlr_texture_from_buffer
+--include-function wlr_texture_from_dmabuf
+--include-function wlr_texture_from_pixels
+--include-function wlr_texture_update_from_buffer
+--include-function wlr_touch_from_input_device
+--include-function wlr_version_get_major
+--include-function wlr_version_get_micro
+--include-function wlr_version_get_minor
+--include-function wlr_viewporter_create
+--include-function wlr_xcursor_manager_create
+--include-function wlr_xcursor_manager_destroy
+--include-function wlr_xcursor_manager_get_xcursor
+--include-function wlr_xcursor_manager_load
+--include-function wlr_xdg_decoration_manager_v1_create
+--include-function wlr_xdg_popup_destroy
+--include-function wlr_xdg_popup_from_resource
+--include-function wlr_xdg_popup_get_position
+--include-function wlr_xdg_popup_get_toplevel_coords
+--include-function wlr_xdg_popup_try_from_wlr_surface
+--include-function wlr_xdg_popup_unconstrain_from_box
+--include-function wlr_xdg_positioner_from_resource
+--include-function wlr_xdg_positioner_is_complete
+--include-function wlr_xdg_positioner_rules_get_geometry
+--include-function wlr_xdg_positioner_rules_unconstrain_box
+--include-function wlr_xdg_shell_create
+--include-function wlr_xdg_surface_for_each_popup_surface
+--include-function wlr_xdg_surface_for_each_surface
+--include-function wlr_xdg_surface_from_resource
+--include-function wlr_xdg_surface_ping
+--include-function wlr_xdg_surface_popup_surface_at
+--include-function wlr_xdg_surface_schedule_configure
+--include-function wlr_xdg_surface_surface_at
+--include-function wlr_xdg_surface_try_from_wlr_surface
+--include-function wlr_xdg_toplevel_decoration_v1_set_mode
+--include-function wlr_xdg_toplevel_from_resource
+--include-function wlr_xdg_toplevel_send_close
+--include-function wlr_xdg_toplevel_set_activated
+--include-function wlr_xdg_toplevel_set_bounds
+--include-function wlr_xdg_toplevel_set_constrained
+--include-function wlr_xdg_toplevel_set_fullscreen
+--include-function wlr_xdg_toplevel_set_maximized
+--include-function wlr_xdg_toplevel_set_parent
+--include-function wlr_xdg_toplevel_set_resizing
+--include-function wlr_xdg_toplevel_set_size
+--include-function wlr_xdg_toplevel_set_suspended
+--include-function wlr_xdg_toplevel_set_tiled
+--include-function wlr_xdg_toplevel_set_wm_capabilities
+--include-function wlr_xdg_toplevel_try_from_wlr_surface
+--include-function write
+--include-function xkb_context_new
+--include-function xkb_context_unref
+--include-function xkb_keymap_key_get_syms_by_level
+--include-function xkb_keymap_mod_get_index
+--include-function xkb_keymap_new_from_buffer
+--include-function xkb_keymap_new_from_names
+--include-function xkb_keymap_new_from_names2
+--include-function xkb_keymap_new_from_string
+--include-function xkb_keymap_unref
+--include-function xkb_keysym_get_name
+--include-function xkb_keysym_to_utf32
+--include-function xkb_state_key_get_one_sym
+--include-function xkb_state_key_get_utf32
+--include-function xkb_state_mod_index_is_active
+--include-function xkb_state_new
+--include-function xkb_state_serialize_layout
+--include-function xkb_state_serialize_mods
+--include-function xkb_state_unref
+--include-function xkb_state_update_key
+--include-function xkb_state_update_mask
+--include-constant WL_EVENT_READABLE
+--include-constant WL_EVENT_WRITABLE
+--include-constant WL_EVENT_HANGUP
+--include-constant WL_EVENT_ERROR
+--include-constant WL_SEAT_CAPABILITY_POINTER
+--include-constant WL_SEAT_CAPABILITY_KEYBOARD
+--include-constant WL_SEAT_CAPABILITY_TOUCH
+--include-constant WLR_POINTER_BUTTONS_CAP
+--include-constant WLR_KEYBOARD_KEYS_CAP
+--include-constant WLR_OUTPUT_STATE_LAYERS
+--include-constant WLR_OUTPUT_STATE_WAIT_TIMELINE
+--include-constant WLR_OUTPUT_STATE_SIGNAL_TIMELINE
+--include-constant WLR_OUTPUT_STATE_COLOR_TRANSFORM
+--include-constant WLR_OUTPUT_STATE_IMAGE_DESCRIPTION
