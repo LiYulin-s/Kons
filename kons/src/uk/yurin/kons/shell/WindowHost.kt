@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import uk.yurin.kons.apps.AppIconLoader
+import uk.yurin.kons.apps.DesktopApp
 import uk.yurin.kons.window.DragPhase
 import uk.yurin.kons.window.LocalWindows
 import uk.yurin.kons.window.WindowConfiguration
@@ -70,7 +72,7 @@ import uk.yurin.kons.window.WindowState
  */
 internal data class WorkspaceRenderRecord(
     val activeWorkspaceId: WorkspaceId,
-    val activeWindows: List<WindowId>,
+    val slots: List<WorkspaceSlot>,
     val layout: Layout,
     val floatRects: Map<WindowId, DpRect>,
     val minimized: Set<WindowId>,
@@ -80,7 +82,9 @@ internal data class WorkspaceRenderRecord(
     val presentWindows: Set<WindowId>,
     val fullscreen: Boolean,
     val invalidHints: Set<WindowId> = emptySet(),
-)
+) {
+    val activeWindows: List<WindowId> get() = slots.mapNotNull { (it as? WorkspaceSlot.Window)?.id }
+}
 
 internal data class DisplayedWorkspace(
     val serial: Long,
@@ -133,20 +137,23 @@ internal class WorkspaceLayoutCoordinator(private val wm: WindowManagerState) {
      */
     fun activeOffers(
         render: WorkspaceRenderRecord,
-        children: Map<WindowId, Measurable>,
+        children: Map<WorkspaceSlot, Measurable>,
         area: DpSize,
         density: androidx.compose.ui.unit.Density,
-    ): Map<WindowId, IntRect> {
-        val available = render.activeWindows.filter { id ->
-            id in render.presentWindows &&
-                id !in render.minimized &&
-                id !in render.invalidHints &&
-                children[id] != null
+    ): Map<WorkspaceSlot, IntRect> {
+        val available = render.slots.filter { slot ->
+            when (slot) {
+                is WorkspaceSlot.Window -> slot.id in render.presentWindows &&
+                    slot.id !in render.minimized &&
+                    slot.id !in render.invalidHints &&
+                    children[slot] != null
+                is WorkspaceSlot.Applet -> children[slot] != null
+            }
         }
         if (available.isEmpty()) return emptyMap()
-        val special = specialWindow(render, available)
+        val special = specialWindow(render, available.mapNotNull { (it as? WorkspaceSlot.Window)?.id })
         if (special != null) {
-            return mapOf(special to area.toIntRect(density))
+            return mapOf(WorkspaceSlot.Window(special) to area.toIntRect(density))
         }
         val plan = planSlots(
             layout = render.layout,
@@ -155,14 +162,15 @@ internal class WorkspaceLayoutCoordinator(private val wm: WindowManagerState) {
             gap = render.windowGap,
             density = density,
             floatPlacement = { index, slotArea ->
-                render.floatRects[available.getOrNull(index)] ?: defaultFloatRect(index, slotArea)
+                val window = available.getOrNull(index) as? WorkspaceSlot.Window
+                window?.let { render.floatRects[it.id] } ?: defaultFloatRect(index, slotArea)
             },
         )
         // Rejected is invalid physical geometry (zero viewport, huge gap or
         // non-converging intrinsic expansion), not a client-minimum conflict.
         // Place nothing; the next state/layout change may restore a valid area.
         if (plan !is SlotPlan.Ready) return emptyMap()
-        return available.mapIndexed { index, id -> id to plan.rects[index] }.toMap()
+        return available.mapIndexed { index, slot -> slot to plan.rects[index] }.toMap()
     }
 
     private fun specialWindow(render: WorkspaceRenderRecord, available: List<WindowId>): WindowId? {
@@ -177,7 +185,7 @@ internal class WorkspaceLayoutCoordinator(private val wm: WindowManagerState) {
         scope: MeasureScope,
         measurables: List<Measurable>,
         constraints: Constraints,
-        slotOrder: List<WindowId>,
+        slotOrder: List<WorkspaceSlot>,
         area: DpSize,
         render: WorkspaceRenderRecord,
         density: androidx.compose.ui.unit.Density,
@@ -188,15 +196,19 @@ internal class WorkspaceLayoutCoordinator(private val wm: WindowManagerState) {
         if (measurables.size != slotOrder.size) {
             return@with layout(constraints.maxWidth, constraints.maxHeight) {}
         }
-        val byId = LinkedHashMap<WindowId, Measurable>(slotOrder.size)
-        slotOrder.forEachIndexed { index, id -> byId[id] = measurables[index] }
-        val offers = activeOffers(render, byId, area, density)
+        val bySlot = LinkedHashMap<WorkspaceSlot, Measurable>(slotOrder.size)
+        slotOrder.forEachIndexed { index, slot -> bySlot[slot] = measurables[index] }
+        val offers = activeOffers(render, bySlot, area, density)
+        val windowOffers = offers.filterKeys { it is WorkspaceSlot.Window }
         if (render.layout is Layout.Float &&
-            specialWindow(render, offers.keys.toList()) == null &&
-            offers.isNotEmpty()
+            specialWindow(render, windowOffers.keys.mapNotNull { (it as WorkspaceSlot.Window).id }) == null &&
+            windowOffers.isNotEmpty()
         ) {
-            val basedOn = offers.keys.associateWith { id -> render.floatRects[id] }
-            val planned = offers.mapValues { (_, offer) ->
+            val basedOn = windowOffers.keys.associate { slot ->
+                val id = (slot as WorkspaceSlot.Window).id
+                id to render.floatRects[id]
+            }
+            val planned = windowOffers.mapKeys { (it.key as WorkspaceSlot.Window).id }.mapValues { (_, offer) ->
                 with(density) {
                     DpRect(
                         offer.left.toDp(),
@@ -208,31 +220,31 @@ internal class WorkspaceLayoutCoordinator(private val wm: WindowManagerState) {
             }
             floatPlans.trySend(FloatOfferPlan(render.activeWorkspaceId, planned, basedOn))
         }
-        val selected = LinkedHashMap<WindowId, Measurable>(offers.size)
-        for ((id, offer) in offers) {
+        val selected = LinkedHashMap<WorkspaceSlot, Measurable>(offers.size)
+        for ((slot, offer) in offers) {
             if (offer.width <= 0 || offer.height <= 0) continue
-            selected[id] = byId[id] ?: continue
+            selected[slot] = bySlot[slot] ?: continue
         }
         val placeables = ArrayList<Pair<IntRect, Placeable>>(selected.size)
-        for ((id, child) in selected) {
-            val offer = offers.getValue(id)
+        for ((slot, child) in selected) {
+            val offer = offers.getValue(slot)
             placeables += offer to child.measure(Constraints(maxWidth = offer.width, maxHeight = offer.height))
         }
         layout(constraints.maxWidth, constraints.maxHeight) {
             val bounds = LinkedHashMap<WindowId, IntRect>()
             val placedIds = ArrayList<WindowId>(placeables.size)
             var index = 0
-            for ((id, _) in selected) {
+            for ((slot, _) in selected) {
                 val (offer, placeable) = placeables[index++]
                 placeable.place(offer.left, offer.top)
-                if (placeable.width > 0 && placeable.height > 0) {
-                    bounds[id] = IntRect(
+                if (placeable.width > 0 && placeable.height > 0 && slot is WorkspaceSlot.Window) {
+                    bounds[slot.id] = IntRect(
                         offer.left,
                         offer.top,
                         offer.left + placeable.width,
                         offer.top + placeable.height,
                     )
-                    placedIds += id
+                    placedIds += slot.id
                 }
             }
             serial++
@@ -293,13 +305,13 @@ internal fun workspaceRenderRecord(
 ): WorkspaceRenderRecord {
     val activeId = wm.activeWorkspaceId
     val workspace = wm.workspaces.firstOrNull { it.id == activeId }
-    val activeWindows = workspace?.windows.orEmpty()
+    val slots = workspace?.slots.orEmpty()
     val present = wm.presentWindows
     val minimized = wm.minimized
     val fullscreen = wm.fullscreenWindow
     return WorkspaceRenderRecord(
         activeWorkspaceId = activeId,
-        activeWindows = activeWindows,
+        slots = slots,
         layout = workspace?.layout ?: Layout.MainSub(),
         floatRects = workspace?.floatRects.orEmpty(),
         minimized = minimized,
@@ -311,7 +323,7 @@ internal fun workspaceRenderRecord(
             fullscreen in present &&
             fullscreen !in minimized &&
             fullscreen !in invalidHints &&
-            activeWindows.contains(fullscreen),
+            workspace?.windows?.contains(fullscreen) == true,
         invalidHints = invalidHints,
     )
 }
@@ -353,6 +365,13 @@ internal fun WorkspaceArea(
     previewMenuWindow: WindowId?,
     modifier: Modifier = Modifier,
     drag: ShellDragState = remember { ShellDragState() },
+    applets: AppletHost? = null,
+    launches: Map<Long, Applet.Launcher> = emptyMap(),
+    catalog: AppCatalog? = null,
+    iconLoader: AppIconLoader? = null,
+    onLaunch: (DesktopApp) -> Unit = {},
+    onOpenApplet: (AppletKind) -> Unit = {},
+    onDismissLaunch: (Long) -> Unit = {},
     onPlacedWindows: (List<WindowId>) -> Unit = {},
 ) {
     val windowFlow = LocalWindows.current
@@ -360,6 +379,7 @@ internal fun WorkspaceArea(
     val coordinator = remember(wm) { WorkspaceLayoutCoordinator(wm) }
     val render = rememberWorkspaceRender(wm, windows)
     val latestPlaced by rememberUpdatedState(onPlacedWindows)
+    val catalogOrNull = catalog
 
     LaunchedEffect(coordinator, windowFlow) {
         launch { coordinator.consumeFloatPlans() }
@@ -389,11 +409,13 @@ internal fun WorkspaceArea(
         val viewportWidth = (outputWidth - pad * 2).coerceAtLeast(0.dp)
         val viewportHeight = (outputHeight - pad * 2).coerceAtLeast(0.dp)
         SideEffect { wm.updateViewport(DpSize(viewportWidth, viewportHeight)) }
-        val policy = remember(coordinator, render, windows, viewportWidth, viewportHeight) {
+        val appletSlots = render.slots.filterIsInstance<WorkspaceSlot.Applet>()
+        val slotOrder = windows.map { WorkspaceSlot.Window(it.id) } + appletSlots
+        val policy = remember(coordinator, render, windows, appletSlots, viewportWidth, viewportHeight) {
             WorkspaceSlotMeasurePolicy(
                 coordinator = coordinator,
                 render = render,
-                slotOrder = windows.map { it.id },
+                slotOrder = slotOrder,
             )
         }
         SlotLayout(
@@ -418,8 +440,38 @@ internal fun WorkspaceArea(
                     }
                 }
             }
+            appletSlots.forEach { appletSlot ->
+                key("a:${appletSlot.kind.name}:${appletSlot.instance.value}") {
+                    slot {
+                        val value = launches[appletSlot.instance.value] ?: applets?.get(appletSlot.kind)
+                        AppletCell(
+                            slot = appletSlot,
+                            content = { cellModifier ->
+                                if (value != null && catalogOrNull != null) {
+                                    value.FullView(
+                                        onChange = { next -> applets?.update(next) },
+                                        catalog = catalogOrNull,
+                                        iconLoader = iconLoader,
+                                        onLaunch = onLaunch,
+                                        onDismissLauncher = { onDismissLaunch(appletSlot.instance.value) },
+                                        modifier = cellModifier,
+                                    )
+                                }
+                            },
+                            onOpen = onOpenApplet,
+                            onDismiss = onDismissLaunch,
+                            onMoveBy = { delta -> wm.moveSlotInOrder(appletSlot, delta) },
+                        )
+                    }
+                }
+            }
         }
-        if (render.activeWindows.none { it in render.presentWindows && it !in render.minimized }) {
+        val hasVisibleWindow = render.slots.any { slot ->
+            slot is WorkspaceSlot.Window &&
+                slot.id in render.presentWindows &&
+                slot.id !in render.minimized
+        }
+        if (!hasVisibleWindow && appletSlots.isEmpty()) {
             val activeName = wm.workspaces.firstOrNull { it.id == render.activeWorkspaceId }?.name ?: "Workspace"
             Box(
                 Modifier
@@ -452,7 +504,7 @@ internal fun WorkspaceArea(
 internal class WorkspaceSlotMeasurePolicy(
     private val coordinator: WorkspaceLayoutCoordinator,
     private val render: WorkspaceRenderRecord,
-    private val slotOrder: List<WindowId>,
+    private val slotOrder: List<WorkspaceSlot>,
 ) : MeasurePolicy {
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult =
         coordinator.measureWorkspace(

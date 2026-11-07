@@ -52,8 +52,8 @@ WAYLAND_DISPLAY=<启动日志中的名称> your-wayland-client
 | `Mod+←↑→↓` / `Mod+H J K L` | 按当前布局的几何把焦点移到该方向的相邻窗口 |
 | `Mod+Shift+←↑→↓` / `Mod+Shift+H J K L` | 平铺布局中与该方向的相邻窗口交换位置；Float 中移动 64dp |
 | `Mod+1…6` / `Mod+Shift+1…6` | 切换到第 N 个工作区 / 把焦点窗口送到第 N 个工作区 |
-| `Mod+Space` | 开关底部启动器（全部应用） |
-| `Mod+W` / `Mod+Tab` / `Mod+Esc` | 开关左侧窗口列表 / 开关顶部抽屉 / 关闭底部与顶部抽屉 |
+| `Mod+Space` | 在右侧抽屉打开应用浏览 applet（全部应用 + 搜索） |
+| `Mod+W` / `Mod+Tab` / `Mod+Esc` | 开关左侧窗口列表 / 开关顶部栏展开的 sheet / 关闭所有抽屉 |
 | `Mod+,` / `Mod+.` | 上一个 / 下一个布局 |
 | `Mod+F` / `Mod+M` / `Mod+N` / `Mod+Q` | 全屏 / 最大化 / 最小化 / 关闭焦点窗口 |
 
@@ -63,12 +63,20 @@ Alt 组合会覆盖客户端自己的 Alt 快捷键（例如菜单助记键、�
 
 ### 外壳
 
-- 顶部抽屉：工作区以 Carousel 排列，每张卡片是该工作区布局状态的示意图（与实际布局同一套几何；槽位内为实时缩略图，焦点窗口描边，Niri 显示滚动条，最大化/全屏窗口铺满）；新建工作区按钮在同一行。布局用 Segmented buttons 选择，参数只用图标控件调整，效果直接体现在示意图上。
+- 顶部栏（常驻 44dp）：左侧是固定应用图标（点击即启动）与全部应用按钮，右侧是紧凑 applet 徽章。在栏上向下拖动会 crossfade 到工作区 sheet：工作区 Carousel（每张卡片是该工作区布局的示意图，槽位里是实时缩略图与 applet 图标）、布局 Segmented buttons、布局参数与窗口间隙；sheet 顶部有下滑把手与「退出合成器」。把窗口拖到顶边会自动展开 sheet 作为拖放目标，拖动结束后自动收起。
 - 左侧抽屉：全局窗口列表（实时缩略图，角标为所在工作区编号）。
-- 底部启动器：两级展开。收起时只有底边手势条和把手；从底边上滑（或点把手）进入第一级 **Dock**（固定应用 + 全部应用按钮）；再上滑或点该按钮进入第二级 **All**（搜索框已聚焦，回车启动首个结果；下方为固定应用行与全部应用的网格）。把手下滑退回上一级，Esc 关闭。长按或右键应用可固定/取消固定，固定项还能左右移动；启动后启动器收起，并把键盘焦点还给之前的窗口。
-- 拖动：把窗口行向上拖到屏幕顶边会自动打开顶部抽屉，放到工作区卡片上即移动；由拖动打开的顶部抽屉在拖动结束后自动关闭。在窗口把手上拖动时，指针到达屏幕最顶部 10dp 也会切换为同样的移动到工作区手势。
+- 右侧抽屉：一个 applet 的 full 视图，套在 Box 里显示；标题栏可把它加入/移出当前工作区的 layout。
+- 布局中的 applet：applet 与窗口共用同一条 slot 列表，一起参与平铺；applet 单元带与窗口相同的边框，标题栏可上下拖动以和相邻 slot 换位，点标题栏在右侧抽屉打开其 full 视图。
+- 启动应用：点顶部栏的应用图标（或应用浏览 applet 里的条目）会在当前工作区 layout 末尾放置一个 launcher applet（显示应用图标与进度），客户端 map 后该 slot 原地被窗口取代并聚焦；启动失败或 15 秒内没有窗口则保留在 layout 中显示原因，可手动关闭。
+- 拖动：把窗口行向上拖到屏幕顶边会自动展开顶部 sheet，放到工作区卡片上即移动；在窗口把手上拖动时，指针到达屏幕最顶部 10dp 也会切换为同样的移动到工作区手势。
 - 窗口菜单：最小化 / 最大化 / 全屏为 M3 Button group（后两者是切换按钮，显示当前状态）。
 - Niri：列宽按「N 列加 N−1 个间隙正好填满视口」计算；聚焦已完整可见的列时不滚动，否则只滚动到刚好露出该列；不会滚过末尾留下空白；新窗口作为新列插在焦点列右侧。
+
+### Applet
+
+Applet 的形态与 `Layout` 平行（`kons/src/uk/yurin/kons/shell/Applet.kt`）：一个 `@Serializable sealed interface Applet`，嵌套 `data class`/`data object` 变体各自持有参数；`AppletKind` 提供 `label`/`icon`/`create()`/`persisted`；`Applet.FullView`（`AppletViews.kt`）是唯一的 `when (this)` 渲染入口，依赖（catalog、图标加载器、启动回调）作为参数传入，不放进 applet 状态。
+
+状态持久化用 kotlinx.serialization 的**多态 JSON**，判别键为 `class`，取值为变体的**全限定类名**（`uk.yurin.kons.shell.Applet.Theme`，没有任何 `@SerialName` 覆盖）；存储是官方 KMP 的 **androidx DataStore Preferences**（`<XDG_CONFIG_HOME>/kons/applets.preferences_pb`），每个 applet 一个字符串条目，键同样是 `applet.<全限定类名>`。因此日后插件化只需注册 `SerializersModule`，无需迁移数据；读取以 payload 为准，类改名后仍能按旧键加载。未知类、坏数据与不可持久化的 `Applet.Launcher` 均被跳过。
 
 图标来自 [Material Symbols](https://m3.material.io/styles/icons)（Rounded，24px），以 Android vector drawable 形式放在 `kons/composeResources/drawable`，通过 [Compose Multiplatform resources](https://kotlinlang.org/docs/multiplatform/compose-multiplatform-resources.html) 生成 `uk.yurin.kons.resources.Res.drawable.*` 访问器。新增图标时从 `google/material-design-icons` 的 `symbols/android/<name>/materialsymbolsrounded/<name>_24px.xml` 取文件，去掉 `android:tint` 并把 `@android:color/white` 改为具体颜色（该库不支持 Android 资源引用；`Icon` 会按内容色重新着色）。
 
@@ -79,7 +87,7 @@ Alt 组合会覆盖客户端自己的 Alt 快捷键（例如菜单助记键、�
 - 扫描 `$XDG_DATA_HOME/applications` 与每个 `$XDG_DATA_DIRS/applications`（递归）；ID 为相对路径把 `/` 换成 `-`，高优先级目录的同名条目胜出，`Hidden=true` 会屏蔽低优先级的同名条目。只读 `[Desktop Entry]` 组（`[Desktop Action …]` 忽略）。
 - 过滤 `Type=Application`、`NoDisplay`、`Hidden`、`OnlyShowIn`/`NotShowIn`（当前桌面为 `Kons`）与 `TryExec`；`Name`/`GenericName`/`Comment`/`Keywords` 按 `LC_ALL`/`LC_MESSAGES`/`LANG` 本地化。
 - `Exec` 按规范的分词与字段码展开（`%f %F %u %U` 等移除、`%i` → `--icon`、`%c`、`%k`、`%%`）；`Terminal=true` 用 `$TERMINAL -e` 或已知终端包装；`Path` 作为工作目录。
-- 启动时覆盖 `WAYLAND_DISPLAY` 并**移除 `DISPLAY`**：Kons 不提供 X server，否则 X11 客户端会开到宿主桌面上。启动后 1.5 秒内非零退出视为失败，失败原因取该进程的输出并显示在 snackbar；仍在运行的进程由后台线程排空输出，不会因管道写满而阻塞。
+- 启动时覆盖 `WAYLAND_DISPLAY` 并**移除 `DISPLAY`**：Kons 不提供 X server，否则 X11 客户端会开到宿主桌面上。启动后 1.5 秒内非零退出视为失败，失败原因取该进程的输出并显示在 layout 中的 launcher applet；仍在运行的进程由后台线程排空输出，不会因管道写满而阻塞。
 - 固定项保存在 `$XDG_CONFIG_HOME/kons/pinned-apps`（每行一个 desktop ID，保持顺序）；文件不存在时按角色（浏览器、终端、文件、编辑器、播放器）各取一个已安装项作为默认。应用被卸载后其 ID 仍保留，重装后自动恢复。
 - 图标按 Icon Theme 规范查找：`KONS_ICON_THEME` → KDE `kdeglobals [Icons] Theme` → GTK `gtk-icon-theme-name` → KDE 默认 `breeze` → `hicolor`，再走 `Inherits` 链与未主题化目录；按 `Size`/`Scale`/`Type`(Fixed/Scalable/Threshold) 匹配，找不到精确尺寸时取最近尺寸。PNG 直接解码，SVG 用 Skia 的 SVG 模块按目标尺寸栅格化。目录列表按主题缓存，所以 85 个应用的图标解析与渲染各约 0.1–0.4 秒。
 - Skia 的 SVG 模块不实现 CSS 选择器，并且拒绝省略分隔符的变换数字，Breeze 与部分厂商图标因此会变黑或不显示。`SvgCompat` 在渲染前内联 `.class{…}` 规则到 `style`（内联样式仍优先）并重新分隔变换数字；测试覆盖这两类真实图标写法。
@@ -144,6 +152,7 @@ Column(Modifier.fillMaxSize()) {
 - `kons-base/src/uk/yurin/kons/runtime`：通用 Compose scene 宿主及渲染服务；通过 `ComposeHostCallbacks` 接入应用的事件循环。
 - `kons-base/src/uk/yurin/kons/window`：`WindowSlot`/`WindowHandle`、客户区渲染、命中几何、WM 呈现参数及纯 UI Scaffold。
 - `kons/src/uk/yurin/kons`：xdg 角色管理、seat/键鼠/触摸路由、交互 Modifier、拖放图标和 native 生命周期。
+- `kons/src/uk/yurin/kons/shell/Applet.kt`、`AppletStateStore.kt`、`AppletHost.kt`、`AppletViews.kt`：applet 模型、DataStore 多态持久化、活动状态与唯一渲染入口。
 - `kons/src/uk/yurin/kons/apps`：`.desktop` 解析与扫描、icon theme 查找、SVG 兼容处理、进程启动与固定项持久化；不依赖 Compose 状态，可独立测试。
 - `kons/src/App.kt`：实际的窗口排列及装饰策略。
 

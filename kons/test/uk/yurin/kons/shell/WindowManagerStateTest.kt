@@ -533,4 +533,86 @@ class WindowManagerStateTest {
         wm.activate(WorkspaceId(2))
         assertEquals(14.dp, wm.windowGap)
     }
+
+    @Test
+    fun appletSlotsMoveInsteadOfDuplicating() {
+        val wm = WindowManagerState(initialWorkspaceCount = 2)
+        wm.sync(listOf(first, second))
+        assertTrue(wm.placeApplet(AppletKind.Brightness))
+        val applet = WorkspaceSlot.Applet(AppletKind.Brightness)
+        assertEquals(
+            listOf(WorkspaceSlot.Window(first), WorkspaceSlot.Window(second), applet),
+            wm.activeSlots(),
+        )
+
+        // Reordering treats the applet as an ordinary slot.
+        assertTrue(wm.moveSlotInOrder(applet, -1))
+        assertEquals(
+            listOf(WorkspaceSlot.Window(first), applet, WorkspaceSlot.Window(second)),
+            wm.activeSlots(),
+        )
+        assertTrue(wm.swapSlots(applet, WorkspaceSlot.Window(first)))
+        assertEquals(
+            listOf(applet, WorkspaceSlot.Window(first), WorkspaceSlot.Window(second)),
+            wm.activeSlots(),
+        )
+
+        // Placing it on another workspace moves it rather than creating a second slot.
+        wm.activate(WorkspaceId(2))
+        assertTrue(wm.placeApplet(AppletKind.Brightness))
+        assertEquals(listOf(applet), wm.activeSlots())
+        wm.activate(WorkspaceId(1))
+        assertEquals(
+            listOf(WorkspaceSlot.Window(first), WorkspaceSlot.Window(second)),
+            wm.activeSlots(),
+        )
+    }
+
+    @Test
+    fun replaceSlotPutsTheWindowWhereTheAppletWas() {
+        val wm = WindowManagerState(initialWorkspaceCount = 1)
+        wm.sync(listOf(first))
+        val placeholder = WorkspaceSlot.Applet(AppletKind.Launcher, AppletInstanceId(3))
+        assertTrue(wm.placeApplet(AppletKind.Launcher, AppletInstanceId(3)))
+        assertEquals(
+            listOf(WorkspaceSlot.Window(first), placeholder),
+            wm.workspaces.single().slots,
+        )
+
+        assertTrue(wm.replaceSlot(placeholder, WorkspaceSlot.Window(second)))
+        assertEquals(
+            listOf(WorkspaceSlot.Window(first), WorkspaceSlot.Window(second)),
+            wm.workspaces.single().slots,
+        )
+        // The replacement is not re-appended when it becomes present.
+        wm.sync(listOf(first, second))
+        assertEquals(
+            listOf(WorkspaceSlot.Window(first), WorkspaceSlot.Window(second)),
+            wm.activeSlots(),
+        )
+    }
+
+    @Test
+    fun launcherNeedsAnExplicitInstanceAndAppletsSurviveWindowSync() {
+        val wm = WindowManagerState(initialWorkspaceCount = 1)
+        wm.sync(listOf(first))
+        assertFalse(wm.placeApplet(AppletKind.Launcher), "launcher slots need a per-launch instance")
+        assertTrue(wm.placeApplet(AppletKind.Theme))
+        // A window that maps later joins at the end; the applet keeps its slot.
+        wm.sync(listOf(first, second))
+        assertEquals(
+            listOf(WorkspaceSlot.Window(first), WorkspaceSlot.Applet(AppletKind.Theme), WorkspaceSlot.Window(second)),
+            wm.activeSlots(),
+        )
+    }
+
+    @Test
+    fun removingAWorkspaceDropsItsApplets() {
+        val wm = WindowManagerState(initialWorkspaceCount = 2)
+        wm.sync(listOf(first))
+        wm.activate(WorkspaceId(2))
+        assertTrue(wm.placeApplet(AppletKind.Brightness))
+        assertTrue(wm.removeWorkspace(WorkspaceId(2)))
+        assertTrue(wm.workspaces.none { WorkspaceSlot.Applet(AppletKind.Brightness) in it.slots })
+    }
 }

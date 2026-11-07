@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,7 +13,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,9 +24,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 import uk.yurin.kons.apps.AppIconLoader
 import uk.yurin.kons.apps.AppLauncher
+import uk.yurin.kons.apps.DesktopApp
 import uk.yurin.kons.runtime.LocalKeyBindings
 import uk.yurin.kons.runtime.LocalWlroots
 import uk.yurin.kons.window.LocalWindows
@@ -37,59 +34,87 @@ import uk.yurin.kons.window.WindowId
 import uk.yurin.kons.window.WindowSlot
 
 /**
- * Immersive Material You (Monet) drawer shell:
- * - Zero resident chrome (`WorkspaceArea` occupies 100% of the screen).
- * - Left edge drawer: global window list with live thumbnails.
- * - Top edge drawer: workspace carousel (layout schematics) and layout controls.
- * - Right edge drawer: Monet palette, pluggable wallpaper presets & system applets.
- * - Bottom edge: two-stage app launcher (pinned dock, then all apps).
+ * Immersive Material You (Monet) shell:
+ * - Resident topbar: pinned apps, the app browser button and compact applet chips; dragging it
+ *   down crossfades into the workspace carousel (layout schematics) and layout controls.
+ * - Zero other resident chrome (`WorkspaceArea` fills everything below the bar).
+ * - Left edge drawer: the global window list with live thumbnails.
+ * - Right edge drawer: one applet's full view in a Box.
+ * - Applets can also take a layout slot next to windows; launching an app inserts a launcher
+ *   applet there, replaced in place by the window once it maps.
  */
 @Composable
 internal fun KonsShell(preview: ShellPreview) {
     val wlroots = LocalWlroots.current
     val windows by LocalWindows.current.collectAsState()
     val wm = remember { WindowManagerState() }
-    val settings = remember { ShellSettings() }
     val drag = remember { ShellDragState() }
     val launcher = remember { AppLauncher({ wlroots.socketName }) }
     val catalog = remember { AppCatalog() }
     val iconLoader = remember { AppIconLoader() }
-    val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    val appletStore = remember { AppletStateStore() }
+    val applets = remember { AppletHost(appletStore) }
+    val launcherHost = remember(wm, scope) { LauncherHost(wm, scope, start = { app -> launcher.launch(app) }) }
+    LaunchedEffect(applets) { runCatching { applets.hydrate() } }
+
+    val theme = applets.theme
+    val brightness = applets.brightness
+
     var activeDrawer by remember { mutableStateOf(preview.activeDrawer) }
-    var launcherStage by remember { mutableStateOf(preview.launcherStage) }
-    var rightDrawerTab by remember { mutableIntStateOf(preview.rightDrawerTab) }
+    var selectedKind by remember { mutableStateOf(preview.kind) }
     var previewMenuWindow by remember { mutableStateOf<WindowId?>(null) }
 
-    // Only one edge surface is open at a time; the launcher's stage only counts while it owns the edge.
-    val stage = if (activeDrawer == ActiveDrawer.Bottom) launcherStage else LauncherStage.Hidden
-    fun setStage(next: LauncherStage) {
-        launcherStage = next
-        activeDrawer = if (next == LauncherStage.Hidden) ActiveDrawer.None else ActiveDrawer.Bottom
+    fun openApplet(kind: AppletKind) {
+        if (activeDrawer == ActiveDrawer.Right && selectedKind == kind) {
+            activeDrawer = ActiveDrawer.None
+        } else {
+            selectedKind = kind
+            activeDrawer = ActiveDrawer.Right
+        }
     }
+
     fun toggleDrawer(drawer: ActiveDrawer) {
         when {
-            drawer == ActiveDrawer.Bottom -> setStage(if (stage == LauncherStage.All) LauncherStage.Hidden else LauncherStage.All)
             activeDrawer == drawer -> activeDrawer = ActiveDrawer.None
+            drawer == ActiveDrawer.Right -> {
+                selectedKind = selectedKind ?: AppletKind.Theme
+                activeDrawer = drawer
+            }
             else -> activeDrawer = drawer
         }
     }
 
-    // Opening the launcher takes keyboard focus for its search field; closing
-    // it hands focus back to the window that had it.
-    val focusBeforeLauncher = remember { arrayOfNulls<WindowSlot>(1) }
-    LaunchedEffect(stage == LauncherStage.Hidden) {
-        if (stage != LauncherStage.Hidden) {
-            focusBeforeLauncher[0] = windows.firstOrNull { it.isFocused }
+    fun launch(app: DesktopApp) {
+        launcherHost.launch(app)
+        activeDrawer = ActiveDrawer.None
+    }
+
+    fun placeOrRemove(kind: AppletKind) {
+        val slot = WorkspaceSlot.Applet(kind)
+        if (wm.workspaceOf(slot) != null) wm.removeSlot(slot) else wm.placeApplet(kind)
+    }
+
+    // An overlay with a text field takes keyboard focus; closing hands it back to the focused window.
+    val focusBeforeOverlay = remember { arrayOfNulls<WindowSlot>(1) }
+    val overlayOpen = activeDrawer != ActiveDrawer.None
+    LaunchedEffect(overlayOpen) {
+        if (overlayOpen) {
+            focusBeforeOverlay[0] = windows.firstOrNull { it.isFocused }
         } else {
-            focusBeforeLauncher[0]?.takeIf { it.isAlive && it.isMapped }?.requestFocus()
-            focusBeforeLauncher[0] = null
+            focusBeforeOverlay[0]?.takeIf { it.isAlive && it.isMapped }?.requestFocus()
+            focusBeforeOverlay[0] = null
         }
     }
 
+    // The launcher replaces its placeholder slot before sync assigns the window, so the client
+    // appears where the applet was instead of at the end of the workspace.
     LaunchedEffect(windows) {
-        wm.sync(windows.map { it.id })
+        val ids = windows.map { it.id }
+        val taken = launcherHost.onWindows(ids)
+        wm.sync(ids)
+        taken.forEach { wm.requestActivateWindow(it) }
     }
 
     val keyBindings = LocalKeyBindings.current
@@ -99,17 +124,17 @@ internal fun KonsShell(preview: ShellPreview) {
             wm = wm,
             windows = { latestWindows },
             toggleDrawer = ::toggleDrawer,
-            closeDrawers = { setStage(LauncherStage.Hidden) },
+            openApplet = ::openApplet,
+            closeDrawers = { activeDrawer = ActiveDrawer.None },
         )
         val unregister = keyBindings.register(binds::handle)
         onDispose { unregister() }
     }
 
-    val wallpaper = settings.wallpaper
-
-    KonsTheme(wallpaper, settings) {
+    val wallpaper = theme.wallpaperKind.create()
+    KonsTheme(wallpaper, theme) {
         Box(Modifier.fillMaxSize()) {
-            WallpaperContent(wallpaper, settings)
+            WallpaperContent(wallpaper, theme.darkTheme)
             val fullscreen = wm.fullscreenWindow?.takeIf { id ->
                 id in wm.presentWindows && wm.workspaceOf(id) == wm.activeWorkspaceId &&
                     windows.firstOrNull { it.id == id }?.hasValidHints() == true
@@ -117,8 +142,17 @@ internal fun KonsShell(preview: ShellPreview) {
             WorkspaceArea(
                 wm = wm,
                 previewMenuWindow = previewMenuWindow,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = if (fullscreen == null) TopBarHeight else 0.dp),
                 drag = drag,
+                applets = applets,
+                launches = launcherHost.states,
+                catalog = catalog,
+                iconLoader = iconLoader,
+                onLaunch = ::launch,
+                onOpenApplet = ::openApplet,
+                onDismissLaunch = launcherHost::dismiss,
                 onPlacedWindows = { placed ->
                     if (preview.openFirstWindowMenu) {
                         previewMenuWindow = previewMenuWindow?.takeIf { it in placed } ?: placed.firstOrNull()
@@ -126,60 +160,55 @@ internal fun KonsShell(preview: ShellPreview) {
                 },
             )
             if (fullscreen == null) {
+                TopBar(
+                    expanded = activeDrawer == ActiveDrawer.Top,
+                    wm = wm,
+                    windows = windows,
+                    applets = applets,
+                    catalog = catalog,
+                    iconLoader = iconLoader,
+                    drag = drag,
+                    reduceTransparency = theme.reduceTransparency,
+                    onExpandedChange = { expanded ->
+                        activeDrawer = when {
+                            expanded -> ActiveDrawer.Top
+                            activeDrawer == ActiveDrawer.Top -> ActiveDrawer.None
+                            else -> activeDrawer
+                        }
+                    },
+                    onOpenApplet = ::openApplet,
+                    onLaunchApp = ::launch,
+                    onExit = { wlroots.requestStop() },
+                    modifier = Modifier.fillMaxSize(),
+                )
                 LeftDrawer(
                     open = activeDrawer == ActiveDrawer.Left,
                     wm = wm,
                     windows = windows,
                     drag = drag,
-                    settings = settings,
+                    reduceTransparency = theme.reduceTransparency,
                     onOpen = { activeDrawer = ActiveDrawer.Left },
                     onClose = { if (activeDrawer == ActiveDrawer.Left) activeDrawer = ActiveDrawer.None },
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
-                TopDrawer(
-                    open = activeDrawer == ActiveDrawer.Top,
-                    wm = wm,
-                    windows = windows,
-                    drag = drag,
-                    settings = settings,
-                    onOpen = { activeDrawer = ActiveDrawer.Top },
-                    onClose = { if (activeDrawer == ActiveDrawer.Top) activeDrawer = ActiveDrawer.None },
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
                 RightDrawer(
                     open = activeDrawer == ActiveDrawer.Right,
-                    tab = rightDrawerTab,
-                    settings = settings,
-                    windowGap = wm.windowGap,
-                    onWindowGapChange = wm::setWindowGap,
-                    onTab = { rightDrawerTab = it },
-                    onClose = { if (activeDrawer == ActiveDrawer.Right) activeDrawer = ActiveDrawer.None },
-                    onOpen = { activeDrawer = ActiveDrawer.Right },
-                    onExit = { wlroots.requestStop() },
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
-                BottomLauncher(
-                    stage = stage,
+                    applet = selectedKind?.let(applets::get),
                     catalog = catalog,
                     iconLoader = iconLoader,
-                    settings = settings,
-                    onStageChange = ::setStage,
-                    onLaunch = { app ->
-                        scope.launch {
-                            launcher.launch(app).exceptionOrNull()?.let { error ->
-                                snackbar.showSnackbar("Couldn't start ${app.name}: ${error.message}")
-                            }
-                        }
-                    },
+                    onLaunch = ::launch,
+                    onChange = applets::update,
+                    reduceTransparency = theme.reduceTransparency,
+                    placedInLayout = selectedKind?.let { wm.workspaceOf(WorkspaceSlot.Applet(it)) } != null,
+                    onTogglePlacement = { selectedKind?.let(::placeOrRemove) },
+                    onClose = { if (activeDrawer == ActiveDrawer.Right) activeDrawer = ActiveDrawer.None },
+                    onOpen = { toggleDrawer(ActiveDrawer.Right) },
+                    modifier = Modifier.align(Alignment.CenterEnd),
                 )
             }
-            BrightnessOverlay(settings)
-            NightLightOverlay(settings)
+            BrightnessOverlay(brightness.level)
+            NightLightOverlay(brightness.nightLight)
             DragGhost(drag, windows)
-            SnackbarHost(
-                snackbar,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
-            )
         }
     }
 }

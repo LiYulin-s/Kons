@@ -21,7 +21,7 @@ import uk.yurin.kons.window.WindowSlot
  * | Mod+Shift+←↑→↓ / H J K L      | move the focused window that way         |
  * | Mod+1…6                       | switch to workspace N                    |
  * | Mod+Shift+1…6                 | send the focused window to workspace N   |
- * | Mod+Space                     | toggle the app launcher (all apps)       |
+ * | Mod+Space                     | open the app browser applet in the right drawer |
  * | Mod+W / Mod+Tab               | toggle the window list / top drawer      |
  * | Mod+Escape                    | close drawers                            |
  * | Mod+, / Mod+.                 | previous / next layout                   |
@@ -34,6 +34,7 @@ internal class ShellKeybinds(
     private val wm: WindowManagerState,
     private val windows: () -> List<WindowSlot>,
     private val toggleDrawer: (ActiveDrawer) -> Unit,
+    private val openApplet: (AppletKind) -> Unit,
     private val closeDrawers: () -> Unit,
 ) {
     fun handle(event: KeyEvent): Boolean {
@@ -55,7 +56,7 @@ internal class ShellKeybinds(
         }
         if (shift) return false
         when (event.key) {
-            Key.Spacebar -> toggleDrawer(ActiveDrawer.Bottom)
+            Key.Spacebar -> openApplet(AppletKind.Apps)
             Key.W -> toggleDrawer(ActiveDrawer.Left)
             Key.Tab -> toggleDrawer(ActiveDrawer.Top)
             Key.Escape -> closeDrawers()

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -145,7 +146,7 @@ class WorkspacePresentationTest {
                     WorkspaceSlotMeasurePolicy(
                         coordinator = coordinator,
                         render = render,
-                        slotOrder = ids,
+                        slotOrder = ids.map { WorkspaceSlot.Window(it) },
                     )
                 },
             ) {
@@ -155,6 +156,71 @@ class WorkspacePresentationTest {
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun HostWithApplet(
+        wm: WindowManagerState,
+        coordinator: WorkspaceLayoutCoordinator,
+        probes: Map<WindowId, Probe>,
+        appletProbe: Probe,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val ids = probes.keys.toList()
+            val render = workspaceRenderRecord(wm)
+            val applets = render.slots.filterIsInstance<WorkspaceSlot.Applet>()
+            SlotLayout(
+                modifier = Modifier.size(maxWidth, maxHeight),
+                measurePolicy = remember(coordinator, render, ids, applets) {
+                    WorkspaceSlotMeasurePolicy(
+                        coordinator = coordinator,
+                        render = render,
+                        slotOrder = ids.map { WorkspaceSlot.Window(it) } + applets,
+                    )
+                },
+            ) {
+                ids.forEach { id ->
+                    androidx.compose.runtime.key(id) {
+                        slot { probes.getValue(id).Content() }
+                    }
+                }
+                applets.forEach { applet ->
+                    androidx.compose.runtime.key(applet) {
+                        slot { appletProbe.Content() }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun DpRect.px() = IntRect(
+        left.value.roundToInt(),
+        top.value.roundToInt(),
+        right.value.roundToInt(),
+        bottom.value.roundToInt(),
+    )
+
+    @Test
+    fun anAppletTakesALayoutSlotNextToWindows() {
+        val a = windowId(1)
+        val b = windowId(2)
+        val wm = WindowManagerState(initialWorkspaceCount = 1)
+        wm.sync(listOf(a, b))
+        assertTrue(wm.placeApplet(AppletKind.Theme))
+        val probes = mapOf(a to Probe(), b to Probe())
+        val appletProbe = Probe()
+        val coordinator = WorkspaceLayoutCoordinator(wm)
+        val scene = scene(1000, 600) { HostWithApplet(wm, coordinator, probes, appletProbe) }
+        try {
+            scene.frame()
+            scene.frame()
+            val expected = mainSubRects(3, Layout.MainSub(), DpSize(1000.dp, 600.dp), 8.dp).map { it.px() }
+            assertEquals(expected[0], probes.getValue(a).bounds, "window a keeps the main slot")
+            assertEquals(expected[1], probes.getValue(b).bounds, "window b keeps its stack slot")
+            assertEquals(expected[2], appletProbe.bounds, "the applet is measured and placed in the third slot")
+        } finally {
+            scene.close()
         }
     }
 

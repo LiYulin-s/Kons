@@ -30,16 +30,13 @@ class ThemeTest {
 
     @Test
     fun customWallpaperSeedHintDrivesThemeAndHonorsFallback() {
-        val settings = ShellSettings().apply {
-            darkTheme = true
-            dynamicColor = true
-        }
+        var theme by mutableStateOf(Applet.Theme(darkTheme = true, dynamicColor = true))
         val mint = Wallpaper.Custom("Mint", seedHint = Color(0xFF00C853)) {}
         var wallpaper by mutableStateOf<Wallpaper>(mint)
         var observedPrimary = Color.Unspecified
         var observedSeed = Color.Unspecified
         val scene = ImageComposeScene(100, 100) {
-            KonsTheme(wallpaper, settings) {
+            KonsTheme(wallpaper, theme) {
                 observedPrimary = MaterialTheme.colorScheme.primary
                 observedSeed = LocalMonetSeed.current
             }
@@ -70,7 +67,7 @@ class ThemeTest {
             awaitCondition("Rose scheme") { observedPrimary != mintPrimary }
             assertNotEquals(mintPrimary, observedPrimary)
 
-            settings.dynamicColor = false
+            theme = theme.copy(dynamicColor = false)
             frame()
             assertEquals(FallbackSeed, observedSeed)
         } finally {
@@ -80,15 +77,12 @@ class ThemeTest {
 
     @Test
     fun meshWallpapersProduceDistinctExtractedMonetSeeds() {
-        val settings = ShellSettings().apply {
-            darkTheme = true
-            dynamicColor = true
-        }
+        var theme by mutableStateOf(Applet.Theme(darkTheme = true, dynamicColor = true))
         var wallpaper by mutableStateOf<Wallpaper>(Wallpaper.Aurora)
         var observedPrimary = Color.Unspecified
         var observedSeed = Color.Unspecified
         val scene = ImageComposeScene(100, 100) {
-            KonsTheme(wallpaper, settings) {
+            KonsTheme(wallpaper, theme) {
                 observedPrimary = MaterialTheme.colorScheme.primary
                 observedSeed = LocalMonetSeed.current
             }
@@ -122,7 +116,7 @@ class ThemeTest {
             assertNotEquals(auroraSeed, observedSeed)
             assertNotEquals(auroraPrimary, observedPrimary)
 
-            settings.dynamicColor = false
+            theme = theme.copy(dynamicColor = false)
             awaitCondition("fallback seed") { observedSeed == FallbackSeed }
             assertTrue(observedSeed == FallbackSeed)
         } finally {

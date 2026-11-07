@@ -63,7 +63,7 @@ internal fun LeftDrawer(
     wm: WindowManagerState,
     windows: List<WindowSlot>,
     drag: ShellDragState,
-    settings: ShellSettings,
+    reduceTransparency: Boolean,
     onOpen: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -71,7 +71,7 @@ internal fun LeftDrawer(
     var dragTotal by remember { mutableFloatStateOf(0f) }
     val openThreshold = with(LocalDensity.current) { 32.dp.toPx() }
     val scrimInteraction = remember { MutableInteractionSource() }
-    val panelAlpha = if (settings.reduceTransparency) 1f else 0.94f
+    val panelAlpha = if (reduceTransparency) 1f else 0.94f
 
     BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
         val panelWidth = LeftDrawerWidth.coerceAtMost((maxWidth - 24.dp).coerceAtLeast(0.dp))

@@ -43,30 +43,40 @@ class WorkspaceSchematicTest {
     }
 
     private fun workspace(layout: Layout, floatRects: Map<WindowId, DpRect> = emptyMap()) =
-        Workspace(WorkspaceId(1), "W", listOf(a, b, c), layout, floatRects)
+        Workspace(WorkspaceId(1), "W", listOf(a, b, c).map(WorkspaceSlot::Window), layout, floatRects)
 
     @Test
     fun schematicUsesTheLayoutsOwnGeometry() {
-        val slots = workspaceSchematic(workspace(Layout.MainSub()), listOf(a, b, c), null, viewport, 10.dp)
+        val visible = listOf(a, b, c).map(WorkspaceSlot::Window)
+        val slots = workspaceSchematic(workspace(Layout.MainSub()), visible, null, viewport, 10.dp)
         assertEquals(mainSubRects(3, Layout.MainSub(), viewport, 10.dp), slots.map { it.rect })
-        assertEquals(listOf(a, b, c), slots.map { it.id })
+        assertEquals(visible, slots.map { it.slot })
+    }
+
+    @Test
+    fun appletSlotsTakeTheirOwnLayoutRects() {
+        val visible = listOf(WorkspaceSlot.Window(a), WorkspaceSlot.Applet(AppletKind.Theme), WorkspaceSlot.Window(b))
+        val slots = workspaceSchematic(workspace(Layout.MainSub()), visible, null, viewport, 10.dp)
+        assertEquals(mainSubRects(3, Layout.MainSub(), viewport, 10.dp), slots.map { it.rect })
+        assertEquals(AppletKind.Theme, (slots[1].slot as WorkspaceSlot.Applet).kind)
     }
 
     @Test
     fun maximizedOrFullscreenWindowCoversTheWholeSchematic() {
-        val slots = workspaceSchematic(workspace(Layout.Grid), listOf(a, b, c), special = b, viewport, 10.dp)
-        assertEquals(listOf(SchematicSlot(b, DpRect(0.dp, 0.dp, 1000.dp, 600.dp))), slots)
+        val visible = listOf(a, b, c).map(WorkspaceSlot::Window)
+        val slots = workspaceSchematic(workspace(Layout.Grid), visible, special = b, viewport, 10.dp)
+        assertEquals(listOf(SchematicSlot(WorkspaceSlot.Window(b), DpRect(0.dp, 0.dp, 1000.dp, 600.dp))), slots)
     }
 
     @Test
     fun niriSchematicFollowsTheScrollAndFloatTheSavedRects() {
-        val niri = workspaceSchematic(workspace(Layout.Niri(firstVisible = 1)), listOf(a, b, c), null, viewport, 10.dp)
+        val niri = workspaceSchematic(workspace(Layout.Niri(firstVisible = 1)), listOf(a, b, c).map(WorkspaceSlot::Window), null, viewport, 10.dp)
         assertTrue(niri[0].rect.right <= 0.dp, "column left of the view is off-screen")
         assertEquals(0.dp, niri[1].rect.left)
         assertEquals(1000.dp, niri[2].rect.right)
 
         val saved = DpRect(300.dp, 200.dp, 700.dp, 500.dp)
-        val float = workspaceSchematic(workspace(Layout.Float, mapOf(b to saved)), listOf(a, b), null, viewport, 10.dp)
+        val float = workspaceSchematic(workspace(Layout.Float, mapOf(b to saved)), listOf(a, b).map(WorkspaceSlot::Window), null, viewport, 10.dp)
         assertEquals(saved, float[1].rect)
         assertEquals(defaultFloatRect(0, viewport), float[0].rect)
     }
@@ -103,14 +113,20 @@ class WorkspaceSchematicTest {
         val scene = ImageComposeScene(1000, 500) {
             MaterialTheme {
                 Box(Modifier.fillMaxSize()) {
-                    TopDrawer(
-                        open = true,
+                    TopBar(
+                        expanded = true,
                         wm = wm,
                         windows = slots,
+                        applets = AppletHost(null),
+                        catalog = AppCatalog(scanner = { emptyList() }, store = null),
+                        iconLoader = null,
                         drag = ShellDragState(),
-                        settings = ShellSettings(),
-                        onOpen = {},
-                        onClose = {},
+                        reduceTransparency = false,
+                        onExpandedChange = {},
+                        onOpenApplet = {},
+                        onLaunchApp = {},
+                        onExit = {},
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }

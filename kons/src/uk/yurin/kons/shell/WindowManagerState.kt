@@ -15,6 +15,22 @@ import uk.yurin.kons.window.WindowId
 @JvmInline
 internal value class WorkspaceId(val value: Int)
 
+/** Identity of one applet instance inside a layout slot; 0 is the singleton, launcher launches count up. */
+@JvmInline
+internal value class AppletInstanceId(val value: Long)
+
+/**
+ * What occupies one layout slot: a mapped window or an applet. Slots share one ordered list, so an
+ * applet takes part in tiling exactly like a window.
+ */
+internal sealed interface WorkspaceSlot {
+    data class Window(val id: WindowId) : WorkspaceSlot
+    data class Applet(
+        val kind: AppletKind,
+        val instance: AppletInstanceId = AppletInstanceId(0),
+    ) : WorkspaceSlot
+}
+
 /**
  * One workspace owns its layout parameters and Float positions. Moving a
  * window between workspaces changes membership only; it never carries the
@@ -24,10 +40,13 @@ internal value class WorkspaceId(val value: Int)
 internal data class Workspace(
     val id: WorkspaceId,
     val name: String,
-    val windows: List<WindowId>,
+    val slots: List<WorkspaceSlot>,
     val layout: Layout = Layout.MainSub(),
     val floatRects: Map<WindowId, DpRect> = emptyMap(),
-)
+) {
+    val windows: List<WindowId> get() = slots.mapNotNull { (it as? WorkspaceSlot.Window)?.id }
+    val applets: List<WorkspaceSlot.Applet> get() = slots.mapNotNull { it as? WorkspaceSlot.Applet }
+}
 
 internal const val MaxWorkspaces = 6
 
@@ -167,7 +186,7 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
         } else {
             base.workspaces.map { workspace ->
                 if (workspace.id == base.activeWorkspaceId) {
-                    workspace.copy(windows = workspace.withIncoming(incoming))
+                    workspace.copy(slots = workspace.withIncoming(incoming))
                 } else {
                     workspace
                 }
@@ -191,8 +210,23 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
         return active.windows.filter { it in present && it !in hidden }
     }
 
+    /** The active workspace's slots in layout order; windows are filtered to visible ones, applets always stay. */
+    fun activeSlots(): List<WorkspaceSlot> {
+        val present = presentWindows
+        val hidden = minimized
+        return activeWorkspace().slots.filter { slot ->
+            when (slot) {
+                is WorkspaceSlot.Window -> slot.id in present && slot.id !in hidden
+                is WorkspaceSlot.Applet -> true
+            }
+        }
+    }
+
     fun workspaceOf(id: WindowId): WorkspaceId? =
         arrangement.workspaces.firstOrNull { id in it.windows }?.id
+
+    fun workspaceOf(slot: WorkspaceSlot): WorkspaceId? =
+        arrangement.workspaces.firstOrNull { slot in it.slots }?.id
 
     fun moveToWorkspace(id: WindowId, workspace: WorkspaceId) {
         if (id !in presentWindows) return
@@ -200,10 +234,11 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
         if (base.workspaces.none { it.id == workspace }) return
         val source = base.workspaces.firstOrNull { id in it.windows } ?: return
         if (source.id == workspace) return
+        val slot = WorkspaceSlot.Window(id)
         val workspaces = base.workspaces.map { entry ->
             when (entry.id) {
-                source.id -> entry.copy(windows = entry.windows - id)
-                workspace -> entry.copy(windows = entry.windows + id)
+                source.id -> entry.copy(slots = entry.slots - slot)
+                workspace -> entry.copy(slots = entry.slots + slot)
                 else -> entry
             }
         }
@@ -235,9 +270,10 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
         val removed = base.workspaces.firstOrNull { it.id == id } ?: return false
         val receiver = base.workspaces.first { it.id != id }
         val moved = removed.windows
+        val movedSlots = moved.map(WorkspaceSlot::Window)
         val workspaces = base.workspaces
             .filterNot { it.id == id }
-            .map { entry -> if (entry.id == receiver.id) entry.copy(windows = entry.windows + moved) else entry }
+            .map { entry -> if (entry.id == receiver.id) entry.copy(slots = entry.slots + movedSlots) else entry }
         val active = if (base.activeWorkspaceId == id) receiver.id else base.activeWorkspaceId
         publishArrangement(base.copy(
             workspaces = workspaces,
@@ -328,42 +364,101 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
      * New windows join the active workspace at its end, except in Niri, where
      * they open as columns right of the focused one, as niri does.
      */
-    private fun Workspace.withIncoming(incoming: List<WindowId>): List<WindowId> {
-        val anchor = focusedWindow?.let(windows::indexOf)?.takeIf { it >= 0 && layout is Layout.Niri }
-            ?: return windows + incoming
-        return windows.subList(0, anchor + 1) + incoming + windows.subList(anchor + 1, windows.size)
+    private fun Workspace.withIncoming(incoming: List<WindowId>): List<WorkspaceSlot> {
+        val added = incoming.map(WorkspaceSlot::Window)
+        val anchor = focusedWindow
+            ?.let { focused -> slots.indexOfFirst { it == WorkspaceSlot.Window(focused) } }
+            ?.takeIf { it >= 0 && layout is Layout.Niri }
+            ?: return slots + added
+        return slots.subList(0, anchor + 1) + added + slots.subList(anchor + 1, slots.size)
     }
 
-    fun moveInOrder(id: WindowId, delta: Int): Boolean {
-        if (id !in presentWindows) return false
+    /** Moves one slot by [delta] positions, swapping with whatever slot is there (applet or window). */
+    fun moveSlotInOrder(slot: WorkspaceSlot, delta: Int): Boolean {
         val base = arrangement
-        val workspace = base.workspaces.firstOrNull { id in it.windows } ?: return false
-        val index = workspace.windows.indexOf(id)
+        val workspace = base.workspaces.firstOrNull { slot in it.slots } ?: return false
+        val index = workspace.slots.indexOf(slot)
         val target = index + delta
-        if (target !in workspace.windows.indices || target == index) return false
-        val reordered = workspace.windows.toMutableList()
+        if (target !in workspace.slots.indices || target == index) return false
+        val reordered = workspace.slots.toMutableList()
         reordered[index] = reordered[target]
-        reordered[target] = id
-        publishArrangement(base.copy(
-            workspaces = base.workspaces.map {
-                if (it.id == workspace.id) it.copy(windows = reordered.toList()) else it
-            },
-        ),)
+        reordered[target] = slot
+        replaceWorkspace(workspace.copy(slots = reordered.toList()))
         return true
     }
 
-    /** Swaps two windows of the same workspace; the layout then re-places both slots. */
-    fun swapWindows(a: WindowId, b: WindowId): Boolean {
-        if (a == b || a !in presentWindows || b !in presentWindows) return false
+    /** Window-relative reorder used by handle drags; the slot step is the same in slot order. */
+    fun moveInOrder(id: WindowId, delta: Int): Boolean {
+        if (id !in presentWindows) return false
+        return moveSlotInOrder(WorkspaceSlot.Window(id), delta)
+    }
+
+    /** Swaps two slots of the same workspace; the layout then re-places both. */
+    fun swapSlots(a: WorkspaceSlot, b: WorkspaceSlot): Boolean {
+        if (a == b) return false
         val base = arrangement
-        val workspace = base.workspaces.firstOrNull { a in it.windows } ?: return false
-        val i = workspace.windows.indexOf(a)
-        val j = workspace.windows.indexOf(b)
+        val workspace = base.workspaces.firstOrNull { a in it.slots } ?: return false
+        val i = workspace.slots.indexOf(a)
+        val j = workspace.slots.indexOf(b)
         if (j < 0) return false
-        val reordered = workspace.windows.toMutableList()
+        val reordered = workspace.slots.toMutableList()
         reordered[i] = b
         reordered[j] = a
-        replaceWorkspace(workspace.copy(windows = reordered))
+        replaceWorkspace(workspace.copy(slots = reordered))
+        return true
+    }
+
+    fun swapWindows(a: WindowId, b: WindowId): Boolean {
+        if (a !in presentWindows || b !in presentWindows) return false
+        return swapSlots(WorkspaceSlot.Window(a), WorkspaceSlot.Window(b))
+    }
+
+    /** Removes any slot; the caller decides what a window removal means for the client. */
+    fun removeSlot(slot: WorkspaceSlot): Boolean {
+        val workspace = arrangement.workspaces.firstOrNull { slot in it.slots } ?: return false
+        if (slot is WorkspaceSlot.Window && floatGesture?.id == slot.id) floatGesture = null
+        replaceWorkspace(workspace.copy(slots = workspace.slots - slot))
+        return true
+    }
+
+    /**
+     * Replaces [slot] with [replacement] at the same index. The replacement window does not have to
+     * be present yet: the launcher inserts it before its `sync`, so the window appears where the
+     * placeholder was instead of at the end of the workspace. A window already assigned elsewhere
+     * is removed there, so no slot can reference it twice.
+     */
+    fun replaceSlot(slot: WorkspaceSlot, replacement: WorkspaceSlot): Boolean {
+        if (slot == replacement) return false
+        val base = arrangement
+        val workspace = base.workspaces.firstOrNull { slot in it.slots } ?: return false
+        val slots = workspace.slots.toMutableList()
+        slots[slots.indexOf(slot)] = replacement
+        val workspaces = base.workspaces.map { entry ->
+            when {
+                entry.id == workspace.id -> entry.copy(slots = slots.toList())
+                replacement is WorkspaceSlot.Window && replacement in entry.slots ->
+                    entry.copy(slots = entry.slots - replacement)
+                else -> entry
+            }
+        }
+        publishArrangement(base.copy(workspaces = workspaces))
+        return true
+    }
+
+    /**
+     * Adds an applet to the active workspace. A singleton applet (instance 0) moves instead of
+     * duplicating; the launcher uses distinct instance ids so several can coexist.
+     */
+    fun placeApplet(kind: AppletKind, instance: AppletInstanceId = AppletInstanceId(0)): Boolean {
+        if (kind == AppletKind.Launcher && instance == AppletInstanceId(0)) return false
+        val base = arrangement
+        val activeId = base.activeWorkspaceId
+        val slot = WorkspaceSlot.Applet(kind, instance)
+        val workspaces = base.workspaces.map { entry ->
+            val slots = entry.slots - slot
+            entry.copy(slots = if (entry.id == activeId) slots + slot else slots)
+        }
+        publishArrangement(base.copy(workspaces = workspaces))
         return true
     }
 
@@ -496,11 +591,12 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
 
         when (workspace.layout) {
             is Layout.Float -> {
-                if (workspace.windows.lastOrNull() == id) return
-                val order = workspace.windows - id + id
+                val window = WorkspaceSlot.Window(id)
+                if (workspace.slots.lastOrNull() == window) return
+                val order = workspace.slots - window + window
                 publishArrangement(base.copy(
-                    workspaces = base.workspaces.map {
-                        if (it.id == workspace.id) it.copy(windows = order) else it
+                    workspaces = base.workspaces.map { entry ->
+                        if (entry.id == workspace.id) entry.copy(slots = order) else entry
                     },
                 ),)
             }

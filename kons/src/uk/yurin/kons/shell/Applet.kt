@@ -13,7 +13,6 @@ import kotlinx.serialization.encoding.Encoder
  * Applet categories, parallel to [LayoutKind]: a stable label for UI, [persisted] for storage, and
  * [create] for the default value of a restorable kind.
  */
-@Serializable
 internal enum class AppletKind(val label: String) {
     Theme("Theme"),
     Brightness("Brightness"),
@@ -53,7 +52,7 @@ internal sealed interface Applet {
         val darkTheme: Boolean = true,
         val dynamicColor: Boolean = true,
         @Serializable(with = PaletteStyleSerializer::class) val paletteStyle: PaletteStyle = PaletteStyle.TonalSpot,
-        val wallpaperKind: WallpaperKind = WallpaperKind.Aurora,
+        @Serializable(with = WallpaperKindSerializer::class) val wallpaperKind: WallpaperKind = WallpaperKind.Aurora,
         val reduceTransparency: Boolean = false,
     ) : Applet {
         override val label get() = "Theme"
@@ -97,4 +96,16 @@ internal object PaletteStyleSerializer : KSerializer<PaletteStyle> {
 
     override fun deserialize(decoder: Decoder): PaletteStyle =
         PaletteStyle.fromNameOrNull(decoder.decodeString()) ?: PaletteStyle.TonalSpot
+}
+
+/** Wallpaper presets by name; a preset removed in a future build falls back to [WallpaperKind.Aurora]. */
+internal object WallpaperKindSerializer : KSerializer<WallpaperKind> {
+    override val descriptor = PrimitiveSerialDescriptor("WallpaperKind", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: WallpaperKind) = encoder.encodeString(value.name)
+
+    override fun deserialize(decoder: Decoder): WallpaperKind {
+        val name = decoder.decodeString()
+        return WallpaperKind.entries.firstOrNull { it.name == name } ?: WallpaperKind.Aurora
+    }
 }

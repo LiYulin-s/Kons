@@ -29,7 +29,7 @@ import uk.yurin.kons.window.WindowId
 import uk.yurin.kons.window.WindowSlot
 
 @Immutable
-internal data class SchematicSlot(val id: WindowId, val rect: DpRect)
+internal data class SchematicSlot(val slot: WorkspaceSlot, val rect: DpRect)
 
 /**
  * The workspace exactly as its layout would place it in [viewport]: the same
@@ -39,18 +39,19 @@ internal data class SchematicSlot(val id: WindowId, val rect: DpRect)
  */
 internal fun workspaceSchematic(
     workspace: Workspace,
-    visible: List<WindowId>,
+    visible: List<WorkspaceSlot>,
     special: WindowId?,
     viewport: DpSize,
     gap: Dp,
 ): List<SchematicSlot> {
-    if (special != null && special in visible) {
-        return listOf(SchematicSlot(special, DpRect(0.dp, 0.dp, viewport.width, viewport.height)))
+    if (special != null && visible.any { it == WorkspaceSlot.Window(special) }) {
+        return listOf(SchematicSlot(WorkspaceSlot.Window(special), DpRect(0.dp, 0.dp, viewport.width, viewport.height)))
     }
     val rects = suggestedSlotRects(workspace.layout, visible.size, viewport, gap) { index, area ->
-        workspace.floatRects[visible[index]] ?: defaultFloatRect(index, area)
+        val window = visible.getOrNull(index) as? WorkspaceSlot.Window
+        window?.let { workspace.floatRects[it.id] } ?: defaultFloatRect(index, area)
     }
-    return visible.zip(rects) { id, rect -> SchematicSlot(id, rect) }
+    return visible.zip(rects) { slot, rect -> SchematicSlot(slot, rect) }
 }
 
 private val SchematicShape = RoundedCornerShape(10.dp)
@@ -68,8 +69,15 @@ internal fun WorkspaceSchematic(
     windows: List<WindowSlot>,
     modifier: Modifier = Modifier,
 ) {
-    val visible = workspace.windows.filter { it in wm.presentWindows && it !in wm.minimized }
-    val special = wm.fullscreenWindow?.takeIf { it in visible } ?: wm.maximizedWindow?.takeIf { it in visible }
+    val visible = workspace.slots.filter { slot ->
+        when (slot) {
+            is WorkspaceSlot.Window -> slot.id in wm.presentWindows && slot.id !in wm.minimized
+            is WorkspaceSlot.Applet -> true
+        }
+    }
+    val visibleWindows = visible.mapNotNull { (it as? WorkspaceSlot.Window)?.id }
+    val special = wm.fullscreenWindow?.takeIf { it in visibleWindows }
+        ?: wm.maximizedWindow?.takeIf { it in visibleWindows }
     val viewport = wm.viewport
     val slots = workspaceSchematic(workspace, visible, special, viewport, wm.windowGap)
     val byId = windows.associateBy { it.id }
@@ -89,13 +97,35 @@ internal fun WorkspaceSchematic(
         }
         Layout(
             content = {
-                slots.forEach { slot ->
-                    key(slot.id) {
-                        val window = byId[slot.id]
-                        if (window != null) {
-                            WindowThumbnail(window, shape = SchematicCellShape, highlighted = window.isFocused)
-                        } else {
-                            Box(Modifier.clip(SchematicCellShape).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+                slots.forEach { schematic ->
+                    key(schematic.slot.toString()) {
+                        when (val slot = schematic.slot) {
+                            is WorkspaceSlot.Window -> {
+                                val window = byId[slot.id]
+                                if (window != null) {
+                                    WindowThumbnail(window, shape = SchematicCellShape, highlighted = window.isFocused)
+                                } else {
+                                    Box(
+                                        Modifier
+                                            .clip(SchematicCellShape)
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                    )
+                                }
+                            }
+                            is WorkspaceSlot.Applet -> Box(
+                                Modifier
+                                    .clip(SchematicCellShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                // Scaled cells are tiny; the kind icon is the readable signal.
+                                ShellIcon(
+                                    slot.kind.icon,
+                                    contentDescription = slot.kind.label,
+                                    modifier = Modifier.size(10.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
                         }
                     }
                 }

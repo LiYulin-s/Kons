@@ -21,7 +21,7 @@ internal val LocalMonetSeed = staticCompositionLocalOf { FallbackSeed }
  * `kmpalette` and cached per preset; [Wallpaper.Custom] uses its [Wallpaper.Custom.seedHint].
  */
 @Composable
-internal fun KonsTheme(wallpaper: Wallpaper, settings: ShellSettings, content: @Composable () -> Unit) {
+internal fun KonsTheme(wallpaper: Wallpaper, theme: Applet.Theme, content: @Composable () -> Unit) {
     val palette = rememberPaletteState()
     val extracted = when (wallpaper) {
         is Wallpaper.Mesh -> {
@@ -31,12 +31,12 @@ internal fun KonsTheme(wallpaper: Wallpaper, settings: ShellSettings, content: @
         }
         is Wallpaper.Custom -> wallpaper.seedHint
     }
-    val seed = if (settings.dynamicColor) extracted else FallbackSeed
+    val seed = if (theme.dynamicColor) extracted else FallbackSeed
     CompositionLocalProvider(LocalMonetSeed provides seed) {
         DynamicMaterialTheme(
             seedColor = seed,
-            isDark = settings.darkTheme,
-            style = settings.paletteStyle,
+            isDark = theme.darkTheme,
+            style = theme.paletteStyle,
             animate = true,
         ) {
             // Translucent panels pass `color.copy(alpha)`, which contentColorFor()

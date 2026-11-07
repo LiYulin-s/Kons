@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.KSerializer
 import uk.yurin.kons.apps.XdgDirs
 
 /**
@@ -44,8 +45,7 @@ internal class AppletStateStore(
     suspend fun load(): List<Applet> =
         store.data.first().asMap().mapNotNull { (key, value) ->
             if (!key.name.startsWith(KeyPrefix)) return@mapNotNull null
-            val raw = value as? String ?: return@mapNotNull null
-            runCatching { json.decodeFromString(serializer<Applet>(), raw) }.getOrNull()
+            decodeAppletState(value as? String, json, serializer<Applet>())
         }.filter { it.persisted }
 
     /** Key is `applet.<fully-qualified class name>`; value is the polymorphic JSON that repeats it. */
@@ -65,3 +65,7 @@ internal class AppletStateStore(
         const val KeyPrefix = "applet."
     }
 }
+
+/** One stored value → an applet, or null when it is absent, an unknown class, or a bad payload. */
+internal fun <T> decodeAppletState(raw: String?, json: Json, serializer: KSerializer<T>): T? =
+    raw?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() }

@@ -200,7 +200,7 @@ class GesturesTest {
     }
 
     @Test
-    fun draggingAWindowRowToTheTopEdgeOpensTheTopDrawerAsDropTarget() {
+    fun draggingAWindowRowToTheTopEdgeExpandsTheTopBarAsDropTarget() {
         val id = WindowId(1)
         val handle = fixtureHandle(1L)
         val wm = WindowManagerState(2)
@@ -209,7 +209,8 @@ class GesturesTest {
         wm.selectLayout(LayoutKind.Float)
         wm.activate(WorkspaceId(1))
         val drag = ShellDragState()
-        val settings = ShellSettings()
+        val applets = AppletHost(null)
+        val catalog = AppCatalog(scanner = { emptyList() }, store = null)
         var activeDrawer by mutableStateOf(ActiveDrawer.Left)
         val windows = listOf(windowSlot(handle))
         val scene = ImageComposeScene(1000, 700) {
@@ -220,18 +221,26 @@ class GesturesTest {
                         wm = wm,
                         windows = windows,
                         drag = drag,
-                        settings = settings,
+                        reduceTransparency = false,
                         onOpen = { activeDrawer = ActiveDrawer.Left },
                         onClose = { activeDrawer = ActiveDrawer.None },
                     )
-                    TopDrawer(
-                        open = activeDrawer == ActiveDrawer.Top,
+                    TopBar(
+                        expanded = activeDrawer == ActiveDrawer.Top,
                         wm = wm,
                         windows = windows,
+                        applets = applets,
+                        catalog = catalog,
+                        iconLoader = null,
                         drag = drag,
-                        settings = settings,
-                        onOpen = { activeDrawer = ActiveDrawer.Top },
-                        onClose = { activeDrawer = ActiveDrawer.None },
+                        reduceTransparency = false,
+                        onExpandedChange = { expanded ->
+                            activeDrawer = if (expanded) ActiveDrawer.Top else ActiveDrawer.None
+                        },
+                        onOpenApplet = {},
+                        onLaunchApp = {},
+                        onExit = {},
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
@@ -259,10 +268,11 @@ class GesturesTest {
     }
 
     @Test
-    fun edgeSwipeOpensLeftDrawerAndTopDrawerSwitchesLayout() {
+    fun edgeSwipeOpensLeftDrawerAndTopBarSheetSwitchesLayout() {
         val wm = WindowManagerState(2)
         val drag = ShellDragState()
-        val settings = ShellSettings()
+        val applets = AppletHost(null)
+        val catalog = AppCatalog(scanner = { emptyList() }, store = null)
         var activeDrawer by mutableStateOf(ActiveDrawer.None)
         val scene = ImageComposeScene(800, 600) {
             MaterialTheme {
@@ -272,18 +282,26 @@ class GesturesTest {
                         wm = wm,
                         windows = emptyList(),
                         drag = drag,
-                        settings = settings,
+                        reduceTransparency = false,
                         onOpen = { activeDrawer = ActiveDrawer.Left },
                         onClose = { activeDrawer = ActiveDrawer.None },
                     )
-                    TopDrawer(
-                        open = activeDrawer == ActiveDrawer.Top,
+                    TopBar(
+                        expanded = activeDrawer == ActiveDrawer.Top,
                         wm = wm,
                         windows = emptyList(),
+                        applets = applets,
+                        catalog = catalog,
+                        iconLoader = null,
                         drag = drag,
-                        settings = settings,
-                        onOpen = { activeDrawer = ActiveDrawer.Top },
-                        onClose = { activeDrawer = ActiveDrawer.None },
+                        reduceTransparency = false,
+                        onExpandedChange = { expanded ->
+                            activeDrawer = if (expanded) ActiveDrawer.Top else ActiveDrawer.None
+                        },
+                        onOpenApplet = {},
+                        onLaunchApp = {},
+                        onExit = {},
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
@@ -298,7 +316,7 @@ class GesturesTest {
             scene.pointer(PointerEventType.Release, Offset(90f, 300f), false)
             assertEquals(ActiveDrawer.Left, activeDrawer)
 
-            // Close and swipe down from top edge to open TopDrawer
+            // Close, then drag the topbar down to reveal the workspace sheet
             activeDrawer = ActiveDrawer.None
             scene.frame()
             scene.pointer(PointerEventType.Press, Offset(400f, 2f), true)

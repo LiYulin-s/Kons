@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import kotlinx.serialization.Serializable
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Color4f
 import org.jetbrains.skia.FilterTileMode
@@ -21,7 +20,6 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Shader
 import org.jetbrains.skia.Surface
 
-@Serializable
 internal enum class WallpaperKind(val label: String) {
     Aurora("Aurora"),
     Ember("Ember"),
@@ -206,25 +204,25 @@ internal fun rememberWallpaperBitmap(spec: Wallpaper.Mesh): ImageBitmap =
 @Composable
 internal fun WallpaperContent(
     wallpaper: Wallpaper,
-    settings: ShellSettings,
+    darkTheme: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.fillMaxSize()) {
         wallpaper.Content(Modifier.fillMaxSize())
-        val scrim = if (settings.darkTheme) 0.26f else 0.08f
+        val scrim = if (darkTheme) 0.26f else 0.08f
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)))
     }
 }
 
 @Composable
-internal fun BrightnessOverlay(settings: ShellSettings) {
-    val alpha = (1f - settings.brightness) * 0.55f
+internal fun BrightnessOverlay(level: Float) {
+    val alpha = (1f - level) * 0.55f
     if (alpha > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = alpha)))
 }
 
 @Composable
-internal fun NightLightOverlay(settings: ShellSettings) {
-    if (settings.nightLight) {
+internal fun NightLightOverlay(enabled: Boolean) {
+    if (enabled) {
         Box(Modifier.fillMaxSize().background(Color(0xFFFFB74D).copy(alpha = 0.12f)))
     }
 }

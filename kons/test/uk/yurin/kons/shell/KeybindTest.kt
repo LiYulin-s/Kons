@@ -36,12 +36,14 @@ class KeybindTest {
         val focusRequests = mutableListOf<WindowId>()
         val closes = mutableListOf<WindowId>()
         var drawer = ActiveDrawer.None
+        var openedApplet: AppletKind? = null
         var focused: WindowId? = null
         val slots = ids.map { id -> windowSlot(handle(id)) }
         val binds = ShellKeybinds(
             wm = wm,
             windows = { slots },
             toggleDrawer = { target -> drawer = if (drawer == target) ActiveDrawer.None else target },
+            openApplet = { kind -> openedApplet = kind },
             closeDrawers = { drawer = ActiveDrawer.None },
         )
 
@@ -175,14 +177,14 @@ class KeybindTest {
     fun drawerBindingsToggleAndEscapeClosesThem() {
         val world = World(emptyList())
         world.press(Key.Spacebar, meta = true)
-        assertEquals(ActiveDrawer.Bottom, world.drawer)
+        assertEquals(AppletKind.Apps, world.openedApplet)
         world.press(Key.W, alt = true)
         assertEquals(ActiveDrawer.Left, world.drawer)
         world.press(Key.Tab, alt = true)
         assertEquals(ActiveDrawer.Top, world.drawer)
         world.press(Key.Tab, meta = true)
         assertEquals(ActiveDrawer.None, world.drawer)
-        world.press(Key.Spacebar, meta = true)
+        world.press(Key.W, meta = true)
         world.press(Key.Escape, meta = true)
         assertEquals(ActiveDrawer.None, world.drawer)
     }
