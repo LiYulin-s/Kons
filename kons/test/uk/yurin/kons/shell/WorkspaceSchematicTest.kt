@@ -55,10 +55,10 @@ class WorkspaceSchematicTest {
 
     @Test
     fun appletSlotsTakeTheirOwnLayoutRects() {
-        val visible = listOf(WorkspaceSlot.Window(a), WorkspaceSlot.Applet(AppletKind.Theme), WorkspaceSlot.Window(b))
+        val visible = listOf(WorkspaceSlot.Window(a), WorkspaceSlot.Applet(AppletKind.Brightness), WorkspaceSlot.Window(b))
         val slots = workspaceSchematic(workspace(Layout.MainSub()), visible, null, viewport, 10.dp)
         assertEquals(mainSubRects(3, Layout.MainSub(), viewport, 10.dp), slots.map { it.rect })
-        assertEquals(AppletKind.Theme, (slots[1].slot as WorkspaceSlot.Applet).kind)
+        assertEquals(AppletKind.Brightness, (slots[1].slot as WorkspaceSlot.Applet).kind)
     }
 
     @Test
@@ -118,13 +118,11 @@ class WorkspaceSchematicTest {
                         wm = wm,
                         windows = slots,
                         applets = AppletHost(null),
-                        catalog = AppCatalog(scanner = { emptyList() }, store = null),
-                        iconLoader = null,
                         drag = ShellDragState(),
                         reduceTransparency = false,
                         onExpandedChange = {},
-                        onOpenApplet = {},
-                        onLaunchApp = {},
+                        onLauncher = {},
+                        onOpenApplets = {},
                         onExit = {},
                         modifier = Modifier.fillMaxSize(),
                     )

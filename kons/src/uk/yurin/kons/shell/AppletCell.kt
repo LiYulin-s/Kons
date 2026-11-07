@@ -37,7 +37,7 @@ import uk.yurin.kons.resources.ic_open_in_full
 internal fun AppletCell(
     slot: WorkspaceSlot.Applet,
     content: @Composable (Modifier) -> Unit,
-    onOpen: (AppletKind) -> Unit,
+    onOpen: () -> Unit,
     onMoveBy: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -65,7 +65,7 @@ internal fun AppletCell(
                             },
                             onDragEnd = { dragTotal = 0f },
                             onDragCancel = { dragTotal = 0f },
-                            onClick = { onOpen(slot.kind) },
+                            onClick = onOpen,
                         )
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

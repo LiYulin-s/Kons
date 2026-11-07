@@ -569,11 +569,11 @@ class WindowManagerStateTest {
     }
 
     @Test
-    fun replaceSlotPutsTheWindowWhereTheAppletWas() {
+    fun replaceSlotPutsTheWindowWhereTheLauncherWas() {
         val wm = WindowManagerState(initialWorkspaceCount = 1)
         wm.sync(listOf(first))
-        val placeholder = WorkspaceSlot.Applet(AppletKind.Launcher, AppletInstanceId(3))
-        assertTrue(wm.placeApplet(AppletKind.Launcher, AppletInstanceId(3)))
+        val placeholder = WorkspaceSlot.Launcher(AppletInstanceId(3))
+        assertTrue(wm.placeLauncher(AppletInstanceId(3)))
         assertEquals(
             listOf(WorkspaceSlot.Window(first), placeholder),
             wm.workspaces.single().slots,
@@ -593,15 +593,21 @@ class WindowManagerStateTest {
     }
 
     @Test
-    fun launcherNeedsAnExplicitInstanceAndAppletsSurviveWindowSync() {
+    fun launcherIsOneSpecialSlotAndAppletsSurviveWindowSync() {
         val wm = WindowManagerState(initialWorkspaceCount = 1)
         wm.sync(listOf(first))
-        assertFalse(wm.placeApplet(AppletKind.Launcher), "launcher slots need a per-launch instance")
-        assertTrue(wm.placeApplet(AppletKind.Theme))
-        // A window that maps later joins at the end; the applet keeps its slot.
+        assertTrue(wm.placeApplet(AppletKind.Brightness))
+        assertTrue(wm.placeLauncher(AppletInstanceId(3)))
+        assertFalse(wm.placeLauncher(AppletInstanceId(4)), "only one launcher can be raised at a time")
+        // A window that maps later joins at the end; applet and launcher keep their slots.
         wm.sync(listOf(first, second))
         assertEquals(
-            listOf(WorkspaceSlot.Window(first), WorkspaceSlot.Applet(AppletKind.Theme), WorkspaceSlot.Window(second)),
+            listOf(
+                WorkspaceSlot.Window(first),
+                WorkspaceSlot.Applet(AppletKind.Brightness),
+                WorkspaceSlot.Launcher(AppletInstanceId(3)),
+                WorkspaceSlot.Window(second),
+            ),
             wm.activeSlots(),
         )
     }

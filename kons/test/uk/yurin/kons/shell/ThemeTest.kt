@@ -30,7 +30,7 @@ class ThemeTest {
 
     @Test
     fun customWallpaperSeedHintDrivesThemeAndHonorsFallback() {
-        var theme by mutableStateOf(Applet.Theme(darkTheme = true, dynamicColor = true))
+        var theme by mutableStateOf(SettingsState(darkTheme = true, dynamicColor = true))
         val mint = Wallpaper.Custom("Mint", seedHint = Color(0xFF00C853)) {}
         var wallpaper by mutableStateOf<Wallpaper>(mint)
         var observedPrimary = Color.Unspecified
@@ -77,7 +77,7 @@ class ThemeTest {
 
     @Test
     fun meshWallpapersProduceDistinctExtractedMonetSeeds() {
-        var theme by mutableStateOf(Applet.Theme(darkTheme = true, dynamicColor = true))
+        var theme by mutableStateOf(SettingsState(darkTheme = true, dynamicColor = true))
         var wallpaper by mutableStateOf<Wallpaper>(Wallpaper.Aurora)
         var observedPrimary = Color.Unspecified
         var observedSeed = Color.Unspecified

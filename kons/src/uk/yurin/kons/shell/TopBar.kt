@@ -52,8 +52,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import uk.yurin.kons.apps.AppIconLoader
-import uk.yurin.kons.apps.DesktopApp
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_add
 import uk.yurin.kons.resources.ic_apps
@@ -71,9 +69,6 @@ import uk.yurin.kons.window.WindowSlot
 /** Resident height of the topbar; [WorkspaceArea] is padded by it so windows never sit under the bar. */
 internal val TopBarHeight = 44.dp
 
-/** Compact applets shown in the topbar, in display order. */
-internal val TopBarKinds = listOf(AppletKind.Theme, AppletKind.Brightness)
-
 /** Dragging a window into this band at the top edge expands the bar as a drop target. */
 private val TopDragEdge = 48.dp
 
@@ -83,7 +78,7 @@ private val WorkspaceCardWidth = 208.dp
  * Resident topbar plus the top drawer it reveals.
  *
  * Collapsed it is a 44dp row: pinned app icons, an all-apps button, then one compact chip per
- * [TopBarKinds] applet. Dragging the row down crossfades into the workspace sheet (workspace
+ * applet that Settings allows in the topbar. Dragging the row down crossfades into the workspace sheet (workspace
  * carousel of layout schematics, layout segmented buttons, layout parameters and the window gap),
  * with a scrim that closes it. Dragging a window to the top edge expands it as a drop target and
  * collapses it again when that drag ends.
@@ -94,13 +89,11 @@ internal fun TopBar(
     wm: WindowManagerState,
     windows: List<WindowSlot>,
     applets: AppletHost,
-    catalog: AppCatalog,
-    iconLoader: AppIconLoader?,
     drag: ShellDragState,
     reduceTransparency: Boolean,
     onExpandedChange: (Boolean) -> Unit,
-    onOpenApplet: (AppletKind) -> Unit,
-    onLaunchApp: (DesktopApp) -> Unit,
+    onLauncher: () -> Unit,
+    onOpenApplets: () -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -152,11 +145,9 @@ internal fun TopBar(
                 } else {
                     TopBarRow(
                         applets = applets,
-                        catalog = catalog,
-                        iconLoader = iconLoader,
                         panelAlpha = panelAlpha,
-                        onOpenApplet = onOpenApplet,
-                        onLaunchApp = onLaunchApp,
+                        onLauncher = onLauncher,
+                        onOpenApplets = onOpenApplets,
                         onExpand = { onExpandedChange(true) },
                     )
                 }
@@ -168,11 +159,9 @@ internal fun TopBar(
 @Composable
 private fun TopBarRow(
     applets: AppletHost,
-    catalog: AppCatalog,
-    iconLoader: AppIconLoader?,
     panelAlpha: Float,
-    onOpenApplet: (AppletKind) -> Unit,
-    onLaunchApp: (DesktopApp) -> Unit,
+    onLauncher: () -> Unit,
+    onOpenApplets: () -> Unit,
     onExpand: () -> Unit,
 ) {
     var dragTotal by remember { mutableFloatStateOf(0f) }
@@ -199,25 +188,11 @@ private fun TopBarRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        catalog.pinnedApps.take(6).forEach { app ->
-            PinnedAppButton(app, iconLoader) { onLaunchApp(app) }
-        }
-        TooltipIconButton(Res.drawable.ic_apps, "All apps", onClick = { onOpenApplet(AppletKind.Apps) })
+        TooltipIconButton(Res.drawable.ic_apps, "Launcher", onClick = onLauncher)
         Spacer(Modifier.weight(1f))
-        TopBarKinds.forEach { kind ->
-            val applet = applets[kind] ?: return@forEach
-            AppletChip(applet) { onOpenApplet(kind) }
+        applets.topbarKinds.forEach { kind ->
+            AppletChip(applets.get(kind), onOpenApplets)
         }
-    }
-}
-
-@Composable
-private fun PinnedAppButton(app: DesktopApp, iconLoader: AppIconLoader?, onClick: () -> Unit) {
-    Box(
-        Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        AppIcon(app, iconLoader, 24.dp)
     }
 }
 

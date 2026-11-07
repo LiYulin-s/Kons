@@ -210,7 +210,6 @@ class GesturesTest {
         wm.activate(WorkspaceId(1))
         val drag = ShellDragState()
         val applets = AppletHost(null)
-        val catalog = AppCatalog(scanner = { emptyList() }, store = null)
         var activeDrawer by mutableStateOf(ActiveDrawer.Left)
         val windows = listOf(windowSlot(handle))
         val scene = ImageComposeScene(1000, 700) {
@@ -230,15 +229,13 @@ class GesturesTest {
                         wm = wm,
                         windows = windows,
                         applets = applets,
-                        catalog = catalog,
-                        iconLoader = null,
                         drag = drag,
                         reduceTransparency = false,
                         onExpandedChange = { expanded ->
                             activeDrawer = if (expanded) ActiveDrawer.Top else ActiveDrawer.None
                         },
-                        onOpenApplet = {},
-                        onLaunchApp = {},
+                        onLauncher = {},
+                        onOpenApplets = {},
                         onExit = {},
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -272,7 +269,6 @@ class GesturesTest {
         val wm = WindowManagerState(2)
         val drag = ShellDragState()
         val applets = AppletHost(null)
-        val catalog = AppCatalog(scanner = { emptyList() }, store = null)
         var activeDrawer by mutableStateOf(ActiveDrawer.None)
         val scene = ImageComposeScene(800, 600) {
             MaterialTheme {
@@ -291,15 +287,13 @@ class GesturesTest {
                         wm = wm,
                         windows = emptyList(),
                         applets = applets,
-                        catalog = catalog,
-                        iconLoader = null,
                         drag = drag,
                         reduceTransparency = false,
                         onExpandedChange = { expanded ->
                             activeDrawer = if (expanded) ActiveDrawer.Top else ActiveDrawer.None
                         },
-                        onOpenApplet = {},
-                        onLaunchApp = {},
+                        onLauncher = {},
+                        onOpenApplets = {},
                         onExit = {},
                         modifier = Modifier.fillMaxSize(),
                     )

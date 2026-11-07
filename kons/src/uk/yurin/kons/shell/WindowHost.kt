@@ -147,7 +147,7 @@ internal class WorkspaceLayoutCoordinator(private val wm: WindowManagerState) {
                     slot.id !in render.minimized &&
                     slot.id !in render.invalidHints &&
                     children[slot] != null
-                is WorkspaceSlot.Applet -> children[slot] != null
+                is WorkspaceSlot.Applet, is WorkspaceSlot.Launcher -> children[slot] != null
             }
         }
         if (available.isEmpty()) return emptyMap()
@@ -366,11 +366,11 @@ internal fun WorkspaceArea(
     modifier: Modifier = Modifier,
     drag: ShellDragState = remember { ShellDragState() },
     applets: AppletHost? = null,
-    launches: Map<Long, Applet.Launcher> = emptyMap(),
+    launches: Map<Long, LauncherHost.State> = emptyMap(),
     catalog: AppCatalog? = null,
     iconLoader: AppIconLoader? = null,
-    onLaunch: (DesktopApp) -> Unit = {},
-    onOpenApplet: (AppletKind) -> Unit = {},
+    onPickApp: (DesktopApp) -> Unit = {},
+    onOpenApplets: () -> Unit = {},
     onDismissLaunch: (Long) -> Unit = {},
     onPlacedWindows: (List<WindowId>) -> Unit = {},
 ) {
@@ -409,9 +409,11 @@ internal fun WorkspaceArea(
         val viewportWidth = (outputWidth - pad * 2).coerceAtLeast(0.dp)
         val viewportHeight = (outputHeight - pad * 2).coerceAtLeast(0.dp)
         SideEffect { wm.updateViewport(DpSize(viewportWidth, viewportHeight)) }
-        val appletSlots = render.slots.filterIsInstance<WorkspaceSlot.Applet>()
-        val slotOrder = windows.map { WorkspaceSlot.Window(it.id) } + appletSlots
-        val policy = remember(coordinator, render, windows, appletSlots, viewportWidth, viewportHeight) {
+        val extraSlots = render.slots.filter {
+            it is WorkspaceSlot.Applet || it is WorkspaceSlot.Launcher
+        }
+        val slotOrder = windows.map { WorkspaceSlot.Window(it.id) } + extraSlots
+        val policy = remember(coordinator, render, windows, extraSlots, viewportWidth, viewportHeight) {
             WorkspaceSlotMeasurePolicy(
                 coordinator = coordinator,
                 render = render,
@@ -440,28 +442,36 @@ internal fun WorkspaceArea(
                     }
                 }
             }
-            appletSlots.forEach { appletSlot ->
-                key("a:${appletSlot.kind.name}:${appletSlot.instance.value}") {
-                    slot {
-                        val value = launches[appletSlot.instance.value] ?: applets?.get(appletSlot.kind)
-                        AppletCell(
-                            slot = appletSlot,
-                            content = { cellModifier ->
-                                if (value != null && catalogOrNull != null) {
-                                    value.FullView(
-                                        onChange = { next -> applets?.update(next) },
-                                        catalog = catalogOrNull,
-                                        iconLoader = iconLoader,
-                                        onLaunch = onLaunch,
-                                        onDismissLauncher = { onDismissLaunch(appletSlot.instance.value) },
+            extraSlots.forEach { extra ->
+                when (extra) {
+                    is WorkspaceSlot.Applet -> key("a:${extra.kind.name}:${extra.instance.value}") {
+                        slot {
+                            AppletCell(
+                                slot = extra,
+                                content = { cellModifier ->
+                                    applets?.get(extra.kind)?.FullView(
+                                        onChange = { next -> applets.update(next) },
                                         modifier = cellModifier,
                                     )
-                                }
-                            },
-                            onOpen = onOpenApplet,
-                            onMoveBy = { delta -> wm.moveSlotInOrder(appletSlot, delta) },
-                        )
+                                },
+                                onOpen = onOpenApplets,
+                                onMoveBy = { delta -> wm.moveSlotInOrder(extra, delta) },
+                            )
+                        }
                     }
+                    is WorkspaceSlot.Launcher -> key("l:${extra.instance.value}") {
+                        slot {
+                            LauncherCell(
+                                slot = extra,
+                                state = launches[extra.instance.value],
+                                catalog = catalogOrNull ?: AppCatalog(scanner = { emptyList() }, store = null),
+                                iconLoader = iconLoader,
+                                onPick = onPickApp,
+                                onDismiss = { onDismissLaunch(extra.instance.value) },
+                            )
+                        }
+                    }
+                    is WorkspaceSlot.Window -> Unit
                 }
             }
         }
@@ -470,7 +480,7 @@ internal fun WorkspaceArea(
                 slot.id in render.presentWindows &&
                 slot.id !in render.minimized
         }
-        if (!hasVisibleWindow && appletSlots.isEmpty()) {
+        if (!hasVisibleWindow && extraSlots.isEmpty()) {
             val activeName = wm.workspaces.firstOrNull { it.id == render.activeWorkspaceId }?.name ?: "Workspace"
             Box(
                 Modifier

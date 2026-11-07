@@ -19,12 +19,10 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import uk.yurin.kons.resources.Res
-import uk.yurin.kons.resources.ic_apps
 import uk.yurin.kons.resources.ic_brightness_6
 import uk.yurin.kons.resources.ic_dashboard
 import uk.yurin.kons.resources.ic_filter_none
 import uk.yurin.kons.resources.ic_grid_view
-import uk.yurin.kons.resources.ic_palette
 import uk.yurin.kons.resources.ic_vertical_split
 import uk.yurin.kons.resources.ic_view_week
 
@@ -72,8 +70,5 @@ internal val LayoutKind.icon: DrawableResource
 
 internal val AppletKind.icon: DrawableResource
     get() = when (this) {
-        AppletKind.Theme -> Res.drawable.ic_palette
         AppletKind.Brightness -> Res.drawable.ic_brightness_6
-        AppletKind.Apps -> Res.drawable.ic_apps
-        AppletKind.Launcher -> Res.drawable.ic_apps
     }

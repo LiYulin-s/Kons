@@ -207,7 +207,7 @@ class WorkspacePresentationTest {
         val b = windowId(2)
         val wm = WindowManagerState(initialWorkspaceCount = 1)
         wm.sync(listOf(a, b))
-        assertTrue(wm.placeApplet(AppletKind.Theme))
+        assertTrue(wm.placeApplet(AppletKind.Brightness))
         val probes = mapOf(a to Probe(), b to Probe())
         val appletProbe = Probe()
         val coordinator = WorkspaceLayoutCoordinator(wm)

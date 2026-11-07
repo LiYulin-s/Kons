@@ -52,7 +52,7 @@ WAYLAND_DISPLAY=<启动日志中的名称> your-wayland-client
 | `Mod+←↑→↓` / `Mod+H J K L` | 按当前布局的几何把焦点移到该方向的相邻窗口 |
 | `Mod+Shift+←↑→↓` / `Mod+Shift+H J K L` | 平铺布局中与该方向的相邻窗口交换位置；Float 中移动 64dp |
 | `Mod+1…6` / `Mod+Shift+1…6` | 切换到第 N 个工作区 / 把焦点窗口送到第 N 个工作区 |
-| `Mod+Space` | 在右侧抽屉打开应用浏览 applet（全部应用 + 搜索） |
+| `Mod+Space` / `Mod+Shift+N` | 在当前工作区的 layout 中抬起 / 收起 launcher |
 | `Mod+W` / `Mod+Tab` / `Mod+Esc` | 开关左侧窗口列表 / 开关顶部栏展开的 sheet / 关闭所有抽屉 |
 | `Mod+,` / `Mod+.` | 上一个 / 下一个布局 |
 | `Mod+F` / `Mod+M` / `Mod+N` / `Mod+Q` | 全屏 / 最大化 / 最小化 / 关闭焦点窗口 |
@@ -63,20 +63,26 @@ Alt 组合会覆盖客户端自己的 Alt 快捷键（例如菜单助记键、�
 
 ### 外壳
 
-- 顶部栏（常驻 44dp）：左侧是固定应用图标（点击即启动）与全部应用按钮，右侧是紧凑 applet 徽章。在栏上向下拖动会 crossfade 到工作区 sheet：工作区 Carousel（每张卡片是该工作区布局的示意图，槽位里是实时缩略图与 applet 图标）、布局 Segmented buttons、布局参数与窗口间隙；sheet 顶部有下滑把手与「退出合成器」。把窗口拖到顶边会自动展开 sheet 作为拖放目标，拖动结束后自动收起。
+- 顶部栏（常驻 44dp）：左侧一个启动器按钮，右侧是「Settings 允许显示在 topbar」的 applet 紧凑徽章。在栏上向下拖动会 crossfade 到工作区 sheet：工作区 Carousel（每张卡片是该工作区布局的示意图，槽位里是实时缩略图、applet 与 launcher 图标）、布局 Segmented buttons、布局参数与窗口间隙；sheet 顶部有下滑把手与「退出合成器」。把窗口拖到顶边会自动展开 sheet 作为拖放目标，拖动结束后自动收起。
 - 左侧抽屉：全局窗口列表（实时缩略图，角标为所在工作区编号）。
-- 右侧抽屉：一个 applet 的 full 视图，套在 Box 里显示；标题栏可把它加入/移出当前工作区的 layout。
-- 布局中的 applet：applet 与窗口共用同一条 slot 列表，一起参与平铺；applet 单元带与窗口相同的边框，标题栏可上下拖动以和相邻 slot 换位，点标题栏在右侧抽屉打开其 full 视图。
-- 启动应用：点顶部栏的应用图标（或应用浏览 applet 里的条目）会在当前工作区 layout 末尾放置一个 launcher applet（显示应用图标与进度），客户端 map 后该 slot 原地被窗口取代并聚焦；启动失败或 15 秒内没有窗口则保留在 layout 中显示原因，可手动关闭。
+- 右侧抽屉：两栏。**Settings** 管主题、调色板、壁纸、窗口间隙、退出，以及**每个 applet 的启用与是否进 topbar**；**Applets** 列出启用的 applet 本体（full 视图）与其在当前工作区 layout 中的放置开关。
+- launcher 是特殊表面而不是 applet：`Mod+Shift+N`（或 `Mod+Space`）在当前工作区 layout 末尾抬起一个 launcher slot，里面是应用浏览器；选中应用后该 slot 变成启动占位，客户端 map 时原地被窗口取代并聚焦；启动失败或 15 秒内没有窗口则保留原因，可关闭。再按一次快捷键收起。
+- 布局中的 applet：与窗口共用同一条 slot 列表，一起参与平铺；单元带与窗口相同的边框，标题栏可上下拖动与相邻 slot 换位，点标题栏打开右侧 Applets 栏。
 - 拖动：把窗口行向上拖到屏幕顶边会自动展开顶部 sheet，放到工作区卡片上即移动；在窗口把手上拖动时，指针到达屏幕最顶部 10dp 也会切换为同样的移动到工作区手势。
 - 窗口菜单：最小化 / 最大化 / 全屏为 M3 Button group（后两者是切换按钮，显示当前状态）。
 - Niri：列宽按「N 列加 N−1 个间隙正好填满视口」计算；聚焦已完整可见的列时不滚动，否则只滚动到刚好露出该列；不会滚过末尾留下空白；新窗口作为新列插在焦点列右侧。
 
-### Applet
+### Settings、Applet 与持久化
 
-Applet 的形态与 `Layout` 平行（`kons/src/uk/yurin/kons/shell/Applet.kt`）：一个 `@Serializable sealed interface Applet`，嵌套 `data class`/`data object` 变体各自持有参数；`AppletKind` 提供 `label`/`icon`/`create()`/`persisted`；`Applet.FullView`（`AppletViews.kt`）是唯一的 `when (this)` 渲染入口，依赖（catalog、图标加载器、启动回调）作为参数传入，不放进 applet 状态。
+Applet 的形态与 `Layout` 平行（`kons/src/uk/yurin/kons/shell/Applet.kt`）：一个 `@Serializable sealed interface Applet`，嵌套 `data class` 变体各自持有参数；`AppletKind` 提供 `label`/`create()`/`icon`；`Applet.FullView`/`CompactView`（`AppletViews.kt`）是唯一的 `when (this)` 渲染入口。当前 applet 只有 Brightness（level + night light）；主题/壁纸/调色板属于 `SettingsState`，不是 applet。每个 applet 的 `AppletConfig(enabled, inTopbar)` 由 Settings 拥有：禁用会同时移除 layout slot 与 topbar 徽章。
 
-状态持久化用 kotlinx.serialization 的**多态 JSON**，判别键为 `class`，取值为变体的**全限定类名**（`uk.yurin.kons.shell.Applet.Theme`，没有任何 `@SerialName` 覆盖）；存储是官方 KMP 的 **androidx DataStore Preferences**（`<XDG_CONFIG_HOME>/kons/applets.preferences_pb`），每个 applet 一个字符串条目，键同样是 `applet.<全限定类名>`。因此日后插件化只需注册 `SerializersModule`，无需迁移数据；读取以 payload 为准，类改名后仍能按旧键加载。未知类、坏数据与不可持久化的 `Applet.Launcher` 均被跳过。
+状态存放在一个 Preferences DataStore（`<XDG_CONFIG_HOME>/kons/state.preferences_pb`）：
+
+- `settings` → `SettingsState`；
+- `applet.<全限定类名>` → 多态 JSON（判别键 `class`，值为类的全限定名，没有任何 `@SerialName` 覆盖）；
+- `applet.config.<AppletKind.name>` → `AppletConfig`。
+
+读取以 payload 为准（类改名仍按旧键加载），未知类与坏数据被跳过；未知枚举名回退到默认值（`PaletteStyle` → TonalSpot，`WallpaperKind` → Aurora），兼容不同版本写下的文件。日后插件化只需注册 `SerializersModule`，不需要迁移数据。
 
 图标来自 [Material Symbols](https://m3.material.io/styles/icons)（Rounded，24px），以 Android vector drawable 形式放在 `kons/composeResources/drawable`，通过 [Compose Multiplatform resources](https://kotlinlang.org/docs/multiplatform/compose-multiplatform-resources.html) 生成 `uk.yurin.kons.resources.Res.drawable.*` 访问器。新增图标时从 `google/material-design-icons` 的 `symbols/android/<name>/materialsymbolsrounded/<name>_24px.xml` 取文件，去掉 `android:tint` 并把 `@android:color/white` 改为具体颜色（该库不支持 Android 资源引用；`Icon` 会按内容色重新着色）。
 
@@ -152,7 +158,7 @@ Column(Modifier.fillMaxSize()) {
 - `kons-base/src/uk/yurin/kons/runtime`：通用 Compose scene 宿主及渲染服务；通过 `ComposeHostCallbacks` 接入应用的事件循环。
 - `kons-base/src/uk/yurin/kons/window`：`WindowSlot`/`WindowHandle`、客户区渲染、命中几何、WM 呈现参数及纯 UI Scaffold。
 - `kons/src/uk/yurin/kons`：xdg 角色管理、seat/键鼠/触摸路由、交互 Modifier、拖放图标和 native 生命周期。
-- `kons/src/uk/yurin/kons/shell/Applet.kt`、`AppletStateStore.kt`、`AppletHost.kt`、`AppletViews.kt`：applet 模型、DataStore 多态持久化、活动状态与唯一渲染入口。
+- `kons/src/uk/yurin/kons/shell/Applet.kt`、`ShellStateStore.kt`、`AppletHost.kt`、`AppletViews.kt`、`LauncherApplet.kt`：applet 与设置模型、DataStore 多态持久化、活动状态、唯一渲染入口，以及作为特殊 slot 的 launcher。
 - `kons/src/uk/yurin/kons/apps`：`.desktop` 解析与扫描、icon theme 查找、SVG 兼容处理、进程启动与固定项持久化；不依赖 Compose 状态，可独立测试。
 - `kons/src/App.kt`：实际的窗口排列及装饰策略。
 

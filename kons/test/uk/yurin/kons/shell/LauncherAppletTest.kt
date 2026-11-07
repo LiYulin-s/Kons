@@ -3,6 +3,8 @@ package uk.yurin.kons.shell
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,40 +54,47 @@ class LauncherAppletTest {
     )
 
     @Test
-    fun launchPlacesAPlaceholderThatTheMappedWindowReplaces() = runBlocking {
+    fun toggleRaisesOneLauncherSlotAndPickIsReplacedByTheWindow() = runBlocking {
         val wm = WindowManagerState(2)
         val window = WindowId(7)
         val host = host(wm)
 
-        host.launch(konsole())
-        assertEquals(
-            listOf(WorkspaceSlot.Applet(AppletKind.Launcher, AppletInstanceId(1))),
-            wm.activeSlots(),
-        )
-        assertEquals("Konsole", host.states.getValue(1).appName)
-        assertEquals(null, host.states.getValue(1).failure)
+        host.toggle()
+        assertEquals(WorkspaceSlot.Launcher(AppletInstanceId(1)), wm.activeLauncher())
+        assertEquals(LauncherHost.Phase.Browsing, host.states.getValue(1).phase)
+
+        host.pick(konsole())
+        val launching = host.states.getValue(1).phase
+        assertTrue(launching is LauncherHost.Phase.Launching, "picking an app arms the launcher slot")
 
         val placed = host.onWindows(listOf(window))
         wm.sync(listOf(window))
-
         assertEquals(listOf(window), placed)
         assertEquals(listOf(WorkspaceSlot.Window(window)), wm.activeSlots())
-        assertTrue(host.states.isEmpty(), "the placeholder state is dropped once the window exists")
+        assertTrue(host.states.isEmpty(), "the launcher state is dropped once the window exists")
+
+        // The keybinding toggles: raise again, then take it down.
+        host.toggle()
+        assertNotNull(wm.activeLauncher())
+        host.toggle()
+        assertNull(wm.activeLauncher())
     }
 
     @Test
-    fun aFailedLaunchKeepsItsSlotUntilDismissed() = runBlocking {
+    fun aFailedLaunchKeepsTheLauncherSlotWithItsReason() = runBlocking {
         val wm = WindowManagerState(2)
         val host = host(wm, ok = false)
-        host.launch(konsole())
+        host.toggle()
+        host.pick(konsole())
         withTimeout(TimeUnit.SECONDS.toMillis(3)) {
-            while (host.states[1]?.failure == null) delay(5)
+            while (host.states[1]?.phase !is LauncherHost.Phase.Failed) delay(5)
         }
-        assertEquals("boom", host.states.getValue(1).failure)
+        val failed = host.states.getValue(1).phase as LauncherHost.Phase.Failed
+        assertEquals("boom", failed.message)
         assertEquals(1, wm.activeSlots().size)
 
         host.dismiss(1)
         assertTrue(wm.activeSlots().isEmpty())
-        assertTrue(host.states.isEmpty())
+        assertNull(wm.activeLauncher())
     }
 }

@@ -8,24 +8,22 @@ internal enum class ActiveDrawer { None, Left, Top, Right }
  */
 internal enum class ShellPreview(
     val activeDrawer: ActiveDrawer = ActiveDrawer.None,
-    val kind: AppletKind? = null,
+    val rightTab: Int = 0,
     val openFirstWindowMenu: Boolean = false,
 ) {
     None,
     Windows(activeDrawer = ActiveDrawer.Left),
     Workspaces(activeDrawer = ActiveDrawer.Top),
-    Apps(activeDrawer = ActiveDrawer.Right, kind = AppletKind.Apps),
-    Theme(activeDrawer = ActiveDrawer.Right, kind = AppletKind.Theme),
-    Brightness(activeDrawer = ActiveDrawer.Right, kind = AppletKind.Brightness),
+    Settings(activeDrawer = ActiveDrawer.Right, rightTab = 0),
+    Applets(activeDrawer = ActiveDrawer.Right, rightTab = 1),
     WindowMenu(openFirstWindowMenu = true);
 
     companion object {
         fun fromEnvironment(): ShellPreview = when (System.getenv("KONS_SHELL_PREVIEW")) {
             "left", "windows" -> Windows
             "workspaces", "top", "layout" -> Workspaces
-            "apps", "launcher" -> Apps
-            "theme", "settings" -> Theme
-            "applets", "brightness" -> Brightness
+            "settings", "theme" -> Settings
+            "apps", "launcher", "applets", "brightness" -> Applets
             "menu" -> WindowMenu
             else -> None
         }

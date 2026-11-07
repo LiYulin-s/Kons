@@ -71,9 +71,9 @@ class TopBarTest {
     fun chipOpensItsAppletAndDraggingTheBarRevealsTheSheet() {
         val wm = WindowManagerState(2)
         val applets = AppletHost(null)
-        val catalog = AppCatalog(scanner = { emptyList() }, store = null)
         var expanded by mutableStateOf(false)
-        var opened: AppletKind? = null
+        var openedList = false
+        var launcherRaised = false
         val scene = ImageComposeScene(900, 700) {
             MaterialTheme {
                 Box(Modifier.fillMaxSize()) {
@@ -82,13 +82,11 @@ class TopBarTest {
                         wm = wm,
                         windows = emptyList(),
                         applets = applets,
-                        catalog = catalog,
-                        iconLoader = null,
                         drag = ShellDragState(),
                         reduceTransparency = false,
                         onExpandedChange = { expanded = it },
-                        onOpenApplet = { opened = it },
-                        onLaunchApp = {},
+                        onLauncher = { launcherRaised = true },
+                        onOpenApplets = { openedList = true },
                         onExit = {},
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -99,7 +97,7 @@ class TopBarTest {
             scene.frame()
             val chip = requireNotNull(findText(scene.semanticsOwners.single().rootSemanticsNode, "Brightness"))
             scene.click(chip.boundsInRoot.center)
-            assertEquals(AppletKind.Brightness, opened)
+            assertTrue(openedList, "a compact chip opens the applet list")
 
             // Dragging the resident bar down crossfades into the workspace sheet.
             scene.pointer(PointerEventType.Press, Offset(400f, 20f), true)

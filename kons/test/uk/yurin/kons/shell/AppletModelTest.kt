@@ -3,7 +3,7 @@ package uk.yurin.kons.shell
 import com.materialkolor.PaletteStyle
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
@@ -16,37 +16,40 @@ class AppletModelTest {
     }
 
     @Test
-    fun themeRoundTripsAndKeepsItsClassName() {
-        val theme = Applet.Theme(
+    fun brightnessRoundTripsAndKeepsItsClassName() {
+        val applet = Applet.Brightness(level = 0.5f, nightLight = true)
+        val encoded = json.encodeToString(serializer<Applet>(), applet)
+        assertTrue(encoded.contains("\"class\":\"uk.yurin.kons.shell.Applet.Brightness\""), encoded)
+        assertEquals(applet, json.decodeFromString(serializer<Applet>(), encoded))
+    }
+
+    @Test
+    fun settingsRoundTripAndUnknownEnumsFallBack() {
+        val settings = SettingsState(
             darkTheme = false,
             dynamicColor = false,
             paletteStyle = PaletteStyle.Vibrant,
             wallpaperKind = WallpaperKind.Ember,
             reduceTransparency = true,
         )
-        val encoded = json.encodeToString(serializer<Applet>(), theme)
-        assertTrue(encoded.contains("\"class\":\"uk.yurin.kons.shell.Applet.Theme\""), encoded)
-        assertEquals(theme, json.decodeFromString(serializer<Applet>(), encoded))
+        val encoded = json.encodeToString(SettingsState.serializer(), settings)
+        assertEquals(settings, json.decodeFromString(SettingsState.serializer(), encoded))
+
+        val fallback = json.decodeFromString(
+            SettingsState.serializer(),
+            """{"paletteStyle":"DoesNotExist","wallpaperKind":"Nope"}""",
+        )
+        assertEquals(PaletteStyle.TonalSpot, fallback.paletteStyle)
+        assertEquals(WallpaperKind.Aurora, fallback.wallpaperKind)
     }
 
     @Test
-    fun unknownEnumNamesFallBackInsteadOfFailing() {
-        val decoded = json.decodeFromString(
-            serializer<Applet>(),
-            """{"class":"uk.yurin.kons.shell.Applet.Theme","paletteStyle":"DoesNotExist","wallpaperKind":"Nope"}""",
-        ) as Applet.Theme
-        assertEquals(PaletteStyle.TonalSpot, decoded.paletteStyle)
-        assertEquals(WallpaperKind.Aurora, decoded.wallpaperKind)
-    }
-
-    @Test
-    fun kindsExposeDefaultsAndPersistence() {
-        assertEquals(Applet.Theme(), AppletKind.Theme.create())
+    fun appletConfigDefaultsToEnabledAndInTopbar() {
+        val config = AppletConfig()
+        assertTrue(config.enabled)
+        assertTrue(config.inTopbar)
+        assertEquals(config, json.decodeFromString(AppletConfig.serializer(), json.encodeToString(AppletConfig.serializer(), config)))
         assertEquals(Applet.Brightness(), AppletKind.Brightness.create())
-        assertEquals(Applet.Apps, AppletKind.Apps.create())
-        assertNull(AppletKind.Launcher.create())
-        assertTrue(AppletKind.Theme.persisted)
-        assertTrue(!AppletKind.Apps.persisted)
-        assertTrue(!Applet.Launcher("a", "A").persisted)
+        assertFalse(json.decodeFromString(AppletConfig.serializer(), """{"enabled":false}""").enabled)
     }
 }

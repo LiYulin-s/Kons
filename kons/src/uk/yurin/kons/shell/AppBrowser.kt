@@ -120,6 +120,9 @@ internal fun AppBrowser(
     val focus = remember { FocusRequester() }
     val results = catalog.apps.search(query)
     val menu = rememberAppMenuActions(catalog)
+    // The browser is self-sufficient: entering it rescans desktop entries, so a host that only
+    // shows it still gets a populated list.
+    LaunchedEffect(catalog) { runCatching { catalog.refresh() } }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(modifier.fillMaxSize()) {
         TextField(

@@ -54,46 +54,52 @@ internal fun KonsShell(preview: ShellPreview) {
     val iconLoader = remember { AppIconLoader() }
     val scope = rememberCoroutineScope()
 
-    val appletStore = remember { AppletStateStore() }
-    val applets = remember { AppletHost(appletStore) }
+    val store = remember { ShellStateStore() }
+    val settingsHost = remember { SettingsHost(store) }
+    val appletHost = remember { AppletHost(store) }
     val launcherHost = remember(wm, scope) { LauncherHost(wm, scope, start = { app -> launcher.launch(app) }) }
-    LaunchedEffect(applets) { runCatching { applets.hydrate() } }
+    LaunchedEffect(store) {
+        runCatching { settingsHost.hydrate() }
+        runCatching { appletHost.hydrate() }
+    }
 
-    val theme = applets.theme
-    val brightness = applets.brightness
+    val settings = settingsHost.state
+    val brightness = appletHost.brightness
 
     var activeDrawer by remember { mutableStateOf(preview.activeDrawer) }
-    var selectedKind by remember { mutableStateOf(preview.kind) }
+    var rightTab by remember { mutableStateOf(preview.rightTab) }
     var previewMenuWindow by remember { mutableStateOf<WindowId?>(null) }
 
-    fun openApplet(kind: AppletKind) {
-        if (activeDrawer == ActiveDrawer.Right && selectedKind == kind) {
+    fun openApplets() {
+        if (activeDrawer == ActiveDrawer.Right && rightTab == 1) {
             activeDrawer = ActiveDrawer.None
         } else {
-            selectedKind = kind
+            rightTab = 1
             activeDrawer = ActiveDrawer.Right
         }
     }
 
     fun toggleDrawer(drawer: ActiveDrawer) {
-        when {
-            activeDrawer == drawer -> activeDrawer = ActiveDrawer.None
-            drawer == ActiveDrawer.Right -> {
-                selectedKind = selectedKind ?: AppletKind.Theme
-                activeDrawer = drawer
-            }
-            else -> activeDrawer = drawer
+        when (drawer) {
+            ActiveDrawer.Right -> openApplets()
+            else -> activeDrawer = if (activeDrawer == drawer) ActiveDrawer.None else drawer
         }
-    }
-
-    fun launch(app: DesktopApp) {
-        launcherHost.launch(app)
-        activeDrawer = ActiveDrawer.None
     }
 
     fun placeOrRemove(kind: AppletKind) {
         val slot = WorkspaceSlot.Applet(kind)
         if (wm.workspaceOf(slot) != null) wm.removeSlot(slot) else wm.placeApplet(kind)
+    }
+
+    fun applyAppletConfig(kind: AppletKind, config: AppletConfig) {
+        appletHost.setConfig(kind, config)
+        if (!config.enabled) wm.removeSlot(WorkspaceSlot.Applet(kind))
+    }
+
+    // Desktop entries are read from disk; refresh at startup and whenever the applet list opens.
+    LaunchedEffect(catalog) { runCatching { catalog.refresh() } }
+    LaunchedEffect(activeDrawer) {
+        if (activeDrawer == ActiveDrawer.Right) runCatching { catalog.refresh() }
     }
 
     // An overlay with a text field takes keyboard focus; closing hands it back to the focused window.
@@ -108,8 +114,8 @@ internal fun KonsShell(preview: ShellPreview) {
         }
     }
 
-    // The launcher replaces its placeholder slot before sync assigns the window, so the client
-    // appears where the applet was instead of at the end of the workspace.
+    // The launcher replaces its placeholder before sync assigns the window, so the client appears
+    // where the launcher slot was instead of at the end of the workspace.
     LaunchedEffect(windows) {
         val ids = windows.map { it.id }
         val taken = launcherHost.onWindows(ids)
@@ -124,17 +130,17 @@ internal fun KonsShell(preview: ShellPreview) {
             wm = wm,
             windows = { latestWindows },
             toggleDrawer = ::toggleDrawer,
-            openApplet = ::openApplet,
+            launcher = launcherHost::toggle,
             closeDrawers = { activeDrawer = ActiveDrawer.None },
         )
         val unregister = keyBindings.register(binds::handle)
         onDispose { unregister() }
     }
 
-    val wallpaper = theme.wallpaperKind.create()
-    KonsTheme(wallpaper, theme) {
+    val wallpaper = settings.wallpaperKind.create()
+    KonsTheme(wallpaper, settings) {
         Box(Modifier.fillMaxSize()) {
-            WallpaperContent(wallpaper, theme.darkTheme)
+            WallpaperContent(wallpaper, settings.darkTheme)
             val fullscreen = wm.fullscreenWindow?.takeIf { id ->
                 id in wm.presentWindows && wm.workspaceOf(id) == wm.activeWorkspaceId &&
                     windows.firstOrNull { it.id == id }?.hasValidHints() == true
@@ -146,12 +152,12 @@ internal fun KonsShell(preview: ShellPreview) {
                     .fillMaxSize()
                     .padding(top = if (fullscreen == null) TopBarHeight else 0.dp),
                 drag = drag,
-                applets = applets,
+                applets = appletHost,
                 launches = launcherHost.states,
                 catalog = catalog,
                 iconLoader = iconLoader,
-                onLaunch = ::launch,
-                onOpenApplet = ::openApplet,
+                onPickApp = { app -> launcherHost.pick(app) },
+                onOpenApplets = ::openApplets,
                 onDismissLaunch = launcherHost::dismiss,
                 onPlacedWindows = { placed ->
                     if (preview.openFirstWindowMenu) {
@@ -164,11 +170,9 @@ internal fun KonsShell(preview: ShellPreview) {
                     expanded = activeDrawer == ActiveDrawer.Top,
                     wm = wm,
                     windows = windows,
-                    applets = applets,
-                    catalog = catalog,
-                    iconLoader = iconLoader,
+                    applets = appletHost,
                     drag = drag,
-                    reduceTransparency = theme.reduceTransparency,
+                    reduceTransparency = settings.reduceTransparency,
                     onExpandedChange = { expanded ->
                         activeDrawer = when {
                             expanded -> ActiveDrawer.Top
@@ -176,8 +180,8 @@ internal fun KonsShell(preview: ShellPreview) {
                             else -> activeDrawer
                         }
                     },
-                    onOpenApplet = ::openApplet,
-                    onLaunchApp = ::launch,
+                    onLauncher = launcherHost::toggle,
+                    onOpenApplets = ::openApplets,
                     onExit = { wlroots.requestStop() },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -186,23 +190,28 @@ internal fun KonsShell(preview: ShellPreview) {
                     wm = wm,
                     windows = windows,
                     drag = drag,
-                    reduceTransparency = theme.reduceTransparency,
+                    reduceTransparency = settings.reduceTransparency,
                     onOpen = { activeDrawer = ActiveDrawer.Left },
                     onClose = { if (activeDrawer == ActiveDrawer.Left) activeDrawer = ActiveDrawer.None },
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
                 RightDrawer(
                     open = activeDrawer == ActiveDrawer.Right,
-                    applet = selectedKind?.let(applets::get),
-                    catalog = catalog,
-                    iconLoader = iconLoader,
-                    onLaunch = ::launch,
-                    onChange = applets::update,
-                    reduceTransparency = theme.reduceTransparency,
-                    placedInLayout = selectedKind?.let { wm.workspaceOf(WorkspaceSlot.Applet(it)) } != null,
-                    onTogglePlacement = { selectedKind?.let(::placeOrRemove) },
+                    tab = rightTab,
+                    onTab = { rightTab = it },
+                    settings = settings,
+                    onSettingsChange = settingsHost::update,
+                    applets = appletHost,
+                    onAppletChange = appletHost::update,
+                    onAppletConfig = ::applyAppletConfig,
+                    isPlacedInLayout = { kind -> wm.workspaceOf(WorkspaceSlot.Applet(kind)) != null },
+                    onTogglePlacement = ::placeOrRemove,
+                    windowGap = wm.windowGap,
+                    onWindowGapChange = wm::setWindowGap,
+                    onExit = { wlroots.requestStop() },
+                    reduceTransparency = settings.reduceTransparency,
                     onClose = { if (activeDrawer == ActiveDrawer.Right) activeDrawer = ActiveDrawer.None },
-                    onOpen = { toggleDrawer(ActiveDrawer.Right) },
+                    onOpen = ::openApplets,
                     modifier = Modifier.align(Alignment.CenterEnd),
                 )
             }

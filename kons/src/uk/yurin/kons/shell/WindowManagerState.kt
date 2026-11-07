@@ -25,10 +25,17 @@ internal value class AppletInstanceId(val value: Long)
  */
 internal sealed interface WorkspaceSlot {
     data class Window(val id: WindowId) : WorkspaceSlot
+
     data class Applet(
         val kind: AppletKind,
         val instance: AppletInstanceId = AppletInstanceId(0),
     ) : WorkspaceSlot
+
+    /**
+     * The launcher is not an applet: it is a fixed shell surface raised by keybinding into a
+     * layout slot, replaced in place by the window it starts.
+     */
+    data class Launcher(val instance: AppletInstanceId = AppletInstanceId(0)) : WorkspaceSlot
 }
 
 /**
@@ -216,7 +223,7 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
         return activeWorkspace().slots.filter { slot ->
             when (slot) {
                 is WorkspaceSlot.Window -> slot.id in present && slot.id !in hidden
-                is WorkspaceSlot.Applet -> true
+                is WorkspaceSlot.Applet, is WorkspaceSlot.Launcher -> true
             }
         }
     }
@@ -449,7 +456,6 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
      * duplicating; the launcher uses distinct instance ids so several can coexist.
      */
     fun placeApplet(kind: AppletKind, instance: AppletInstanceId = AppletInstanceId(0)): Boolean {
-        if (kind == AppletKind.Launcher && instance == AppletInstanceId(0)) return false
         val base = arrangement
         val activeId = base.activeWorkspaceId
         val slot = WorkspaceSlot.Applet(kind, instance)
@@ -460,6 +466,21 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
         publishArrangement(base.copy(workspaces = workspaces))
         return true
     }
+
+    /** The active workspace's launcher slot, if the launcher is up. */
+    fun activeLauncher(): WorkspaceSlot.Launcher? =
+        activeWorkspace().slots.firstOrNull { it is WorkspaceSlot.Launcher } as? WorkspaceSlot.Launcher
+
+    /** Raises the launcher in the active workspace; false when it is already up. */
+    fun placeLauncher(instance: AppletInstanceId): Boolean {
+        if (activeLauncher() != null) return false
+        val base = arrangement
+        val slot = WorkspaceSlot.Launcher(instance)
+        replaceWorkspace(activeWorkspace().copy(slots = activeWorkspace().slots + slot))
+        return true
+    }
+
+    fun removeLauncher(slot: WorkspaceSlot.Launcher) = removeSlot(slot)
 
     /**
      * Nearest visible window of the active workspace in [direction] from

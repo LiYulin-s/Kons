@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import uk.yurin.kons.resources.Res
+import uk.yurin.kons.resources.ic_apps
 import uk.yurin.kons.window.WindowId
 import uk.yurin.kons.window.WindowSlot
 
@@ -72,7 +74,7 @@ internal fun WorkspaceSchematic(
     val visible = workspace.slots.filter { slot ->
         when (slot) {
             is WorkspaceSlot.Window -> slot.id in wm.presentWindows && slot.id !in wm.minimized
-            is WorkspaceSlot.Applet -> true
+            is WorkspaceSlot.Applet, is WorkspaceSlot.Launcher -> true
         }
     }
     val visibleWindows = visible.mapNotNull { (it as? WorkspaceSlot.Window)?.id }
@@ -112,16 +114,17 @@ internal fun WorkspaceSchematic(
                                     )
                                 }
                             }
-                            is WorkspaceSlot.Applet -> Box(
+                            is WorkspaceSlot.Applet, is WorkspaceSlot.Launcher -> Box(
                                 Modifier
                                     .clip(SchematicCellShape)
                                     .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 // Scaled cells are tiny; the kind icon is the readable signal.
+                                val icon = (slot as? WorkspaceSlot.Applet)?.kind?.icon ?: Res.drawable.ic_apps
                                 ShellIcon(
-                                    slot.kind.icon,
-                                    contentDescription = slot.kind.label,
+                                    icon,
+                                    contentDescription = null,
                                     modifier = Modifier.size(10.dp),
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )

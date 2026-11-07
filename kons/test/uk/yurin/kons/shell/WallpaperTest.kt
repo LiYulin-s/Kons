@@ -65,7 +65,7 @@ class WallpaperTest {
             composed = true
             Box(modifier.background(Color(0xFF00C853)))
         }
-        val theme = Applet.Theme(darkTheme = false)
+        val theme = SettingsState(darkTheme = false)
         val scene = ImageComposeScene(200, 120) {
             KonsTheme(custom, theme) {
                 WallpaperContent(custom, darkTheme = false)
