@@ -45,7 +45,6 @@ internal data class Workspace(
     val floatRects: Map<WindowId, DpRect> = emptyMap(),
 ) {
     val windows: List<WindowId> get() = slots.mapNotNull { (it as? WorkspaceSlot.Window)?.id }
-    val applets: List<WorkspaceSlot.Applet> get() = slots.mapNotNull { it as? WorkspaceSlot.Applet }
 }
 
 internal const val MaxWorkspaces = 6

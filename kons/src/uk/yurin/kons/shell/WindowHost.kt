@@ -459,7 +459,6 @@ internal fun WorkspaceArea(
                                 }
                             },
                             onOpen = onOpenApplet,
-                            onDismiss = onDismissLaunch,
                             onMoveBy = { delta -> wm.moveSlotInOrder(appletSlot, delta) },
                         )
                     }

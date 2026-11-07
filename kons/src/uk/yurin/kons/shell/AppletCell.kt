@@ -38,7 +38,6 @@ internal fun AppletCell(
     slot: WorkspaceSlot.Applet,
     content: @Composable (Modifier) -> Unit,
     onOpen: (AppletKind) -> Unit,
-    onDismiss: (Long) -> Unit,
     onMoveBy: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
