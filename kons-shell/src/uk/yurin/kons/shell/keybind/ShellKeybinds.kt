@@ -1,0 +1,364 @@
+package uk.yurin.kons.shell.keybind
+
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.ui.input.key.KeyEvent
+import kotlinx.coroutines.CancellationException
+import uk.yurin.kons.applet.AppletHost
+import uk.yurin.kons.keybind.BindingKey
+import uk.yurin.kons.keybind.KeyChord
+import uk.yurin.kons.keybind.KeybindDispatcher
+import uk.yurin.kons.keybind.KeybindHost
+import uk.yurin.kons.keybind.KeybindSpec
+import uk.yurin.kons.keybind.keybinds
+import uk.yurin.kons.keybind.modChords
+import uk.yurin.kons.keybind.toEntry
+import uk.yurin.kons.launcher.LauncherSpec
+import uk.yurin.kons.layout.LayoutStateController
+import uk.yurin.kons.preferences.PreferenceStore
+import uk.yurin.kons.scope.ShellScope
+import uk.yurin.kons.wallpaper.WallpaperSpec
+import uk.yurin.kons.window.WindowSlot
+import uk.yurin.kons.shell.appearance.Wallpaper
+import uk.yurin.kons.shell.appearance.WallpaperKind
+import uk.yurin.kons.shell.chrome.ActiveDrawer
+import uk.yurin.kons.shell.launcher.Launcher
+import uk.yurin.kons.shell.launcher.LauncherState
+import uk.yurin.kons.shell.layout.Layout
+import uk.yurin.kons.shell.layout.LayoutKind
+import uk.yurin.kons.shell.settings.SettingsHost
+import uk.yurin.kons.shell.workspace.Direction
+import uk.yurin.kons.shell.workspace.SlotId
+import uk.yurin.kons.shell.workspace.WindowManagerState
+import uk.yurin.kons.shell.workspace.WorkspaceContent
+import uk.yurin.kons.shell.workspace.WorkspaceId
+
+/**
+ * Every core shell command a key chord can trigger. [id] is persisted and must
+ * stay stable; [label] is display-only. Component (applet and layout) keybinds
+ * register alongside these in [KeybindHost].
+ */
+internal enum class ShellAction(val id: String, val label: String) {
+    FocusLeft("focus.left", "Focus left"),
+    FocusRight("focus.right", "Focus right"),
+    FocusUp("focus.up", "Focus up"),
+    FocusDown("focus.down", "Focus down"),
+
+    MoveLeft("window.move.left", "Move slot left"),
+    MoveRight("window.move.right", "Move slot right"),
+    MoveUp("window.move.up", "Move slot up"),
+    MoveDown("window.move.down", "Move slot down"),
+
+    Workspace1("workspace.1", "Switch to workspace 1"),
+    Workspace2("workspace.2", "Switch to workspace 2"),
+    Workspace3("workspace.3", "Switch to workspace 3"),
+    Workspace4("workspace.4", "Switch to workspace 4"),
+    Workspace5("workspace.5", "Switch to workspace 5"),
+    Workspace6("workspace.6", "Switch to workspace 6"),
+
+    MoveToWorkspace1("window.workspace.1", "Send slot to workspace 1"),
+    MoveToWorkspace2("window.workspace.2", "Send slot to workspace 2"),
+    MoveToWorkspace3("window.workspace.3", "Send slot to workspace 3"),
+    MoveToWorkspace4("window.workspace.4", "Send slot to workspace 4"),
+    MoveToWorkspace5("window.workspace.5", "Send slot to workspace 5"),
+    MoveToWorkspace6("window.workspace.6", "Send slot to workspace 6"),
+
+    ToggleLauncher("launcher.toggle", "Toggle launcher"),
+    ToggleWindowList("drawer.windows.toggle", "Toggle window list"),
+    ToggleWorkspaceSheet("drawer.workspaces.toggle", "Toggle workspace sheet"),
+    ToggleRightDrawer("drawer.control.toggle", "Toggle notifications"),
+    ToggleShortcutSheet("shell.shortcuts.toggle", "Toggle shortcut help"),
+    CloseDrawers("drawer.close", "Close drawers"),
+
+    PreviousLayout("layout.previous", "Previous layout"),
+    NextLayout("layout.next", "Next layout"),
+
+    ToggleFullscreen("window.fullscreen.toggle", "Toggle fullscreen"),
+    ToggleMaximized("window.maximized.toggle", "Toggle maximize"),
+    MinimizeWindow("window.minimize", "Minimize window"),
+    CloseSlot("window.close", "Close slot");
+
+    companion object {
+        fun workspaceAction(index: Int): ShellAction? = when (index) {
+            0 -> Workspace1
+            1 -> Workspace2
+            2 -> Workspace3
+            3 -> Workspace4
+            4 -> Workspace5
+            5 -> Workspace6
+            else -> null
+        }
+
+        fun moveToWorkspaceAction(index: Int): ShellAction? = when (index) {
+            0 -> MoveToWorkspace1
+            1 -> MoveToWorkspace2
+            2 -> MoveToWorkspace3
+            3 -> MoveToWorkspace4
+            4 -> MoveToWorkspace5
+            5 -> MoveToWorkspace6
+            else -> null
+        }
+    }
+}
+
+/** Display grouping for the shortcut editor; ids stay the persistence key. */
+internal enum class ShellActionGroup(val label: String) {
+    Focus("Focus movement"),
+    Slots("Slot actions"),
+    Workspaces("Workspaces"),
+    Shell("Launcher & drawers"),
+    Layouts("Layouts"),
+    Applets("Applets"),
+}
+
+internal val ShellAction.group: ShellActionGroup
+    get() = when (this) {
+        ShellAction.FocusLeft, ShellAction.FocusRight, ShellAction.FocusUp, ShellAction.FocusDown ->
+            ShellActionGroup.Focus
+        ShellAction.MoveLeft, ShellAction.MoveRight, ShellAction.MoveUp, ShellAction.MoveDown,
+        ShellAction.ToggleFullscreen, ShellAction.ToggleMaximized, ShellAction.MinimizeWindow,
+        ShellAction.CloseSlot,
+        -> ShellActionGroup.Slots
+        ShellAction.Workspace1, ShellAction.Workspace2, ShellAction.Workspace3,
+        ShellAction.Workspace4, ShellAction.Workspace5, ShellAction.Workspace6,
+        ShellAction.MoveToWorkspace1, ShellAction.MoveToWorkspace2, ShellAction.MoveToWorkspace3,
+        ShellAction.MoveToWorkspace4, ShellAction.MoveToWorkspace5, ShellAction.MoveToWorkspace6,
+        -> ShellActionGroup.Workspaces
+        ShellAction.ToggleLauncher, ShellAction.ToggleWindowList, ShellAction.ToggleWorkspaceSheet,
+        ShellAction.ToggleRightDrawer, ShellAction.ToggleShortcutSheet, ShellAction.CloseDrawers,
+        -> ShellActionGroup.Shell
+        ShellAction.PreviousLayout, ShellAction.NextLayout -> ShellActionGroup.Layouts
+    }
+
+private fun mod(key: BindingKey, shift: Boolean = false): List<KeyChord> =
+    modChords(key, shift)
+
+internal val DefaultShellKeybindings: Map<ShellAction, List<KeyChord>> = mapOf(
+    ShellAction.FocusLeft to mod(BindingKey.DirectionLeft) + mod(BindingKey.H),
+    ShellAction.FocusRight to mod(BindingKey.DirectionRight) + mod(BindingKey.L),
+    ShellAction.FocusUp to mod(BindingKey.DirectionUp) + mod(BindingKey.K),
+    ShellAction.FocusDown to mod(BindingKey.DirectionDown) + mod(BindingKey.J),
+
+    ShellAction.MoveLeft to mod(BindingKey.DirectionLeft, shift = true) + mod(BindingKey.H, shift = true),
+    ShellAction.MoveRight to mod(BindingKey.DirectionRight, shift = true) + mod(BindingKey.L, shift = true),
+    ShellAction.MoveUp to mod(BindingKey.DirectionUp, shift = true) + mod(BindingKey.K, shift = true),
+    ShellAction.MoveDown to mod(BindingKey.DirectionDown, shift = true) + mod(BindingKey.J, shift = true),
+
+    ShellAction.Workspace1 to mod(BindingKey.One),
+    ShellAction.Workspace2 to mod(BindingKey.Two),
+    ShellAction.Workspace3 to mod(BindingKey.Three),
+    ShellAction.Workspace4 to mod(BindingKey.Four),
+    ShellAction.Workspace5 to mod(BindingKey.Five),
+    ShellAction.Workspace6 to mod(BindingKey.Six),
+
+    ShellAction.MoveToWorkspace1 to mod(BindingKey.One, shift = true),
+    ShellAction.MoveToWorkspace2 to mod(BindingKey.Two, shift = true),
+    ShellAction.MoveToWorkspace3 to mod(BindingKey.Three, shift = true),
+    ShellAction.MoveToWorkspace4 to mod(BindingKey.Four, shift = true),
+    ShellAction.MoveToWorkspace5 to mod(BindingKey.Five, shift = true),
+    ShellAction.MoveToWorkspace6 to mod(BindingKey.Six, shift = true),
+
+    ShellAction.ToggleLauncher to mod(BindingKey.Spacebar) + mod(BindingKey.N, shift = true),
+    ShellAction.ToggleWindowList to mod(BindingKey.W),
+    ShellAction.ToggleWorkspaceSheet to mod(BindingKey.Tab),
+    ShellAction.ToggleRightDrawer to mod(BindingKey.C),
+    ShellAction.ToggleShortcutSheet to mod(BindingKey.Slash),
+    ShellAction.CloseDrawers to mod(BindingKey.Escape),
+    ShellAction.PreviousLayout to mod(BindingKey.Comma),
+    ShellAction.NextLayout to mod(BindingKey.Period),
+
+    ShellAction.ToggleFullscreen to mod(BindingKey.F),
+    ShellAction.ToggleMaximized to mod(BindingKey.M),
+    ShellAction.MinimizeWindow to mod(BindingKey.N),
+    ShellAction.CloseSlot to mod(BindingKey.Q),
+)
+
+/** Core metadata and handlers share the same public SDK command DSL. */
+internal fun coreShellKeybinds(
+    perform: suspend ShellScope.(ShellAction) -> Unit,
+): List<KeybindSpec> = ShellActionGroup.entries.flatMap { group ->
+    keybinds(group = group.label) {
+        for (shellAction in ShellAction.entries) {
+            if (shellAction.group != group) continue
+            action(
+                id = shellAction.id,
+                label = shellAction.label,
+                defaultChords = DefaultShellKeybindings.getValue(shellAction),
+            ) {
+                perform(shellAction)
+            }
+        }
+    }
+}
+
+/**
+ * One session's catalog and real command bindings. Activation and active-layout
+ * handlers are cached from observable state and read synchronously at dispatch,
+ * so disabling an applet releases its keys before the next composition.
+ */
+internal class ShellKeybinds(
+    private val wm: WindowManagerState,
+    private val windows: () -> List<WindowSlot>,
+    private val toggleDrawer: (ActiveDrawer) -> Unit,
+    private val launcher: () -> Unit,
+    private val closeDrawers: () -> Unit,
+    private val onCloseSlot: (SlotId) -> Unit,
+    private val onMoveSlotToWorkspace: (SlotId, WorkspaceId) -> Boolean,
+    private val applets: AppletHost,
+    settings: SettingsHost,
+    store: PreferenceStore?,
+    private val toggleShortcutSheet: () -> Unit = {},
+    launcherSpec: LauncherSpec<LauncherState> = Launcher,
+    wallpaperSpec: WallpaperSpec<WallpaperKind> = Wallpaper,
+) {
+    private val coreCommands = coreShellKeybinds { executeShellAction(it) }
+    private val launcherCommands = launcherSpec.bindKeybinds(settings.launcherPreferences)
+    private val wallpaperCommands = wallpaperSpec.bindKeybinds(settings.wallpaperPreferences)
+
+    val host = KeybindHost(
+        entries = buildList {
+            coreCommands.forEach { add(it.toEntry()) }
+            for (applet in applets.registeredApplets) {
+                applets.boundKeybinds(applet).forEach { add(it.toEntry(ownerId = applet.id)) }
+            }
+            for (kind in LayoutKind.entries) {
+                for (command in kind.spec.bindKeybinds(layoutController(wm.activeWorkspaceId, kind))) {
+                    add(command.toEntry(ownerId = kind.id, label = "${kind.label}: ${command.label}"))
+                }
+            }
+            launcherCommands.forEach { add(it.toEntry(ownerId = launcherSpec.id)) }
+            wallpaperCommands.forEach { add(it.toEntry(ownerId = wallpaperSpec.id)) }
+        },
+        store = store,
+    )
+
+    private val fixedHandlers: Map<String, KeybindSpec> = buildMap {
+        coreCommands.forEach { put(it.id, it) }
+        putAll(applets.keybinds)
+        launcherCommands.forEach { put(it.id, it) }
+        wallpaperCommands.forEach { put(it.id, it) }
+    }
+
+    private data class LayoutBindingIdentity(val workspaceId: WorkspaceId, val kind: LayoutKind)
+
+    private val activeLayoutBinding by derivedStateOf(structuralEqualityPolicy()) {
+        LayoutBindingIdentity(wm.activeWorkspaceId, wm.layout.kind)
+    }
+    private val handlers by derivedStateOf {
+        val identity = activeLayoutBinding
+        buildMap {
+            putAll(fixedHandlers)
+            for (command in identity.kind.spec.bindKeybinds(layoutController(identity.workspaceId, identity.kind))) {
+                put(command.id, command)
+            }
+        }
+    }
+    private val enabledOwnerIds by derivedStateOf {
+        applets.enabledOwnerIds + launcherSpec.id + wallpaperSpec.id
+    }
+    private var dispatcherScope: ShellScope? = null
+    private var dispatcher: KeybindDispatcher? = null
+
+    fun handle(event: KeyEvent, scope: ShellScope): Boolean {
+        val currentDispatcher = if (dispatcherScope === scope) {
+            checkNotNull(dispatcher)
+        } else {
+            KeybindDispatcher(host, scope) { handlers }.also {
+                dispatcherScope = scope
+                dispatcher = it
+            }
+        }
+        return currentDispatcher.handle(event, enabledOwnerIds, activeLayoutBinding.kind.id)
+    }
+
+    /** A suspended command must never drift into a different workspace or layout. */
+    internal fun layoutController(
+        workspaceId: WorkspaceId,
+        kind: LayoutKind,
+    ): LayoutStateController<Layout> = object : LayoutStateController<Layout> {
+        override val state: Layout get() = targetLayout()
+
+        override fun updateState(next: Layout) {
+            targetLayout()
+            if (next.kind != kind) throw CancellationException("Layout command changed its target kind")
+            wm.setLayout(next)
+        }
+
+        private fun targetLayout(): Layout {
+            if (wm.activeWorkspaceId != workspaceId) {
+                throw CancellationException("Layout command target is no longer active")
+            }
+            val layout = wm.workspaces.firstOrNull { it.id == workspaceId }?.layout
+            if (layout == null || layout.kind != kind) {
+                throw CancellationException("Layout command target is no longer active")
+            }
+            return layout
+        }
+    }
+
+    private fun executeShellAction(action: ShellAction) {
+        when (action) {
+            ShellAction.FocusLeft -> wm.focusNeighbor(Direction.Left)
+            ShellAction.FocusRight -> wm.focusNeighbor(Direction.Right)
+            ShellAction.FocusUp -> wm.focusNeighbor(Direction.Up)
+            ShellAction.FocusDown -> wm.focusNeighbor(Direction.Down)
+
+            ShellAction.MoveLeft -> wm.moveFocusedSlot(Direction.Left)
+            ShellAction.MoveRight -> wm.moveFocusedSlot(Direction.Right)
+            ShellAction.MoveUp -> wm.moveFocusedSlot(Direction.Up)
+            ShellAction.MoveDown -> wm.moveFocusedSlot(Direction.Down)
+
+            ShellAction.Workspace1 -> wm.activateWorkspaceIndex(0)
+            ShellAction.Workspace2 -> wm.activateWorkspaceIndex(1)
+            ShellAction.Workspace3 -> wm.activateWorkspaceIndex(2)
+            ShellAction.Workspace4 -> wm.activateWorkspaceIndex(3)
+            ShellAction.Workspace5 -> wm.activateWorkspaceIndex(4)
+            ShellAction.Workspace6 -> wm.activateWorkspaceIndex(5)
+
+            ShellAction.MoveToWorkspace1 -> moveToWorkspace(0)
+            ShellAction.MoveToWorkspace2 -> moveToWorkspace(1)
+            ShellAction.MoveToWorkspace3 -> moveToWorkspace(2)
+            ShellAction.MoveToWorkspace4 -> moveToWorkspace(3)
+            ShellAction.MoveToWorkspace5 -> moveToWorkspace(4)
+            ShellAction.MoveToWorkspace6 -> moveToWorkspace(5)
+
+            ShellAction.ToggleLauncher -> launcher()
+            ShellAction.ToggleWindowList -> toggleDrawer(ActiveDrawer.Left)
+            ShellAction.ToggleWorkspaceSheet -> toggleDrawer(ActiveDrawer.Top)
+            ShellAction.ToggleRightDrawer -> toggleDrawer(ActiveDrawer.Right)
+            ShellAction.ToggleShortcutSheet -> toggleShortcutSheet()
+            ShellAction.CloseDrawers -> closeDrawers()
+            ShellAction.PreviousLayout -> cycleLayout(-1)
+            ShellAction.NextLayout -> cycleLayout(1)
+
+            ShellAction.ToggleFullscreen ->
+                wm.focusedSlot?.let { wm.setFullscreen(it, wm.fullscreenSlot != it) }
+            ShellAction.ToggleMaximized ->
+                wm.focusedSlot?.let { wm.setMaximized(it, wm.maximizedSlot != it) }
+            ShellAction.MinimizeWindow -> focusedWindowContent()?.let { wm.minimize(it.id) }
+            ShellAction.CloseSlot -> wm.focusedSlot?.let(onCloseSlot)
+        }
+    }
+
+    private fun moveToWorkspace(index: Int) {
+        val slot = wm.focusedSlot ?: return
+        val workspace = wm.workspaces.getOrNull(index) ?: return
+        onMoveSlotToWorkspace(slot, workspace.id)
+    }
+
+    /** Native-only capabilities adapt the public slot focus, never stale client focus. */
+    private fun focusedWindowContent(): WindowSlot? {
+        val id = wm.focusedSlot ?: return null
+        if (wm.entry(id)?.content !is WorkspaceContent.Window) return null
+        return windows().firstOrNull {
+            it.isAlive && it.isMapped && wm.slotId(it.id) == id
+        }
+    }
+
+    private fun cycleLayout(step: Int) {
+        val kinds = LayoutKind.entries
+        val next = (wm.layout.kind.ordinal + step).mod(kinds.size)
+        wm.selectLayout(kinds[next])
+    }
+}

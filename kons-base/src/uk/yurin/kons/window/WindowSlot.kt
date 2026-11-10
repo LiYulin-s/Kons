@@ -7,10 +7,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.flow.StateFlow
 
-/** Stable identity of one mapped window; native addresses are never identities. */
-@JvmInline
-public value class WindowId(public val value: Long)
-
 /**
  * Stable composable projection of one mapped native window.
  *

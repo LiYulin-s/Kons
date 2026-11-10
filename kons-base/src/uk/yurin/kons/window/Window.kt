@@ -47,7 +47,11 @@ internal fun PresentWindow(
     modifier: Modifier,
     state: WindowState,
 ) {
-    val graphics = LocalGraphics.current
+    val graphics = if (window.surfaces.isNotEmpty()) {
+        checkNotNull(LocalGraphics.current) { "Window rendering requires a ComposeSceneHost" }
+    } else {
+        null
+    }
 
     Layout(
         modifier = Modifier
@@ -138,7 +142,7 @@ private fun naturalDimension(committed: Int, min: Int, max: Int): Int =
 @Composable
 private fun WindowSurfaceTree(
     window: WindowHandle,
-    graphics: WlrootsGraphics,
+    graphics: WlrootsGraphics?,
     sampling: TextureSampling,
 ) {
     val inputs = buildInputRects(window)
@@ -147,7 +151,7 @@ private fun WindowSurfaceTree(
         modifier = Modifier.drawBehind {
             if (!window.isAlive || !window.isMapped) return@drawBehind
             val surfaces = window.surfaces
-            if (surfaces.isEmpty()) return@drawBehind
+            if (surfaces.isEmpty() || graphics == null) return@drawBehind
             drawIntoCanvas { canvas ->
                 val skia = canvas.skiaCanvas
                 for (surface in surfaces) {

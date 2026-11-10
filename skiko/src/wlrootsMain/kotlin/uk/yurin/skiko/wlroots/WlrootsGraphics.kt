@@ -2,12 +2,19 @@ package uk.yurin.skiko.wlroots
 
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.Picture
 import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
+import org.jetbrains.skia.Surface
+import org.jetbrains.skia.SurfaceOrigin
 import org.jetbrains.skiko.SkikoRenderDelegate
 import uk.yurin.wlroots.NativeRect
 import uk.yurin.wlroots.WlrootsBackend
@@ -347,6 +354,47 @@ public class WlrootsGraphics(
                 previous.close()
             } catch (failure: Throwable) {
                 backend.requestStop(failure)
+            }
+        }
+    }
+
+    /**
+     * Renders the current desktop scene into a CPU-backed [Image] on the
+     * compositor owner thread. Returns null when closed or when the desktop
+     * has empty bounds.
+     */
+    public fun captureDesktopImage(): Image? {
+        backend.assertThread()
+        if (closed || closeRequested) return null
+        val width = desktopBounds.width
+        val height = desktopBounds.height
+        if (width <= 0 || height <= 0) return null
+        if (picture == null && !batchRunning) {
+            dirty = false
+            recordPicture(System.nanoTime())
+        }
+        val currentPicture = picture ?: return null
+        val imageInfo = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
+        return gpu.withCurrent {
+            textures.beforeDraw()
+            val surface = runCatching {
+                Surface.makeRenderTarget(gpu.skia, false, imageInfo, 0, SurfaceOrigin.TOP_LEFT, null)
+            }.getOrElse { Surface.makeRaster(imageInfo) }
+            try {
+                surface.canvas.clear(0xFF000000.toInt())
+                surface.canvas.drawPicture(currentPicture)
+                surface.flushAndSubmit()
+                val bitmap = Bitmap()
+                try {
+                    bitmap.allocPixels(imageInfo)
+                    if (!surface.readPixels(bitmap, 0, 0)) return@withCurrent null
+                    bitmap.setImmutable()
+                    Image.makeFromBitmap(bitmap)
+                } finally {
+                    bitmap.close()
+                }
+            } finally {
+                surface.close()
             }
         }
     }

@@ -77,7 +77,7 @@ internal class ShareSiblingHitsNode : Modifier.Node(), PointerInputModifierNode 
     override fun sharePointerInputWithSiblings(): Boolean = true
 }
 
-internal fun Modifier.sharePointerInputWithSiblings(): Modifier =
+fun Modifier.sharePointerInputWithSiblings(): Modifier =
     then(ShareSiblingHitsElement())
 
 /** Pointer node that consumes events inside its bounds without native routing. */
@@ -105,4 +105,4 @@ internal class BlockPointerInputNode : Modifier.Node(), PointerInputModifierNode
     override fun onCancelPointerInput() = Unit
 }
 
-internal fun Modifier.blockPointerInput(): Modifier = then(BlockPointerInputElement())
+fun Modifier.blockPointerInput(): Modifier = then(BlockPointerInputElement())

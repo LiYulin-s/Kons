@@ -1,0 +1,430 @@
+package uk.yurin.kons.shell.keybind
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import org.jetbrains.compose.resources.painterResource
+import uk.yurin.kons.resources.Res
+import uk.yurin.kons.resources.ic_add
+import uk.yurin.kons.resources.ic_close
+import uk.yurin.kons.resources.ic_expand_more
+import kotlinx.coroutines.launch
+import uk.yurin.kons.keybind.BindingKey
+import uk.yurin.kons.keybind.KeyChord
+import uk.yurin.kons.keybind.KeybindHost
+import uk.yurin.kons.keybind.label
+import uk.yurin.kons.keybind.KeyModifiers
+import uk.yurin.kons.shell.ui.SectionTitle
+import uk.yurin.kons.shell.ui.ShellIcon
+import uk.yurin.kons.shell.ui.TooltipIconButton
+
+/**
+ * Settings editor for shell shortcuts: a plain mouse flow, because every
+ * matched chord is consumed before Compose can route it to a text field or a
+ * recorder. One action expands at a time; only Apply publishes the draft.
+ */
+@Composable
+internal fun KeybindSettings(host: KeybindHost, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf<String?>(null) }
+    var draft by remember { mutableStateOf<List<KeyChord>>(emptyList()) }
+    val editable = host.ready && !host.saving
+
+    Column(
+        modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Shortcuts",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = { scope.launch { if (host.resetAll()) editing = null } },
+                enabled = editable,
+            ) {
+                Text("Reset all")
+            }
+        }
+        host.message?.let { message ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+
+        val grouped = host.entries.groupBy { it.group }
+        grouped.forEach { (groupLabel, entries) ->
+            if (entries.isEmpty()) return@forEach
+            SectionTitle(groupLabel)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    entries.forEachIndexed { index, entry ->
+                        val chords = host.chords(entry.id)
+                        val expanded = editing == entry.id
+                        val cardColor by animateColorAsState(
+                            targetValue = if (expanded) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = tween(180),
+                            label = "keybindRowColor",
+                        )
+                        val chevronRotation by animateFloatAsState(
+                            targetValue = if (expanded) 180f else 0f,
+                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                            label = "keybindChevron",
+                        )
+                        Column(Modifier.fillMaxWidth()) {
+                            Surface(
+                                onClick = {
+                                    if (expanded) {
+                                        editing = null
+                                    } else {
+                                        editing = entry.id
+                                        draft = chords
+                                    }
+                                },
+                                enabled = editable,
+                                color = cardColor,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .semantics {
+                                        role = Role.Button
+                                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                                    },
+                            ) {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            entry.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(
+                                            painterResource(Res.drawable.ic_expand_more),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
+                                        )
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (chords.isEmpty()) {
+                                            Text(
+                                                "Disabled",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        } else {
+                                            chords.forEach { chord -> ChordToken(chord) }
+                                        }
+                                    }
+                                }
+                            }
+                            if (expanded) {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    ChordEditor(
+                                        draft = draft,
+                                        enabled = editable,
+                                        onDraftChange = { draft = it },
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                scope.launch { if (host.replace(entry.id, draft)) editing = null }
+                                            },
+                                            enabled = editable,
+                                        ) {
+                                            Text("Apply")
+                                        }
+                                        OutlinedButton(onClick = { editing = null }) { Text("Cancel") }
+                                        TextButton(
+                                            onClick = { scope.launch { if (host.replace(entry.id, emptyList())) editing = null } },
+                                            enabled = editable,
+                                        ) {
+                                            Text("Disable")
+                                        }
+                                        TextButton(
+                                            onClick = { scope.launch { if (host.reset(entry.id)) editing = null } },
+                                            enabled = editable,
+                                        ) {
+                                            Text("Reset")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (index != entries.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One key chord rendered as small tonal tokens, e.g. `Super` `←`. */
+@Composable
+private fun ChordToken(chord: KeyChord) {
+    val label = chord.label()
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+private fun ChordEditor(
+    draft: List<KeyChord>,
+    enabled: Boolean,
+    onDraftChange: (List<KeyChord>) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        draft.forEachIndexed { index, chord ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                ChordRow(
+                    chord = chord,
+                    enabled = enabled,
+                    onChange = { next -> onDraftChange(draft.toMutableList().also { it[index] = next }) },
+                    onRemove = { onDraftChange(draft.filterIndexed { i, _ -> i != index }) },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
+        FilledTonalButton(
+            onClick = { onDraftChange(draft + KeyChord(BindingKey.A)) },
+            enabled = enabled,
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ShellIcon(Res.drawable.ic_add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("Add binding")
+            }
+        }
+        if (draft.isEmpty()) {
+            Text(
+                "No binding: this action is disabled.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (draft.any { it.modifiers == 0 }) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "A binding without modifiers overrides plain typing for clients and shell text fields.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChordRow(
+    chord: KeyChord,
+    enabled: Boolean,
+    onChange: (KeyChord) -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FlowRow(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        ModifierChip("Ctrl", KeyModifiers.Ctrl, chord, enabled, onChange)
+        ModifierChip("Alt", KeyModifiers.Alt, chord, enabled, onChange)
+        ModifierChip("Super", KeyModifiers.Super, chord, enabled, onChange)
+        ModifierChip("Shift", KeyModifiers.Shift, chord, enabled, onChange)
+        KeyPicker(chord.key, enabled) { onChange(chord.copy(key = it)) }
+        TooltipIconButton(
+            icon = Res.drawable.ic_close,
+            label = "Remove binding",
+            onClick = onRemove,
+            enabled = enabled,
+            iconSize = 16.dp,
+        )
+    }
+}
+
+/** Toggleable tonal chip; keeps the Checkbox role and state used by the editor tests. */
+@Composable
+private fun ModifierChip(
+    label: String,
+    bit: Int,
+    chord: KeyChord,
+    enabled: Boolean,
+    onChange: (KeyChord) -> Unit,
+) {
+    val checked = chord.modifiers and bit != 0
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (checked) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        },
+        contentColor = if (checked) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = Modifier
+            .semantics(mergeDescendants = true) {}
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Checkbox,
+            ) { next ->
+                val modifiers = if (next) chord.modifiers or bit else chord.modifiers and bit.inv()
+                onChange(chord.copy(modifiers = modifiers))
+            },
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun KeyPicker(selected: BindingKey, enabled: Boolean, onPick: (BindingKey) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) {
+        if (!enabled) open = false
+    }
+    androidx.compose.foundation.layout.Box {
+        AssistChip(
+            onClick = { open = true },
+            enabled = enabled,
+            label = { Text(selected.name) },
+            modifier = Modifier.semantics {
+                contentDescription = "Key: ${selected.name}"
+                stateDescription = if (open) "Expanded" else "Collapsed"
+            },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            BindingKey.entries.forEach { key ->
+                DropdownMenuItem(
+                    text = { Text(key.name) },
+                    onClick = {
+                        onPick(key)
+                        open = false
+                    },
+                    enabled = enabled,
+                )
+            }
+        }
+    }
+}

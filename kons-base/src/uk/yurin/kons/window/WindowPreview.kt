@@ -54,7 +54,7 @@ public fun WindowPreview(
         // `surfaces` only changes on map/unmap; generations are read at draw time
         // so commits redraw without recomposing.
         if (window.isAlive && window.isMapped && window.surfaces.isNotEmpty()) {
-            val graphics = LocalGraphics.current
+            val graphics = checkNotNull(LocalGraphics.current) { "Window rendering requires a ComposeSceneHost" }
             Box(
                 Modifier.drawBehind {
                     if (!window.isAlive || !window.isMapped) return@drawBehind
