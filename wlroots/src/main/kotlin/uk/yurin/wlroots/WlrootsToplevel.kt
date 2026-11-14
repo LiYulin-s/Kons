@@ -498,7 +498,9 @@ public class WlrootsToplevel internal constructor(
                 // client's configure state is gone, so our send dedup must be
                 // reset as well or a remap would never receive its configure.
                 resetProtocolNegotiation()
-                refresh()
+                // During the unmap signal wlroots has not cleared initialized yet.
+                // Publishing membership must not consume the next initial configure.
+                publishStateIfChanged()
             },
         )
         listeners.add(listener(wlr_surface.events.destroy(events)) { dispose() })

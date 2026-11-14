@@ -34,7 +34,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.datastore.core)
     implementation(libs.datastore.preferences.core)
-    implementation(libs.sdbus.kotlin)
+    implementation(libs.dbus.java.core)
+    implementation(libs.dbus.java.transport.junixsocket)
     implementation(libs.logback.classic)
 
     testImplementation(kotlin("test-junit5"))

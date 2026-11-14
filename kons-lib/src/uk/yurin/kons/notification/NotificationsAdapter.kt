@@ -3,7 +3,7 @@ package uk.yurin.kons.notification
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import com.monkopedia.sdbus.Variant
+import org.freedesktop.dbus.types.Variant
 import uk.yurin.kons.scope.NotificationLevel
 import uk.yurin.kons.scope.Notifications
 import uk.yurin.kons.scope.ShellNotification

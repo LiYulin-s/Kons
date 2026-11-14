@@ -53,6 +53,7 @@ import uk.yurin.kons.shell.applets.screenshot.ScreenshotApplet
 import uk.yurin.kons.shell.settings.SettingsRoute
 import uk.yurin.kons.shell.keybind.ShellKeybinds
 import uk.yurin.kons.shell.settings.SettingsHost
+import uk.yurin.kons.notification.NotificationEvent
 import uk.yurin.kons.notification.NotificationHost
 import uk.yurin.kons.notification.NotificationsAdapter
 import uk.yurin.kons.shell.applets.BuiltInApplets
@@ -372,7 +373,9 @@ class NotificationShadeTest {
         val other = adapter.post(summary = "Keep until clear")
         val actionable = adapter.post(summary = "Review", actions = listOf(ShellNotificationAction("inspect", "Inspect")))
         val actions = mutableListOf<Pair<UInt, String>>()
-        host.onSignalAction = { id, key -> actions += id to key }
+        host.subscribe { event ->
+            if (event is NotificationEvent.ActionInvoked) actions += event.item.id to event.actionKey
+        }
         val scene = scene()
         try {
             scene.frame()
@@ -630,9 +633,10 @@ class NotificationShadeTest {
         )
         val scene = scene(applets)
         fun mod(key: Key) {
-            assertTrue(bindings.handle(KeyEvent(key, KeyEventType.KeyDown, isMetaPressed = true), shell))
+            val action = assertNotNull(bindings.matchActionId(KeyEvent(key, KeyEventType.KeyDown, isMetaPressed = true)))
+            assertTrue(bindings.dispatchMatched(action, shell))
             scene.frame()
-            bindings.handle(KeyEvent(key, KeyEventType.KeyUp, isMetaPressed = true), shell)
+            assertNull(bindings.matchActionId(KeyEvent(key, KeyEventType.KeyUp, isMetaPressed = true)))
             scene.frame()
         }
         try {

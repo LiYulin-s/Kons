@@ -4,7 +4,6 @@ import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import org.jetbrains.skia.BackendRenderTarget
 import org.jetbrains.skia.FramebufferFormat
-import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.Picture
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.SurfaceColorFormat
@@ -15,7 +14,6 @@ import uk.yurin.wlroots.WlrootsBackend
 import uk.yurin.wlroots.WlrootsOutput
 import uk.yurin.wlroots.ffm.SignalListener
 import uk.yurin.wlroots.ffm.generated.WlrootsNative as C
-import uk.yurin.wlroots.ffm.generated.wlr_box
 import uk.yurin.wlroots.ffm.generated.wlr_buffer
 import uk.yurin.wlroots.ffm.generated.wlr_buffer_pass_options
 import uk.yurin.wlroots.ffm.generated.wlr_dmabuf_attributes
@@ -45,11 +43,9 @@ internal class WlrootsOutputRenderer(
     private val swapchainSlot = arena.allocate(C.C_POINTER)
     private val passOptions = arena.allocate(wlr_buffer_pass_options.layout())
     private val dmabufScratch = arena.allocate(wlr_dmabuf_attributes.layout())
-    private val srcBox = arena.allocate(wlr_box.layout())
-    private val dstBox = arena.allocate(wlr_box.layout())
+    private val outputTransform = WlrootsOutputTransform(arena)
     private val glScratch = arena.allocate(C.C_INT)
     private val savedBinding = arena.allocate(C.C_INT)
-    private val probe = FloatArray(6)
     private val targets = ArrayList<CachedTarget>(MAX_CACHED_TARGETS)
 
     private var renderDepth = 0
@@ -126,7 +122,8 @@ internal class WlrootsOutputRenderer(
                 cachedTarget(buffer, fbo)
             }
 
-            val matrix = sceneMatrix(target.width, target.height, desktopBounds, snapshot) ?: return false
+            val matrix = outputTransform.mapping(target.width, target.height, desktopBounds, snapshot)?.sceneToBuffer
+                ?: return false
 
             gpu.withCurrent {
                 val surface = target.surface
@@ -159,91 +156,6 @@ internal class WlrootsOutputRenderer(
         }
     }
 
-    /**
-     * Returns the matrix mapping picture (desktop-scene, origin 0 normalized)
-     * coordinates to the current buffer's pixel coordinates.
-     *
-     * wlroots' `wlr_box_transform` is authoritative for all eight output
-     * transforms: the inverse transform maps output-local coordinates to
-     * buffer coordinates. Probing its affine mapping with three points keeps
-     * the rotation/flip cases out of hand-written arithmetic. The scene is
-     * first scaled from the output's logical layout rectangle to the
-     * transformed resolution, then translated so that the desktop origin maps
-     * to buffer zero.
-     */
-    private fun sceneMatrix(
-        bufferWidth: Int,
-        bufferHeight: Int,
-        desktopBounds: NativeRect,
-        snapshot: OutputState,
-    ): Matrix33? {
-        val bounds = snapshot.bounds
-        if (bounds.width <= 0 || bounds.height <= 0) return null
-
-        val transform = snapshot.transform
-        val odd = (transform and 1) != 0
-        val transformedWidth = if (odd) bufferHeight else bufferWidth
-        val transformedHeight = if (odd) bufferWidth else bufferHeight
-        if (transformedWidth <= 0 || transformedHeight <= 0) return null
-
-        val inverse = invertTransform(transform)
-        mapPoint(0, 0, inverse, transformedWidth, transformedHeight, 0)
-        mapPoint(transformedWidth, 0, inverse, transformedWidth, transformedHeight, 2)
-        mapPoint(0, transformedHeight, inverse, transformedWidth, transformedHeight, 4)
-
-        val p0x = probe[0]
-        val p0y = probe[1]
-        val a = (probe[2] - p0x) / transformedWidth.toFloat()
-        val b = (probe[3] - p0y) / transformedWidth.toFloat()
-        val c = (probe[4] - p0x) / transformedHeight.toFloat()
-        val d = (probe[5] - p0y) / transformedHeight.toFloat()
-
-        val scaleX = transformedWidth.toFloat() / bounds.width.toFloat()
-        val scaleY = transformedHeight.toFloat() / bounds.height.toFloat()
-        val originX = (bounds.left - desktopBounds.left).toFloat()
-        val originY = (bounds.top - desktopBounds.top).toFloat()
-
-        val m00 = a * scaleX
-        val m01 = c * scaleY
-        val m10 = b * scaleX
-        val m11 = d * scaleY
-        val m02 = p0x - m00 * originX - m01 * originY
-        val m12 = p0y - m10 * originX - m11 * originY
-        return Matrix33(m00, m01, m02, m10, m11, m12, 0f, 0f, 1f)
-    }
-
-    private fun mapPoint(
-        x: Int,
-        y: Int,
-        transform: Int,
-        width: Int,
-        height: Int,
-        offset: Int,
-    ) {
-        wlr_box.x(srcBox, x)
-        wlr_box.y(srcBox, y)
-        wlr_box.width(srcBox, 0)
-        wlr_box.height(srcBox, 0)
-        C.wlr_box_transform(dstBox, srcBox, transform, width, height)
-        probe[offset] = wlr_box.x(dstBox).toFloat()
-        probe[offset + 1] = wlr_box.y(dstBox).toFloat()
-    }
-
-    /**
-     * Mirrors `wlr_output_transform_invert()` from the pinned wlroots ABI
-     * (the generated bindings do not export it): a plain quarter turn is
-     * inverted with 180 degrees, while flipped transforms are their own
-     * inverse under wlroots' composition rule.
-     */
-    private fun invertTransform(transform: Int): Int {
-        val quarterTurn = (transform and C.WL_OUTPUT_TRANSFORM_90()) != 0
-        val flipped = (transform and C.WL_OUTPUT_TRANSFORM_FLIPPED()) != 0
-        return if (quarterTurn && !flipped) {
-            transform xor C.WL_OUTPUT_TRANSFORM_180()
-        } else {
-            transform
-        }
-    }
 
     private fun cachedTarget(buffer: MemorySegment, fbo: Int): CachedTarget {
         val bufferAddress = buffer.address()

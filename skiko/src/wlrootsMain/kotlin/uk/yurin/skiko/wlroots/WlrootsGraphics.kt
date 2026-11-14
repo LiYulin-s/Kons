@@ -2,21 +2,16 @@ package uk.yurin.skiko.wlroots
 
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
-import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
-import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.Picture
 import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
-import org.jetbrains.skia.Surface
-import org.jetbrains.skia.SurfaceOrigin
 import org.jetbrains.skiko.SkikoRenderDelegate
 import uk.yurin.wlroots.NativeRect
+import uk.yurin.wlroots.RendererLostException
 import uk.yurin.wlroots.WlrootsBackend
 import uk.yurin.wlroots.WlrootsOutput
 import uk.yurin.wlroots.ffm.isNullAddress
@@ -63,15 +58,118 @@ public class WlrootsGraphics(
 
     private val renderers = LinkedHashMap<WlrootsOutput, WlrootsOutputRenderer>()
     private val ready = ArrayList<WlrootsOutputRenderer>(4)
+    private val captureTargets = ArrayList<WlrootsCaptureTarget>()
+    private val captureRenderers = LinkedHashMap<WlrootsOutput, WlrootsCaptureRenderer>()
+    private val captureAllocator = WlrootsGpuBufferAllocator(gpu)
+    private var captureRequests = ArrayList<CaptureRequest>()
+    private var batchCaptures = ArrayList<CaptureRequest>()
+    private var legacyDesktopTarget: WlrootsCaptureTarget? = null
+    private var captureDepth = 0
     private val batchRunnable = Runnable { runBatch() }
 
     private var desktopBounds: NativeRect = backend.desktopBounds
     private var picture: Picture? = null
+    private var pictureBounds: NativeRect? = null
+    private var discardPicturePending = false
+    private var recordedGeneration = 0L
     private var dirty: Boolean = true
     private var batchScheduled: Boolean = false
     private var batchRunning: Boolean = false
     private var closeRequested: Boolean = false
     private var closed: Boolean = false
+
+    /** Changes only after a new desktop picture has been successfully recorded and cached. */
+    public val recordingGeneration: Long
+        get() {
+            backend.assertThread()
+            return recordedGeneration
+        }
+
+    internal val captureIsOpen: Boolean get() = !closed && !closeRequested
+
+    public fun createCaptureTarget(): WlrootsCaptureTarget {
+        backend.assertThread()
+        check(captureIsOpen) { "Graphics is closed" }
+        return WlrootsCaptureTarget(this).also { captureTargets.add(it) }
+    }
+
+    /**
+     * Enqueues owner-thread capture work after the shared desktop recording.
+     * No Compose recording or callback runs synchronously from this method.
+     * Requests enqueued by a callback belong to the next deferred batch.
+     */
+    public fun requestCapture(
+        needsDesktop: Boolean,
+        afterNextRecording: Boolean = false,
+        callback: (Result<WlrootsCaptureBatch>) -> Unit,
+    ): AutoCloseable {
+        backend.assertThread()
+        val request = CaptureRequest(needsDesktop, if (afterNextRecording) recordedGeneration else -1L, callback)
+        if (!captureIsOpen) {
+            backend.dispatcher.defer(Runnable {
+                request.complete(Result.failure(IllegalStateException("Graphics is closed")))
+            })
+            return request
+        }
+        captureRequests.add(request)
+        if (afterNextRecording) dirty = true
+        try {
+            scheduleBatch()
+        } catch (failure: Throwable) {
+            request.close()
+            throw failure
+        }
+        return request
+    }
+
+    internal fun beginCaptureOperation(): Boolean {
+        backend.assertThread()
+        if (!captureIsOpen) return false
+        captureDepth++
+        return true
+    }
+
+    internal fun endCaptureOperation() {
+        backend.assertThread()
+        check(captureDepth > 0)
+        captureDepth--
+        if (captureDepth == 0 && closeRequested && !batchRunning) finishClose()
+    }
+
+    internal fun beforeCaptureDraw() {
+        textures.beforeDraw()
+    }
+
+    internal fun releaseCaptureTarget(target: WlrootsCaptureTarget) {
+        captureTargets.remove(target)
+        if (legacyDesktopTarget === target) legacyDesktopTarget = null
+    }
+
+    private inner class CaptureRequest(
+        val needsDesktop: Boolean,
+        val afterGeneration: Long,
+        private var callback: ((Result<WlrootsCaptureBatch>) -> Unit)?,
+    ) : AutoCloseable {
+        val isPending: Boolean get() = callback != null
+
+        fun complete(result: Result<WlrootsCaptureBatch>) {
+            val consumer = callback ?: return
+            callback = null
+            try {
+                consumer(result)
+            } catch (failure: Throwable) {
+                // A consumer error is local to its one-shot request. A lost
+                // renderer must still preserve the backend's fatal invariant.
+                if (failure is RendererLostException) backend.requestStop(failure)
+            }
+        }
+
+        override fun close() {
+            backend.assertThread()
+            callback = null
+            captureRequests.remove(this)
+        }
+    }
 
     /**
      * Returns the current presentation texture for a committed surface.
@@ -223,8 +321,12 @@ public class WlrootsGraphics(
     /** Releases all GPU/cache state for an output that wlroots is destroying. */
     public fun outputRemoved(output: WlrootsOutput) {
         backend.assertThread()
-        val renderer = renderers.remove(output) ?: return
-        renderer.close()
+        val renderer = renderers.remove(output)
+        try {
+            captureRenderers.remove(output)?.close()
+        } finally {
+            renderer?.close()
+        }
     }
 
     /**
@@ -249,6 +351,9 @@ public class WlrootsGraphics(
         if (bounds == desktopBounds) return
         desktopBounds = bounds
         dirty = true
+        if (bounds.width <= 0 || bounds.height <= 0) {
+            if (batchRunning) discardPicturePending = true else discardPicture()
+        }
         backend.invalidateOutputs()
     }
 
@@ -276,10 +381,12 @@ public class WlrootsGraphics(
     private fun runBatch() {
         backend.assertThread()
         batchScheduled = false
-        if (closed) return
-        if (desktopBounds.width <= 0 || desktopBounds.height <= 0) return
+        if (closed || closeRequested) return
 
         batchRunning = true
+        val captures = captureRequests
+        captureRequests = batchCaptures
+        batchCaptures = captures
         try {
             ready.clear()
             for (renderer in renderers.values) {
@@ -288,55 +395,107 @@ public class WlrootsGraphics(
                     if (renderer.isOpen) ready.add(renderer)
                 }
             }
-            if (ready.isEmpty()) return
+            if (ready.isEmpty() && captures.isEmpty()) return
 
             val frameTimeNanos = System.nanoTime()
-            val needsRecording = dirty || picture == null
-            if (needsRecording) {
-                // Clear before the delegate: an invalidation raised while
-                // recording must leave the scene dirty for the next batch.
-                dirty = false
-                recordPicture(frameTimeNanos)
+            val hasDesktop = desktopBounds.width > 0 && desktopBounds.height > 0
+            var needsDesktop = ready.isNotEmpty()
+            var waitsForRecording = false
+            for (request in captures) {
+                if (!request.isPending) continue
+                if (request.needsDesktop) needsDesktop = true
+                if (request.afterGeneration >= 0L && hasDesktop) waitsForRecording = true
             }
-            val currentPicture = picture ?: return
+            var desktopFailure: Throwable? = null
+            if ((needsDesktop || waitsForRecording) && hasDesktop &&
+                (dirty || picture == null || waitsForRecording)
+            ) {
+                // Invalidation during the delegate must stay dirty for the
+                // next batch; every consumer below shares this one recording.
+                dirty = false
+                try {
+                    if (!recordPicture(frameTimeNanos)) {
+                        dirty = true
+                        desktopFailure = IllegalStateException("The desktop changed while recording")
+                    }
+                } catch (failure: Throwable) {
+                    dirty = true
+                    desktopFailure = failure
+                    if (ready.isNotEmpty() || failure is RendererLostException) backend.requestStop(failure)
+                }
+            } else if ((needsDesktop || waitsForRecording) && !hasDesktop) {
+                desktopFailure = IllegalStateException("No desktop is available for capture")
+            }
+            val currentPicture = if (!discardPicturePending && pictureBounds == desktopBounds) picture else null
+            if ((needsDesktop || waitsForRecording) && currentPicture == null && desktopFailure == null) {
+                desktopFailure = IllegalStateException("No recorded desktop is available for capture")
+            }
 
             var retryFrame = false
-            for (renderer in ready) {
-                if (closed || closeRequested) break
-                if (!renderer.isOpen || !renderer.output.isAlive) continue
-
-                textures.beforeDraw()
-                val presented = renderer.render(currentPicture, desktopBounds)
-                if (presented) {
-                    if (!closeRequested) {
-                        try {
-                            onPresented(renderer.output, frameTimeNanos)
-                        } catch (failure: Throwable) {
-                            backend.requestStop(failure)
+            if (currentPicture != null && desktopFailure == null) {
+                for (renderer in ready) {
+                    if (closed || closeRequested) break
+                    if (!renderer.isOpen || !renderer.output.isAlive) continue
+                    textures.beforeDraw()
+                    val presented = renderer.render(currentPicture, desktopBounds)
+                    if (presented) {
+                        if (!closeRequested) {
+                            try {
+                                onPresented(renderer.output, frameTimeNanos)
+                            } catch (failure: Throwable) {
+                                backend.requestStop(failure)
+                            }
                         }
+                    } else if (renderer.isOpen) {
+                        retryFrame = true
                     }
-                } else {
-                    if (renderer.isOpen) retryFrame = true
                 }
             }
 
-            if (!closed && !closeRequested) {
-                gpu.drainRetirements()
-                if (dirty || retryFrame) {
-                    backend.invalidateOutputs()
+            val batch = if (captures.isNotEmpty()) WlrootsCaptureBatch(frameTimeNanos, recordedGeneration) else null
+            for (request in captures) {
+                if (!request.isPending) continue
+                val requiresRecording = request.afterGeneration >= 0L &&
+                    desktopBounds.width > 0 && desktopBounds.height > 0
+                val failure = when {
+                    !captureIsOpen -> IllegalStateException("Graphics closed before capture completed")
+                    backend.isRendererLost -> RendererLostException("The wlroots renderer is no longer usable")
+                    request.needsDesktop && desktopFailure != null -> desktopFailure
+                    requiresRecording && desktopFailure != null -> desktopFailure
+                    request.needsDesktop && (picture == null || pictureBounds != desktopBounds || discardPicturePending) ->
+                        IllegalStateException("No recorded desktop is available for capture")
+                    requiresRecording && request.afterGeneration >= recordedGeneration ->
+                        desktopFailure ?: IllegalStateException("No new desktop recording is available for capture")
+                    else -> null
                 }
+                request.complete(if (failure == null) Result.success(checkNotNull(batch)) else Result.failure(failure))
             }
+
+            if (captureIsOpen && !backend.isRendererLost) {
+                gpu.drainRetirements()
+                if (dirty || retryFrame) backend.invalidateOutputs()
+            }
+        } catch (failure: Throwable) {
+            for (request in captures) request.complete(Result.failure(failure))
+            backend.requestStop(failure)
         } finally {
+            captures.clear()
             ready.clear()
             batchRunning = false
-            if (closeRequested && !closed) finishClose()
+            if (discardPicturePending) discardPicture()
+            if (closeRequested && !closed && captureDepth == 0) {
+                finishClose()
+            } else if (captureRequests.isNotEmpty()) {
+                scheduleBatch()
+            }
         }
     }
 
-    private fun recordPicture(frameTimeNanos: Long) {
-        val width = desktopBounds.width
-        val height = desktopBounds.height
-        if (width <= 0 || height <= 0) return
+    private fun recordPicture(frameTimeNanos: Long): Boolean {
+        val recordingBounds = desktopBounds
+        val width = recordingBounds.width
+        val height = recordingBounds.height
+        if (width <= 0 || height <= 0) return false
 
         val previous = picture
         val recorder = PictureRecorder()
@@ -347,8 +506,29 @@ public class WlrootsGraphics(
         } finally {
             recorder.close()
         }
-
+        if (!captureIsOpen || desktopBounds != recordingBounds) {
+            recorded.close()
+            return false
+        }
         picture = recorded
+        pictureBounds = recordingBounds
+        discardPicturePending = false
+        recordedGeneration++
+        if (previous != null) {
+            try {
+                previous.close()
+            } catch (failure: Throwable) {
+                backend.requestStop(failure)
+            }
+        }
+        return true
+    }
+
+    private fun discardPicture() {
+        discardPicturePending = false
+        val previous = picture
+        picture = null
+        pictureBounds = null
         if (previous != null) {
             try {
                 previous.close()
@@ -358,52 +538,124 @@ public class WlrootsGraphics(
         }
     }
 
-    /**
-     * Renders the current desktop scene into a CPU-backed [Image] on the
-     * compositor owner thread. Returns null when closed or when the desktop
-     * has empty bounds.
-     */
-    public fun captureDesktopImage(): Image? {
+    /** Replays only the cached desktop, clipped to the requested upright logical bounds. */
+    public fun drawDesktopCapture(target: WlrootsCaptureTarget, bounds: NativeRect): Boolean {
         backend.assertThread()
-        if (closed || closeRequested) return null
-        val width = desktopBounds.width
-        val height = desktopBounds.height
-        if (width <= 0 || height <= 0) return null
-        if (picture == null && !batchRunning) {
-            dirty = false
-            recordPicture(System.nanoTime())
+        require(target.graphics === this) { "A capture target belongs to different graphics" }
+        if (!captureIsOpen || discardPicturePending || pictureBounds != desktopBounds) return false
+        val current = picture ?: return false
+        val desktop = desktopBounds
+        if (desktop.width <= 0 || desktop.height <= 0 || bounds.width <= 0 || bounds.height <= 0) return false
+        return target.draw(bounds.width, bounds.height) { canvas ->
+            canvas.translate(
+                (desktop.left.toLong() - bounds.left.toLong()).toFloat(),
+                (desktop.top.toLong() - bounds.top.toLong()).toFloat(),
+            )
+            canvas.clipRect(0f, 0f, desktop.width.toFloat(), desktop.height.toFloat(), false)
+            canvas.drawPicture(current)
         }
-        val currentPicture = picture ?: return null
-        val imageInfo = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
-        return gpu.withCurrent {
+    }
+
+    /**
+     * Hidden cursor captures crop the cached desktop directly. Embedded ones
+     * first draw desktop and native software cursors into a separate physical
+     * output-coordinate buffer, then normalize transform/scale to logical size.
+     * The caller owns the output's software-cursor lifetime lease.
+     */
+    public fun drawMonitorCapture(
+        target: WlrootsCaptureTarget,
+        output: WlrootsOutput,
+        embedCursor: Boolean,
+    ): Boolean {
+        backend.assertThread()
+        require(target.graphics === this) { "A capture target belongs to different graphics" }
+        if (!captureIsOpen || !renderers.containsKey(output)) return false
+        val snapshot = output.state.value
+        if (!snapshot.isAlive || !snapshot.enabled || output.handle.isNullAddress() ||
+            snapshot.bounds.width <= 0 || snapshot.bounds.height <= 0
+        ) return false
+        if (!embedCursor) return drawDesktopCapture(target, snapshot.bounds)
+        if (discardPicturePending || pictureBounds != desktopBounds) return false
+        val current = picture ?: return false
+        if (!beginCaptureOperation()) return false
+        try {
+            val renderer = captureRenderer(output)
             textures.beforeDraw()
-            val surface = runCatching {
-                Surface.makeRenderTarget(gpu.skia, false, imageInfo, 0, SurfaceOrigin.TOP_LEFT, null)
-            }.getOrElse { Surface.makeRaster(imageInfo) }
+            val mapping = renderer.drawDesktop(current, desktopBounds, snapshot) ?: return false
             try {
-                surface.canvas.clear(0xFF000000.toInt())
-                surface.canvas.drawPicture(currentPicture)
-                surface.flushAndSubmit()
-                val bitmap = Bitmap()
-                try {
-                    bitmap.allocPixels(imageInfo)
-                    if (!surface.readPixels(bitmap, 0, 0)) return@withCurrent null
-                    bitmap.setImmutable()
-                    Image.makeFromBitmap(bitmap)
-                } finally {
-                    bitmap.close()
+                return target.draw(snapshot.bounds.width, snapshot.bounds.height) { canvas ->
+                    canvas.translate(-snapshot.bounds.left.toFloat(), -snapshot.bounds.top.toFloat())
+                    canvas.concat(mapping.bufferToDesktop)
+                    renderer.composite(canvas)
                 }
             } finally {
-                surface.close()
+                renderer.finishFrame()
             }
+        } finally {
+            endCaptureOperation()
         }
+    }
+
+    /**
+     * Overlays the enabled/visible native cursors without sampling desktop
+     * pixels or clearing the base window. Callers gate this on cursor ownership
+     * by the captured window and that window's live presentation.
+     */
+    public fun drawWindowCursor(
+        target: WlrootsCaptureTarget,
+        output: WlrootsOutput,
+        desktopToTarget: Matrix33,
+    ): Boolean {
+        backend.assertThread()
+        require(target.graphics === this) { "A capture target belongs to different graphics" }
+        if (!captureIsOpen || !renderers.containsKey(output)) return false
+        val snapshot = output.state.value
+        if (!snapshot.isAlive || !snapshot.enabled || output.handle.isNullAddress()) return false
+        if (!beginCaptureOperation()) return false
+        try {
+            val renderer = captureRenderer(output)
+            val mapping = renderer.drawCursors(desktopBounds, snapshot) ?: return false
+            try {
+                return target.overlay { canvas ->
+                    canvas.concat(desktopToTarget)
+                    // Each native framebuffer contains only this output's
+                    // fragment. Preserve that exact logical clip when outputs
+                    // with different scale/transform meet at a cursor edge.
+                    canvas.clipRect(
+                        snapshot.bounds.left.toFloat(), snapshot.bounds.top.toFloat(),
+                        snapshot.bounds.right.toFloat(), snapshot.bounds.bottom.toFloat(), false,
+                    )
+                    canvas.concat(mapping.bufferToDesktop)
+                    renderer.composite(canvas)
+                }
+            } finally {
+                renderer.finishFrame()
+            }
+        } finally {
+            endCaptureOperation()
+        }
+    }
+
+    private fun captureRenderer(output: WlrootsOutput): WlrootsCaptureRenderer =
+        captureRenderers[output] ?: WlrootsCaptureRenderer(gpu, output, captureAllocator).also {
+            captureRenderers[output] = it
+        }
+
+    /** Cached-only legacy snapshot. It neither records Compose nor uses a raster fallback. */
+    public fun captureDesktopImage(): Image? {
+        backend.assertThread()
+        if (!captureIsOpen || picture == null || pictureBounds != desktopBounds || discardPicturePending) return null
+        if (desktopBounds.width <= 0 || desktopBounds.height <= 0) return null
+        val target = legacyDesktopTarget ?: createCaptureTarget().also { legacyDesktopTarget = it }
+        if (!drawDesktopCapture(target, desktopBounds)) return null
+        return target.snapshotImage()
     }
 
     override fun close() {
         backend.assertThread()
         if (closed || closeRequested) return
         closeRequested = true
-        if (batchRunning) return
+        if (batchRunning || captureDepth > 0) return
         finishClose()
     }
 
@@ -411,9 +663,43 @@ public class WlrootsGraphics(
         if (closed) return
         closed = true
         var failure: Throwable? = null
+        try {
+            gpu.abandonIfLost()
+        } catch (error: Throwable) {
+            failure = collect(failure, error)
+        }
+        val captureFailure = Result.failure<WlrootsCaptureBatch>(IllegalStateException("Graphics closed before capture completed"))
+        while (captureRequests.isNotEmpty()) captureRequests.removeAt(0).complete(captureFailure)
+        while (batchCaptures.isNotEmpty()) batchCaptures.removeAt(0).complete(captureFailure)
+        captureRequests.clear()
+        batchCaptures.clear()
+
+        while (captureTargets.isNotEmpty()) {
+            val target = captureTargets.removeAt(captureTargets.lastIndex)
+            try {
+                target.close()
+            } catch (error: Throwable) {
+                failure = collect(failure, error)
+            }
+        }
+        legacyDesktopTarget = null
+        for (renderer in captureRenderers.values) {
+            try {
+                renderer.close()
+            } catch (error: Throwable) {
+                failure = collect(failure, error)
+            }
+        }
+        captureRenderers.clear()
+        try {
+            captureAllocator.close()
+        } catch (error: Throwable) {
+            failure = collect(failure, error)
+        }
 
         val cachedPicture = picture
         picture = null
+        pictureBounds = null
         if (cachedPicture != null) {
             try {
                 cachedPicture.close()

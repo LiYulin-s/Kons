@@ -10,11 +10,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import uk.yurin.kons.applet.AppletHost
 import uk.yurin.kons.apps.AppLauncher
 import uk.yurin.kons.apps.ApplicationRepository
@@ -24,10 +26,12 @@ import uk.yurin.kons.apps.IconThemeResolver
 import uk.yurin.kons.apps.XdgDirs
 import uk.yurin.kons.apps.createAppIconLoader
 import uk.yurin.kons.capture.ScreenCaptureHost
+import uk.yurin.kons.capture.LocalCaptureService
 import uk.yurin.kons.display.DisplayEffectsHost
 import uk.yurin.kons.notification.DbusNotificationService
 import uk.yurin.kons.notification.NotificationHost
 import uk.yurin.kons.notification.NotificationsAdapter
+import uk.yurin.kons.portal.platform.LocalPortalPlatform
 import uk.yurin.kons.runtime.LocalGraphics
 import uk.yurin.kons.runtime.LocalWlroots
 import uk.yurin.kons.runtime.captureDesktop
@@ -36,6 +40,7 @@ import uk.yurin.kons.shell.applications.PinnedAppStore
 import uk.yurin.kons.shell.applications.iconThemeOverride
 import uk.yurin.kons.shell.interaction.ShellDragState
 import uk.yurin.kons.shell.launcher.ShellLaunchCoordinator
+import uk.yurin.kons.shell.portal.runtime.ShellPortalSession
 import uk.yurin.kons.shell.settings.SettingsHost
 import uk.yurin.kons.shell.settings.ShellStateStore
 import uk.yurin.kons.shell.workspace.ShellFocusController
@@ -64,8 +69,14 @@ internal class ShellSession(
     val displayEffects: DisplayEffectsHost,
     val launches: ShellLaunchCoordinator,
     val focus: ShellFocusController,
+    val portal: ShellPortalSession,
     val requestExit: () -> Unit,
-) {
+    val startPortalEagerly: Boolean = true,
+) : AutoCloseable {
+    private val closingJob = SupervisorJob()
+    private val closingScope = CoroutineScope(scope.coroutineContext.minusKey(Job) + closingJob)
+    private val stopped = CompletableDeferred<Unit>()
+    private var closing = false
     val windows: List<WindowSlot> get() = windowsState.value
 
     // Bindings and scene share a cached projection; the policy remains in workspace.
@@ -74,36 +85,85 @@ internal class ShellSession(
         for (window in windows) if (!window.hasValidHints()) invalidHints += window.id
         workspaceRenderRecord(wm, invalidHints)
     }
+
+    override fun close() {
+        if (closing) return
+        closing = true
+        var failure: Throwable? = null
+        fun record(error: Throwable) {
+            val previous = failure
+            if (previous == null) failure = error else if (previous !== error) previous.addSuppressed(error)
+        }
+        for (resource in listOf<AutoCloseable>(portal, notificationService, applications, settings)) {
+            try {
+                resource.close()
+            } catch (error: Throwable) {
+                record(error)
+            }
+        }
+        closingScope.launch {
+            try {
+                portal.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            }
+            try {
+                notificationService.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            }
+            try {
+                settings.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            } finally {
+                persistenceScope.cancel()
+                failure?.let(stopped::completeExceptionally) ?: stopped.complete(Unit)
+                closingJob.complete()
+            }
+        }
+    }
+
+    suspend fun shutdown() {
+        close()
+        stopped.await()
+    }
 }
 
 @Composable
-internal fun rememberShellSession(): ShellSession {
+internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSession {
     val wlroots = LocalWlroots.current
     val graphics = LocalGraphics.current
+    val portalPlatform = LocalPortalPlatform.current
+    val capture = LocalCaptureService.current
     val windows = LocalWindows.current.collectAsState()
     val scope = rememberCoroutineScope()
-    val session = remember(wlroots, graphics, windows, scope) {
+    val session = remember(wlroots, graphics, windows, scope, portalPlatform, capture, startPortalEagerly) {
         val wm = WindowManagerState()
         val persistenceScope = CoroutineScope(
             scope.coroutineContext + Dispatchers.IO + SupervisorJob(scope.coroutineContext[Job]),
         )
         val dirs = XdgDirs()
         val pins = PinnedAppStore(dirs)
+        val applicationScanner = DesktopAppScanner(dirs, desktops = listOf("Kons"))
         val applications = ApplicationRepository(
             parentScope = scope,
-            scanner = DesktopAppScanner(dirs, desktops = listOf("Kons"))::scan,
+            scanner = applicationScanner::scan,
             defaultPins = PinnedAppStore::defaults,
             iconLoaderFactory = { createAppIconLoader(IconThemeResolver(dirs, iconThemeOverride(dirs))) },
             watchPaths = ApplicationWatchPaths.from(dirs),
             loadPins = pins::load,
             savePins = pins::save,
+            metadataLookup = applicationScanner::lookupMetadata,
         )
         val store = ShellStateStore(scope = persistenceScope)
+        val settings = SettingsHost(store, scope)
         val notificationHost = NotificationHost(scope)
         val notifications = NotificationsAdapter(notificationHost)
         val appLauncher = AppLauncher(configureEnvironment = { environment ->
             wlroots.socketName?.let { environment["WAYLAND_DISPLAY"] = it }
             environment.remove("DISPLAY")
+            environment["XDG_CURRENT_DESKTOP"] = "Kons"
         })
         val launches = ShellLaunchCoordinator(wm, scope, launchApp = appLauncher::launch)
         ShellSession(
@@ -114,11 +174,11 @@ internal fun rememberShellSession(): ShellSession {
             windowsState = windows,
             applications = applications,
             store = store,
-            settings = SettingsHost(store),
+            settings = settings,
             applets = AppletHost(BuiltInApplets, store.preferences),
             notificationHost = notificationHost,
             notifications = notifications,
-            notificationService = DbusNotificationService(notificationHost, persistenceScope),
+            notificationService = DbusNotificationService(notificationHost, scope),
             screenCapture = ScreenCaptureHost(
                 captureFrame = { graphics?.captureDesktop() },
                 notifications = notifications,
@@ -126,26 +186,56 @@ internal fun rememberShellSession(): ShellSession {
             displayEffects = DisplayEffectsHost(),
             launches = launches,
             focus = ShellFocusController(wm, launches),
+            portal = ShellPortalSession(scope, portalPlatform, applications, notificationHost, settings, store.preferences, capture),
             requestExit = wlroots::requestStop,
+            startPortalEagerly = startPortalEagerly,
         )
     }
     DisposableEffect(session) {
+        val shutdown = portalPlatform.onShutdown(session::shutdown)
         session.applications.start()
-        session.notificationService.start()
         onDispose {
-            session.notificationService.close()
-            session.persistenceScope.cancel()
-            session.applications.close()
+            session.close()
+            // Keep the shutdown barrier registered until its asynchronous IO has drained.
+            val cleanupJob = SupervisorJob()
+            val cleanup = CoroutineScope(wlroots.dispatcher + cleanupJob)
+            cleanup.launch {
+                try {
+                    session.shutdown()
+                } finally {
+                    shutdown.close()
+                    cleanupJob.complete()
+                }
+            }
+        }
+    }
+    LaunchedEffect(session.portal.control) {
+        session.portal.control.start().exceptionOrNull()?.let { error ->
+            System.err.println("Kons control service unavailable: ${error.message}")
+        }
+    }
+    LaunchedEffect(session, wlroots.socketName) {
+        val readyPath = System.getenv("KONS_SESSION_READY_FILE")?.takeIf { it.isNotEmpty() }
+        if (readyPath != null) {
+            try {
+                session.portal.control.start().getOrThrow()
+                session.notificationService.start().getOrThrow()
+                session.portal.start().getOrThrow()
+                writeSessionReady(checkNotNull(wlroots.socketName), readyPath)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                System.err.println("Kons session startup failed: ${error.message}")
+                session.requestExit()
+            }
+        }
+    }
+    LaunchedEffect(session.notificationService) {
+        session.notificationService.start().exceptionOrNull()?.let { error ->
+            System.err.println("Kons notification service unavailable: ${error.message}")
         }
     }
     LaunchedEffect(session) {
-        try {
-            session.settings.hydrate()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            // Keep the existing in-memory defaults when storage is unavailable.
-        }
         try {
             session.applets.hydrate()
         } catch (cancellation: CancellationException) {

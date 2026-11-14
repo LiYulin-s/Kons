@@ -336,10 +336,16 @@
 --include-struct wlr_viewporter          # header: /usr/include/wlroots-0.21/wlr/types/wlr_viewporter.h
 --include-struct wlr_xcursor_manager               # header: /usr/include/wlroots-0.21/wlr/types/wlr_xcursor_manager.h
 --include-struct wlr_xcursor_manager_theme         # header: /usr/include/wlroots-0.21/wlr/types/wlr_xcursor_manager.h
+--include-struct wlr_xdg_activation_v1                          # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_activation_v1.h
+--include-struct wlr_xdg_activation_token_v1                    # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_activation_v1.h
+--include-struct wlr_xdg_activation_v1_request_activate_event    # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_activation_v1.h
 --include-struct wlr_xdg_decoration_manager_v1                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_decoration_v1.h
 --include-struct wlr_xdg_toplevel_decoration_v1                    # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_decoration_v1.h
 --include-struct wlr_xdg_toplevel_decoration_v1_configure          # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_decoration_v1.h
 --include-struct wlr_xdg_toplevel_decoration_v1_state              # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_decoration_v1.h
+--include-struct wlr_xdg_foreign_registry                       # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_foreign_registry.h
+--include-struct wlr_xdg_foreign_exported                       # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_foreign_registry.h
+--include-struct wlr_xdg_foreign_v2                             # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_foreign_v2.h
 --include-struct wlr_xdg_client                                 # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
 --include-struct wlr_xdg_popup                                  # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
 --include-struct wlr_xdg_popup_configure                        # header: /usr/include/wlroots-0.21/wlr/types/wlr_xdg_shell.h
@@ -417,6 +423,7 @@
 --include-constant GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME
 --include-constant GL_COLOR_ATTACHMENT0
 --include-constant GL_NO_ERROR
+--include-constant GL_CONTEXT_LOST_KHR
 --include-constant GL_RGBA8_OES
 --include-constant GL_SAMPLES
 --include-constant GL_STENCIL_BITS
@@ -552,6 +559,7 @@
 --include-function pixman_region32_union
 --include-function read
 --include-function setenv
+--include-function strdup
 --include-function unsetenv
 --include-function wl_array_add
 --include-function wl_array_copy
@@ -582,6 +590,7 @@
 --include-function wl_list_insert_list
 --include-function wl_list_length
 --include-function wl_list_remove
+--include-function wl_resource_get_client
 --include-function wl_signal_emit_mutable
 --include-function wlr_allocator_autocreate
 --include-function wlr_allocator_create_buffer
@@ -641,6 +650,9 @@
 --include-function wlr_gles2_renderer_get_buffer_fbo
 --include-function wlr_gles2_renderer_get_egl
 --include-function wlr_gles2_texture_get_attribs
+--include-function wlr_keyboard_init
+--include-function wlr_keyboard_finish
+--include-function wlr_keyboard_notify_key
 --include-function wlr_keyboard_from_input_device
 --include-function wlr_keyboard_get_modifiers
 --include-function wlr_keyboard_led_update
@@ -649,6 +661,7 @@
 --include-function wlr_output_add_software_cursors_to_render_pass
 --include-function wlr_output_begin_render_pass
 --include-function wlr_output_commit_state
+--include-function wlr_output_destroy
 --include-function wlr_output_configure_primary_swapchain
 --include-function wlr_output_effective_resolution
 --include-function wlr_output_get_primary_formats
@@ -669,6 +682,7 @@
 --include-function wlr_output_preferred_mode
 --include-function wlr_output_schedule_frame
 --include-function wlr_output_state_copy
+--include-function wlr_output_lock_software_cursors
 --include-function wlr_output_state_finish
 --include-function wlr_output_state_init
 --include-function wlr_output_state_set_adaptive_sync_enabled
@@ -683,6 +697,11 @@
 --include-function wlr_output_state_set_transform
 --include-function wlr_output_test_state
 --include-function wlr_output_transformed_resolution
+--include-function wlr_output_transform_invert
+--include-function wlr_output_transform_compose
+--include-function wlr_pointer_init
+--include-function wlr_pointer_finish
+--include-function wlr_pointer_notify_button
 --include-function wlr_pointer_from_input_device
 --include-function wlr_region_scale
 --include-function wlr_region_transform
@@ -799,7 +818,14 @@
 --include-function wlr_xcursor_manager_destroy
 --include-function wlr_xcursor_manager_get_xcursor
 --include-function wlr_xcursor_manager_load
+--include-function wlr_xdg_activation_v1_create
+--include-function wlr_xdg_activation_token_v1_create
+--include-function wlr_xdg_activation_token_v1_destroy
+--include-function wlr_xdg_activation_token_v1_get_name
 --include-function wlr_xdg_decoration_manager_v1_create
+--include-function wlr_xdg_foreign_registry_create
+--include-function wlr_xdg_foreign_registry_find_by_handle
+--include-function wlr_xdg_foreign_v2_create
 --include-function wlr_xdg_popup_destroy
 --include-function wlr_xdg_popup_from_resource
 --include-function wlr_xdg_popup_get_position
@@ -838,12 +864,15 @@
 --include-function xkb_context_new
 --include-function xkb_context_unref
 --include-function xkb_keymap_key_get_syms_by_level
+--include-function xkb_keymap_min_keycode
+--include-function xkb_keymap_max_keycode
 --include-function xkb_keymap_mod_get_index
 --include-function xkb_keymap_new_from_buffer
 --include-function xkb_keymap_new_from_names
 --include-function xkb_keymap_new_from_names2
 --include-function xkb_keymap_new_from_string
 --include-function xkb_keymap_unref
+--include-function xkb_keysym_from_name
 --include-function xkb_keysym_get_name
 --include-function xkb_keysym_to_utf32
 --include-function xkb_state_key_get_one_sym
@@ -862,6 +891,7 @@
 --include-constant WL_SEAT_CAPABILITY_POINTER
 --include-constant WL_SEAT_CAPABILITY_KEYBOARD
 --include-constant WL_SEAT_CAPABILITY_TOUCH
+--include-constant WLR_XDG_FOREIGN_HANDLE_SIZE
 --include-constant WLR_POINTER_BUTTONS_CAP
 --include-constant WLR_KEYBOARD_KEYS_CAP
 --include-constant WLR_OUTPUT_STATE_LAYERS

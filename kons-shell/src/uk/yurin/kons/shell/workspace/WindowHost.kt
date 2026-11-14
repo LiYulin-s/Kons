@@ -161,7 +161,11 @@ internal class WorkspaceLayoutCoordinator(private val wm: WindowManagerState) {
         }
     }
 
-    suspend fun consumePlacedFrames(onPlaced: (List<SlotId>) -> Unit, requestFocus: (SlotId) -> Unit) {
+    suspend fun consumePlacedFrames(
+        onPlaced: (List<SlotId>) -> Unit,
+        canRequestFocus: () -> Boolean,
+        requestFocus: (SlotId) -> Unit,
+    ) {
         for (frame in placedFrames) {
             withFrameNanos { }
             val current = displayed ?: continue
@@ -169,7 +173,7 @@ internal class WorkspaceLayoutCoordinator(private val wm: WindowManagerState) {
             val eligible = workspaceRenderRecord(wm).slots
             if (current.ids.any { it !in eligible }) continue
             onPlaced(current.ids)
-            wm.consumeSlotFocusRequest(current.ids)?.let(requestFocus)
+            if (canRequestFocus()) wm.consumeSlotFocusRequest(current.ids)?.let(requestFocus)
         }
     }
 }
@@ -215,6 +219,7 @@ internal fun <S> WorkspaceArea(
     } else {
         0
     }
+    val latestOverlayOpen by rememberUpdatedState(overlayOpen)
     LaunchedEffect(coordinator, appearance) {
         var notifiedWorkspace: WorkspaceId? = null
         var notifiedSlots: List<SlotId>? = null
@@ -238,17 +243,18 @@ internal fun <S> WorkspaceArea(
                     latestPlaced(nativeIds)
                 }
             },
+            canRequestFocus = { !latestOverlayOpen },
             requestFocus = { id -> focusTargets[id]?.invoke() },
         )
     }
     LaunchedEffect(wm.slotFocusRequest?.serial, render.activeWorkspaceId, overlayOpen) {
         if (overlayOpen || wm.slotFocusRequest == null) return@LaunchedEffect
         withFrameNanos { }
+        if (latestOverlayOpen) return@LaunchedEffect
         val placed = coordinator.displayed ?: return@LaunchedEffect
         if (placed.activeWorkspaceId != wm.activeWorkspaceId || placed.ids.any { it !in latestRender.slots }) return@LaunchedEffect
         wm.consumeSlotFocusRequest(placed.ids)?.let { focusTargets[it]?.invoke() }
     }
-    val latestOverlayOpen by rememberUpdatedState(overlayOpen)
     // A tiling focus change without an explicit request still owns keyboard focus: deliver it to
     // the successor the WM picked (closed, minimized or relocated slot) once the slot is current.
     LaunchedEffect(wm.focusedSlot, render.activeWorkspaceId) {
@@ -259,9 +265,11 @@ internal fun <S> WorkspaceArea(
         if (id in latestRender.slots) focusTargets[id]?.invoke()
     }
     val nativeFocused = windows.firstOrNull { it.isFocused && it.isAlive && it.isMapped }?.id
-    LaunchedEffect(nativeFocused) {
+    LaunchedEffect(nativeFocused, overlayOpen) {
         val id = nativeFocused?.let(wm::slotId) ?: return@LaunchedEffect
-        if (id in latestRender.slots && !overlayOpen) wm.focusSlot(id, requestFocus = false)
+        if (wm.slotFocusRequest == null && id in latestRender.slots && !overlayOpen) {
+            wm.focusSlot(id, requestFocus = false)
+        }
     }
     BoxWithConstraints(modifier) {
         val pad = if (render.fullscreen) 0.dp else render.windowGap.coerceAtLeast(0.dp)
@@ -330,8 +338,11 @@ private fun <S> WorkspaceEntrySurface(
     val searchRequester = remember(id) { FocusRequester() }
     val latestWindow by rememberUpdatedState(window)
     val latestPhase by rememberUpdatedState(phase)
+    val latestOverlayOpen by rememberUpdatedState(overlayOpen)
+    val latestVisible by rememberUpdatedState(visible)
     SideEffect {
-        focusTargets[id] = {
+        focusTargets[id] = focus@{
+            if (latestOverlayOpen || !latestVisible || !coordinator.isDisplayed(id)) return@focus
             val targetWindow = latestWindow
             if (targetWindow != null) {
                 if (targetWindow.isAlive && targetWindow.isMapped) targetWindow.requestFocus()

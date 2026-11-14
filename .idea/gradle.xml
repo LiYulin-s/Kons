@@ -5,11 +5,14 @@
     <option name="linkedExternalProjectsSettings">
       <GradleProjectSettings>
         <option name="externalProjectPath" value="$PROJECT_DIR$" />
+        <option name="gradleJvm" value="27" />
         <option name="modules">
           <set>
             <option value="$PROJECT_DIR$" />
-            <option value="$PROJECT_DIR$/kons" />
+            <option value="$PROJECT_DIR$/kons-api" />
             <option value="$PROJECT_DIR$/kons-base" />
+            <option value="$PROJECT_DIR$/kons-lib" />
+            <option value="$PROJECT_DIR$/kons-shell" />
             <option value="$PROJECT_DIR$/skiko" />
             <option value="$PROJECT_DIR$/wlroots" />
           </set>

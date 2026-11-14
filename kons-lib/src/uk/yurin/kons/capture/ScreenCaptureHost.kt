@@ -5,11 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -18,7 +15,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uk.yurin.kons.apps.XdgDirs
-import uk.yurin.kons.runtime.encodePng
 import uk.yurin.kons.scope.Notifications
 import uk.yurin.kons.scope.ScreenCapture
 import uk.yurin.kons.scope.ScreenCaptureRecord
@@ -62,8 +58,7 @@ class ScreenCaptureHost(
         } ?: return Result.failure(IllegalStateException("No desktop frame available"))
         isCapturing = true
         try {
-            val pngBytes = encodePng(bitmap)
-                ?: return Result.failure(IllegalStateException("Failed to encode screenshot as PNG"))
+            val pngBytes = encodeScreenshotPng(bitmap)
             val timestamp = clock()
             val formatted = Instant.ofEpochMilli(timestamp)
                 .atZone(ZoneOffset.UTC)
@@ -72,13 +67,7 @@ class ScreenCaptureHost(
             val target = outputDir.resolve(fileName)
             withContext(Dispatchers.IO) {
                 target.parent?.createDirectories()
-                val tmp = outputDir.resolve("$fileName.tmp")
-                Files.write(tmp, pngBytes)
-                try {
-                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                } catch (_: AtomicMoveNotSupportedException) {
-                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
-                }
+                persistScreenshotPng(target, pngBytes, replaceExisting = true)
             }
             val record = ScreenCaptureRecord(
                 path = target,

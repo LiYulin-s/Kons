@@ -6,7 +6,7 @@ Linux/JVM Wayland compositor，使用 Compose 管理布局，Java FFM 直接调�
 
 目标环境：Linux x86_64、JDK 25、wlroots 0.21 系列开发包。FFM 根据本机头文件生成；没有额外的版本预检或 ABI 校验任务。运行时库与生成时头文件的兼容性由使用者负责。
 
-需要 C/C++ 编译器、CMake、Ninja、pkg-config、curl，以及 wlroots、Wayland、wayland-protocols、EGL/GLES、xkbcommon、pixman、fontconfig、X11、dbus-1 的开发包。X11 是当前 Skia/JNI 的链接依赖，不是 compositor 窗口后端。
+需要 C/C++ 编译器、CMake、Ninja、pkg-config、curl，以及 wlroots、Wayland、wayland-protocols、EGL/GLES、xkbcommon、pixman、fontconfig、X11、dbus-1、PipeWire / SPA 的开发包。PipeWire 使用 `libpipewire-0.3` / `libspa-0.2` 的 pkg-config includes 和 `libpipewire-0.3.so.0`。X11 是当前 Skia/JNI 的链接依赖，不是 compositor 窗口后端。
 
 ```sh
 export JAVA_HOME="$(./tools/bootstrap-jdk.sh)"
@@ -21,9 +21,12 @@ FFM 由 `wlroots` 的 jextract Gradle 插件生成到构建目录：
 
 ```sh
 ./gradlew :wlroots:generateWlrootsBindings
+./gradlew :kons-base:generatePipewireBindings
 ```
 
 生成输入属于 `wlroots`：`src/main/c/wlroots.h` 声明头文件集合，`src/main/c/jextract.args` 声明生成符号和系统库。没有根目录 `tools/ffm` 或独立 ABI 校验工具。
+
+PipeWire 的生成输入单独属于 `kons-base/src/main/c/pipewire.h` 与 `pipewire.args`，不向 `wlroots` 模块引入媒体依赖，也没有 PipeWire C shim。有限的 SPA POD 编码器只覆盖本项目的 raw-video、buffer 和 metadata 协商。
 
 `wlroots` 可独立消费，不依赖 Skia 或 Compose；应用可直接使用其中的 wlroots/Wayland API。`skiko` 从源码构建渲染实现，不是下载后打补丁的工具目录。
 
@@ -43,9 +46,56 @@ WAYLAND_DISPLAY=<启动日志中的名称> your-wayland-client
 
 无窗口的原生运行使用 `WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_RENDERER=gles2`。真正的 DRM 会话需要可用的 DRM 设备、seat/logind 权限和相应 VT；不要在现有桌面中强占 DRM master。
 
+### Portal 安装与隔离验证
+
+Portal 后端与 compositor 同进程；官方 `xdg-desktop-portal`、Documents 和 PermissionStore 继续负责应用身份、文档导出与授权存储。不依赖 gtk/kde/wlr portal 后端。
+
+Portal 按功能包拆分，继续使用现有 Gradle 模块，不为每个协议增加子项目：
+
+- `kons-base` 的 `portal.platform` 提供原生父窗口、activation、输入门控和 shutdown 能力；capture / PipeWire 仍属于各自的原生服务包。
+- `kons-lib` 的 `portal.backend` / `control` 管理 D-Bus 服务与激活，`request` / `session` 管理生命周期，`dialog` 定义共享授权请求，`wire` 提供公共编解码。具体协议、参数模型和控制器放在对应的 `access`、`appchooser`、`filechooser`、`globalshortcuts`、`notification`、`screenshot`、`screencast`、`settings`、`wallpaper` 包；Access 与其他协议一样由独立 adapter 实现。
+- `kons-shell` 的 `shell.portal.runtime` 装配会话，`shell.portal.dialog` 保存请求分发、公共弹窗容器和焦点状态，各功能 UI 位于对应子包。`PortalDialogs` 不实现具体授权页面；Access UI 与公共 `PortalDialogSurface` 分开。
+
+`PortalPrompt` / `PortalDecision` 的 sealed 类型集中在共享 `dialog` 包，功能参数和模型归各功能包所有。D-Bus 接口名、对象路径与持久化键是独立契约，不随 Kotlin 包目录调整。
+
+```sh
+./gradlew :kons-shell:installPortal -PportalPrefix="$PWD/build/portal-install"
+./tools/portal-smoke.sh --backend=headless --outputs=2 --prefix="$PWD/build/portal-install"
+```
+
+`installPortal` 是依赖 `installDist` 的 Gradle `Copy` 任务，默认 prefix 为 `/usr/local`，要求绝对路径；不会自行 sudo。它复制应用 bin/lib、Wayland 会话 `.desktop`、Kons-only 路由配置和 D-Bus service，仅为后者填入绝对 Exec 路径。不维护安装 manifest、摘要或文件所有权，不清理目标目录；覆盖、升级和卸载由包管理器处理。`DESTDIR` 只改变复制目的地，不进入 service 中的运行时路径：
+
+```sh
+DESTDIR="$PWD/build/package" ./gradlew :kons-shell:installPortal -PportalPrefix=/usr
+```
+
+Display manager 通过 `share/wayland-sessions/kons.desktop` 注册会话，执行 `kons-shell --session`。发行版包应将它安装到 display manager 扫描的会话目录（通常为 `/usr/share/wayland-sessions`），并保证 `kons-shell` 在登录环境的 `PATH` 中。`kons-shell` 使用 Gradle 标准 JVM launcher；不再维护单独的 Bash session 启动器。
+
+`kons-shell --session` 的会话编排由 Kotlin 实现。它要求已存在的专属 session bus，拒绝已有 frontend、Notifications 或 Kons owner；先等待 compositor 的私有 0600 ready 文件，再通过 D-Bus 将新 `WAYLAND_DISPLAY`、`XDG_CURRENT_DESKTOP=Kons`、`XDG_DATA_DIRS` 和空 `DISPLAY` 写入该 bus 的 activation environment，随后启动并确认官方 frontend 进程的 name ownership。终止 session 或任一子进程退出都会清理两个自有子进程和 readiness 文件。不会更新宿主 systemd user manager，也不会终止不属于自己的进程。自定义 prefix 的 bus 必须在创建时就把该 prefix 的 `share/dbus-1/services` 加入搜索目录；事后改环境变量不会改变 daemon 的 service 搜索路径。
+
+`kons-shell --activate-portal` 仅向已有 `uk.yurin.kons.Shell` unique owner 调用 `EnsurePortal`，不进入 `runCompose`；无 shell、名称冲突、启动失败或停止状态均非零退出。初始化等待和 eager start 共用 gate/single-flight，不启动第二个 compositor。正常会话使用已有 PipeWire/session manager，启动器不另建音频服务。
+
+参数由 `commandline-ktx` 解析；`--session` 与 `--activate-portal` 互斥，`--help` / `-h` 显示用法，不带参数仍直接启动 compositor。无效参数退出码为 2，会话或激活失败非零退出。
+
+隔离 runner 需要 Python dbus/GI GTK3、Chromium、官方 frontend/Documents/PermissionStore、`dbus-send`、`update-desktop-database`、Wayland client/protocol 开发文件、PipeWire、`pw-cli`、`pw-dump` 与 WirePlumber。它建立私有 HOME/XDG 数据目录、显式 service-dir 的 bus、私有 PipeWire 和 `wireplumber --profile=policy`；不会接管宿主声卡/相机。原生 gate 缺失、前置缺失或显式场景被 skip 均失败。结果、PNG、视频帧和进程日志保留在 `build/native-smoke/portals/`，`runner-latest.txt` 指向最近一次运行；绿色 routine suite 不代表原生场景已执行。
+
+原生矩阵涵盖真实 GTK FileChooserNative、Chromium `getDisplayMedia`、通知动作/FD 图标、截图取色、壁纸重新登录、快捷键成对事件、窗口/输出变换与 PipeWire 重建。浏览器验证同时保留实际视频帧、WebM、CDP 状态和 compositor PNG；读取 `VideoFrame.colorSpace` 后按 BT.709 或 SMPTE-C → sRGB 校验原生视频像素，不以色彩管理差异放宽容差，也不使用 fake-media/fake-ui/no-sandbox。
+
+```sh
+# 在已有 Wayland 桌面中手动检查独立会话；保留父 display/runtime 仅供嵌套连接。
+./tools/portal-smoke.sh --backend=wayland --outputs=1 --prefix="$PWD/build/portal-install" --interactive
+
+# 沙箱证明需要已安装的 Flatpak 及 x86_64 SDK/Platform 25.08；不自动全局安装。
+./tools/portal-smoke.sh --backend=headless --outputs=2 --prefix="$PWD/build/portal-install" --sandbox
+```
+
+沙箱安装选择由 `KONS_PORTAL_FLATPAK_INSTALLATION=user|system|name:<id>|path:<absolute-installation>` 指定。缺前置时 `--sandbox` 非零报告缺项；默认 host Registry 场景不冒充沙箱隔离。测试覆盖未选文件不可读、Documents/Screenshot URI 可读和 ScreenCast 受限 FD 的 node 可见性。
+
+Host 媒体验证按同一连接尚未关闭、且确实成功授权的 stream serial 集合检查可见源，并核对所选 serial 和像素；它不从 host Registry 结果推断 per-session/per-app 的沙箱隔离。严格的未授权节点不可见检查只属于独立 Flatpak 场景。
+
 ### 快捷键
 
-`Mod` 为 Super **或** Alt（两者等价）；按住 Ctrl 时所有绑定失效。绑定在 Compose 和客户端之前处理，被匹配的按键（包括松开）不会发给客户端；原生键盘 grab 优先于绑定。
+`Mod` 为 Super **或** Alt（两者等价）；默认 shell 组合不匹配额外的 Ctrl。显式批准的 Portal 组合按其完整 modifier 集合匹配。绑定在 Compose 和客户端之前处理，被消费的物理按键保留原 handler 的 release 所有权；原生 grab 优先处理新的 press，不能截获已经消费的 repeat/release。
 
 | 按键 | 动作 |
 |---|---|
@@ -78,7 +128,18 @@ Settings 面板的 **Keyboard shortcuts** 分区按 Focus movement / Slot action
 - 首段以通知历史为主，48dp 紧凑行包含唯一勿扰开关、按 drawer 顺序排列的前两个 applet 入口和展开按钮。Applet 入口只展开完整控件，不代替插件执行截图或夜灯动作；完整 QS 保留 tile span、亮度 slider 与无 tile 插件的 full 卡片，最多展开一个详情。两段共用同一通知列表与滚动区域，各自保存滚动位置，滚轮不会改变面板阶段。小输出通过内容滚动访问控件；没有通知 host 时仍保留顶栏入口和 applet 控件。
 - 通知图标、关闭态 `Mod+C` 和普通 Right 导航始终清空旧设置路径并打开 Notifications；齿轮与 Configure/快捷键设置直达打开 Controls 中的对应设置页，设置页不吸附到半高。普通 `Esc` 按「详情 → 设置返回 → Controls → Notifications → Closed」处理；Close、scrim、已打开时 `Mod+C`、`Mod+Esc` 一次关闭。打开其他面板、popover、launcher 或进入全屏会取消通知手势/动画目标；仅在稳定可交互的通知根页标记已读，短暂下拉取消和设置直达不标记。
 - 外壳使用动态 Material 3 Expressive 主题，保留用户 paletteStyle。展开抽屉和工作区 applet 底板用 surfaceContainerLow，普通卡组用 surfaceContainer，popover/截图结果用 surfaceContainerHigh；primary/onPrimary 表示主要操作与开启状态，secondaryContainer/onSecondaryContainer 表示选择。只有外层抽屉保留透明度设置，内部容器与 accent 不通过透明混色制造层级。
-- D-Bus 桌面通知服务：基于 [`sdbus-kotlin`](https://github.com/Monkopedia/sdbus-kotlin) 实现 `org.freedesktop.Notifications`（`/org/freedesktop/Notifications`），支持 `GetCapabilities`、`Notify`、`CloseNotification`、`GetServerInformation` 方法及 `NotificationClosed`、`ActionInvoked` 信号。新通知在右上角弹出浮动 Toast 卡片（自动超时收起，支持勿扰模式过滤非紧急通知与点击 Action），并在顶栏显示未读角标、在通知面板保留历史。面板可见期间暂停绘制 toast，不清空或 dismiss `activePopups`；关闭后未过期的 popup 恢复展示。
+- D-Bus 桌面通知服务：基于 [`dbus-java`](https://github.com/hypfvieh/dbus-java) 实现 `org.freedesktop.Notifications`（`/org/freedesktop/Notifications`），支持 `GetCapabilities`、`Notify`、`CloseNotification`、`GetServerInformation` 方法及 `NotificationClosed`、`ActionInvoked` 信号。新通知在右上角弹出浮动 Toast 卡片（自动超时收起，支持勿扰模式过滤非紧急通知与点击 Action），并在顶栏显示未读角标、在通知面板保留历史。服务启动不排队、不替换已有 owner，并明确返回 readiness 结果。面板可见期间暂停绘制 toast，不清空或 dismiss `activePopups`；关闭后未过期的 popup 恢复展示。
+- Portal 协议层位于 `kons-lib/portal`：`org.freedesktop.impl.portal.desktop.kons` 只提供 backend，官方 frontend 仍拥有 `org.freedesktop.portal.Desktop`。启动 single-flight、不排队或替换已有 owner；只有当前 frontend unique owner 可调用特权方法及动态 Request/Session。请求 UI 使用 owner-context FIFO，Close、确认、frontend 消失与 shutdown 只有一次终态；相同路径的新 presentation 不复用旧确认回调或旧键盘就绪状态。只声明 Access、AppChooser、FileChooser、GlobalShortcuts、Notification、ScreenCast、Screenshot、Settings、Wallpaper；不冒名提供远控、输入捕获、USB 或打印。
+- Portal 授权框在真实 Compose 场景内呈现，默认焦点为拒绝，宽度不超过 720dp，按父窗口所在输出限制位置并支持滚动。`wayland:` parent 使用 xdg-foreign v2 的真实导出句柄；未知句柄、空 parent 和 `x11:` 回退到当前输出，不伪造 X11 parenting。原生 grab 或物理按键/指针/触摸序列未结束时，模态授权保持排队；关闭后只通过有效 placed frame 恢复焦点。xdg-activation 使用 wlroots 的有效期/一次性 token，来源校验后交 WM，不直接抢 native focus。
+- D-Bus 直接依赖发布版 dbus-java core 与 **junixsocket transport**；不能替换成不支持 FD 的 `native-unixsocket` transport。`DesktopBus` 将调用派发到 owner coroutine，延迟回复不占用服务工作线程，也不给用户思考时间设服务端超时；基础设施调用默认 30 秒。接收 FD 在方法结束/取消（包括尚未执行）时显式释放，跨操作保留必须先 dup。`DescriptorMessages` 通过公开/受保护 builder API 补足 5.2.2 对嵌套 Variant/Struct/数组以及 signal 的 Unix-FD header 计数；body 编码、SASL 和 SCM_RIGHTS 仍由库负责。没有库源码副本、私有反射补丁或 Maven-local 依赖。
+- FileChooser 支持打开、保存、多文件保存、目录/多选、glob/MIME filters、choices、隐藏文件和显式写入权限选择。Unix byte 路径保留非 UTF-8 文件身份；保存只选择目标、确认覆盖，不创建或截断文件。AppChooser 只展示 frontend 给出的 desktop IDs，定向 metadata 允许 NoDisplay/DBus-only 而不放宽 launcher；失效选择清空，返回新 activation token，实际 URI 启动与 Documents 处理仍交 frontend。
+- Settings 发布当前主题的 color-scheme、未动画化 Monet seed 的 sRGB accent，以及无额外偏好的 contrast/reduced-motion；不把透明度当作高对比度或减少动画。Portal 与 legacy 通知共用中心/Toast，按 origin 和 revision 隔离替换、关闭与动作；支持 FD 图标和真实 action target，发送应用退出不自动删除通知。
+  **前端限制：** 保留官方 `xdg-desktop-portal 1.22.1`，不分发私有前端补丁。其 [`action_invoked_cb`](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/notification.c#L1198-L1222) 广播公共 `Notification.ActionInvoked`，不指定接收应用；真实 host 客户端可收到其他应用的 action target 和 activation token。Kons 后端保持 `(app_id,id)`/revision 隔离，但不能据此宣称公共动作信号端到端隔离。原生报告分别记录后端来源、实际跨应用投递和 `public_action_app_isolation_proven=false`；`app.*` 仍定向调用对应应用的标准 Application 接口。
+- Screenshot 支持桌面、输出、区域、真实窗口和请求时 active window；确认 UI 移除后才读取新正常帧，并暂缓下一份排队 UI。PickColor 采样不含选择叠层的冻结帧。Portal PNG 在私有 cache 中以 0600 保存至 session 结束，不改变截图 applet 的 lastCapture/通知偏好。
+- ScreenCast 提供 MONITOR/WINDOW、Hidden/Embedded cursor、正向 BGRA 30fps MemFd；不声明 Virtual、Metadata cursor 或 DMA-BUF 零拷贝。窗口源绘制真实 surface tree（含外伸 popup），不是裁桌面。Start 等实际 PAUSED 和服务器 object.serial，不等 consumer；只有 frontend 提供 OpenPipeWireRemote 的受限 FD。共享始终重新确认且仅本 session，返回 persist_mode=0；状态条在全屏仍可停止。源消失、关闭和 core 断连结束授权，下一次明确 Start 才重建 producer。
+- GlobalShortcuts 与 shell/layout 共用冲突编译表，按 app/shortcut 持久化显式批准配置，匿名 app 只存内存。每 session 重新批准；Configure 使用同一实际编辑器，按键选择留在模态 surface 内。press/release 绑定原 activation lease，修改、关闭、设备移除各最多一次 Deactivated，不向客户端泄漏孤立 release。
+  调用方主动 `Session.Close` 即应视为结束：官方 frontend 1.22.1 会先注销会话，不再向该调用方转发随后收到的终止信号。后端仍按 FIFO 发出最后的 Deactivated 再发 Closed，并吞掉原物理 release；由后端发起的终止在 frontend 会话仍有效时可收到完整信号对。
+- 原生场景由 `KONS_PORTAL_NATIVE_SMOKE=1` 显式启用；独立 SPA C 对照和真实无-consumer producer 分别使用 `KONS_SPA_POD_FIXTURE=1`、`KONS_PIPEWIRE_NATIVE_TEST=1`。runner 管理这些 gates 与私有环境；routine 测试应 unset 它们。协议回归另覆盖超过 10 秒的用户等待、并发取消、双向嵌套 FD 的真实 libdbus 读取和资源释放。
 - launcher 是 Android Material 3 App Drawer 风格的应用浏览内容，不是窗口装饰或 applet：`Mod+Shift+N`（或 `Mod+Space`）在当前工作区 layout 末尾抬起 launcher slot。顶部采用 M3 SearchBar 胶囊搜索栏（带一键清除查询按钮、拖动把手、关闭与更多操作），支持按 `.desktop` 分类（Internet、Development、Media、Graphics、Office、System、Utilities、Games）横向 FilterChip 筛选；下方分区展示 Pinned 常用应用卡片座与 All Apps 网格/列表，并为所有应用图标提供统一的圆角自适应底座。选中应用后只切换该 slot 的内容；客户端 map 时继续以同一 SlotId 原地替换。
 - 快捷键速查与菜单内联提示：可通过 `Mod+/`、顶栏键盘图标或右侧控制中心键盘图标呼出全量分组速查模态框（`ShortcutCheatSheetModal`，实时反映用户自定义绑定）；窗口菜单与 Slot 操作菜单内联显示对应动作的当前快捷键角标。
 - 布局中的 applet：与窗口、launcher 共用 slot 列表、外框与呈现效果，但保留自己的图标/标题栏、Configure、Remove 和更多操作，不套窗口浮动装饰。同一 kind 可跨工作区并在同一工作区放置多个实例；标题或 Configure 打开 Settings 的 Applets & Placement 页，拖动标题调用公共 slot 拖动流程，内部控件继续操作共享 applet 状态。
@@ -104,12 +165,15 @@ Settings 面板的 **Keyboard shortcuts** 分区按 Focus movement / Slot action
 `kons-lib` 的 `PreferenceStore` / `PreferenceKey<T>` 共用一份 Preferences DataStore（`<XDG_CONFIG_HOME>/kons/state.preferences_pb`）；Shell 只组合产品设置：
 
 - `settings` → `SettingsState`；
-- `wallpaper.<id>`、`launcher.<id>` → 壁纸与启动器偏好，保留既有键和值格式；
+- `wallpaper.mesh` → `WallpaperPreferences(preset, imagePath)`；`launcher.<id>` 保留启动器偏好格式；
 - `applet.state.<appletId>` → 仅有配置 Applet 的偏好 payload；无配置 Applet 不加载或创建此项，历史亮度项不读取也不主动删除；
 - `applet.config.<appletId>` → `AppletPlacementConfig`（enabled、inTopbar、inDrawer、order）；
-- `keybindings` → 完整动作 ID 到 chord 列表的 JSON；缺失动作用默认值，空列表禁用。
+- `keybindings` → 静态 shell 动作 ID 到 chord 列表的 JSON；缺失动作用默认值，空列表禁用；
+- `portal.global-shortcuts` → app ID → shortcut ID 的批准描述/chords，不污染静态 overrides。
 
 读取不隐式重写文件；格式错误回退到默认值但保留坏数据。放置与偏好是两个独立契约，同一 Applet 的多个面板读取同一个已加载偏好 handle。
+
+`SettingsState.wallpaperKind` 字段名与 `wallpaper.mesh` 键不变，两处都能读取旧 `"Aurora"` 等字符串；新值写成 `{"preset":"Aurora","imagePath":null}`，专用 wallpaper 键仍优先。Settings 的单一 FIFO writer 按字段 mutation 重放，`settings`/wallpaper/launcher 在一次 DataStore edit 提交；失败图片 mutation 不会被随后成功的 theme mutation 复活。Portal 壁纸只接受可解码的本地图片，确认后复制到 `$XDG_DATA_HOME/kons/wallpapers/<sha256>.<format>`，提交成功才回复；锁屏/both 明确失败。下次登录图片丢失/损坏会显示错误并画已存 preset，不覆盖坏值或删除历史图片。
 
 图标来自 [Material Symbols](https://m3.material.io/styles/icons)（Rounded，24px），以 Android vector drawable 形式放在 `kons-shell/composeResources/drawable`，通过 [Compose Multiplatform resources](https://kotlinlang.org/docs/multiplatform/compose-multiplatform-resources.html) 生成 `uk.yurin.kons.resources.Res.drawable.*` 访问器。新增图标时从 `google/material-design-icons` 的 `symbols/android/<name>/materialsymbolsrounded/<name>_24px.xml` 取文件，去掉 `android:tint` 并把 `@android:color/white` 改为具体颜色（该库不支持 Android 资源引用；`Icon` 会按内容色重新着色）。
 
@@ -184,11 +248,11 @@ Column(Modifier.fillMaxSize()) {
 - `wlroots`：`uk.yurin.wlroots` 原生生命周期、输出和 dispatcher，以及 `uk.yurin.wlroots.ffm` / `generated` 的直接 FFM API。不依赖 Skia/Compose。
 - `skiko/src/jvmMain`：精简的 JVM Skia 绑定及 JNI。保留 Compose 二进制所需的 `org.jetbrains.skia` / `org.jetbrains.skiko` ABI。
 - `skiko/src/wlrootsMain`：`uk.yurin.skiko.wlroots` 的 EGL/Skia 渲染、输出绘制和纹理所有权。
-- `kons-api`：扩展 SDK，包括四类组件 DSL、分组能力、偏好 handle、命令/chord、几何契约和不含 native handle 的身份/摘要。直接依赖 Compose runtime/UI、coroutines、serialization core，不依赖 base/lib/shell、DataStore 或 sdbus。根构建仍把 Compose 的 Skiko 坐标替换为本地 renderer，因此解析后的传递依赖仍包含本地 Skiko/wlroots；SDK 源码/API 不拥有 native 实现，不代表整个依赖图无 native。
-- `kons-base`：`api(kons-api)`；底层非 Compose 对象与 Compose 的直接桥接。拥有 `runtime`、`input`、native window registry、`WindowSlot`/`WindowHandle`、客户区绘制/输入/坐标，以及 `SkiaAppIconLoader` 与 SVG 栅格化。保留 wlroots/skiko 现有构建。
-- `kons-lib`：`api(kons-api)`、`implementation(kons-base)`，不重导出 base。提供 `AppletHost`、`PreferenceStore`、`KeybindHost`/dispatcher、`LayoutHost`、pure-UI `DecoratedWindowScaffold`、应用目录/启动/图标解析组合、通知 D-Bus、截图与软件显示效果。`createAppIconLoader` 组合唯一的 theme resolver 与 base 栅格器。XDG Portal 等桌面协议服务也归此层；目前没有 Portal 实现。
-- `kons-shell`：直接依赖 api/base/lib，实现实际 WM。按 `runtime`、`workspace`、`layout`、`presentation`、`window`、`interaction`、`chrome`、`settings`、`applets`、`launcher`、`applications`、`keybind`、`notification`、`appearance`、`ui`、`preview` 分包。`ShellSession` 装配和关闭服务，`ShellBindings` 绑定生命周期效果与输入；`KonsShell` 只组合导航、动作、能力和分层场景。固定项与图标主题选择仍是 shell 策略。
-- 入口保持 `runCompose → App → KonsShell`。`workspace/WindowHost.kt` 保留放置帧校验和最终焦点送达；`presentation/SlotSurface.kt` / `SlotAppearance.kt` 不解释窗口/Applet/Launcher 类型。
+- `kons-api`：扩展 SDK，包括四类组件 DSL、分组能力、偏好 handle、命令/chord、几何契约和不含 native handle 的身份/摘要。直接依赖 Compose runtime/UI、coroutines、serialization core，不依赖 base/lib/shell、DataStore 或 D-Bus transport。根构建仍把 Compose 的 Skiko 坐标替换为本地 renderer，因此解析后的传递依赖仍包含本地 Skiko/wlroots；SDK 源码/API 不拥有 native 实现，不代表整个依赖图无 native。
+- `kons-base`：`api(kons-api)`；底层非 Compose 对象与 Compose 的直接桥接。拥有 `runtime`、`input`、native window registry、`WindowSlot`/`WindowHandle`、客户区绘制/输入/坐标、`SkiaAppIconLoader` 与 SVG 栅格化；`capture` 管理 owner-thread 帧目标/身份/generation，`pipewire` 管理 direct-FFM producer 与映射 buffer 的锁定生命周期。
+- `kons-lib`：`api(kons-api)`、`implementation(kons-base)`，不重导出 base。提供 `AppletHost`、`PreferenceStore`、`KeybindHost`/dispatcher、`LayoutHost`、pure-UI `DecoratedWindowScaffold`、应用目录/启动/图标解析组合、通知 D-Bus、截图与软件显示效果。`createAppIconLoader` 组合唯一的 theme resolver 与 base 栅格器。`dbus` 提供 dbus-java coroutine bridge，`portal` 拥有 backend 协议、Request/Session 和授权队列。
+- `kons-shell`：直接依赖 api/base/lib，实现实际 WM。按 `runtime`、`workspace`、`layout`、`presentation`、`window`、`interaction`、`chrome`、`settings`、`applets`、`launcher`、`applications`、`keybind`、`notification`、`appearance`、`portal`、`ui`、`preview` 分包。`ShellSession` 装配和关闭服务，`ShellBindings` 绑定生命周期效果与输入；`KonsShell` 只组合导航、动作、能力和分层场景。固定项与图标主题选择仍是 shell 策略。
+- 普通入口保持 `runCompose → App → KonsShell`，`--activate-portal` 在进入 native runtime 前单独分流。`workspace/WindowHost.kt` 保留放置帧校验和最终焦点送达；`presentation/SlotSurface.kt` / `SlotAppearance.kt` 不解释窗口/Applet/Launcher 类型。
 
 ## 使用真实应用
 
@@ -198,4 +262,4 @@ Column(Modifier.fillMaxSize()) {
 MOZ_ENABLE_WAYLAND=1 WAYLAND_DISPLAY=<Kons 的显示名> firefox --no-remote --new-instance
 ```
 
-使用独立 Firefox 配置，避免复用已运行的浏览器实例或锁定中的配置目录。项目不附带专用外部集成验证环境；默认 `test` 不启动 compositor 或外部客户端。
+使用独立 Firefox 配置，避免复用已运行的浏览器实例或锁定中的配置目录。默认 `test` 不启动 compositor 或外部 GUI 客户端；真实 GTK、Chromium、PipeWire 和沙箱检查使用上述隔离 portal runner，不复用用户浏览器 profile。

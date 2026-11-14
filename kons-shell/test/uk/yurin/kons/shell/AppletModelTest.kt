@@ -83,6 +83,7 @@ import uk.yurin.kons.shell.runtime.ShellSession
 import uk.yurin.kons.shell.runtime.rememberShellSession
 import uk.yurin.kons.shell.appearance.Wallpaper
 import uk.yurin.kons.shell.appearance.WallpaperKind
+import uk.yurin.kons.shell.appearance.WallpaperPreferences
 import uk.yurin.kons.shell.appearance.WallpaperRenderer
 import uk.yurin.kons.shell.applets.BuiltInApplets
 import uk.yurin.kons.shell.applets.brightness.BrightnessApplet
@@ -126,7 +127,7 @@ class AppletModelTest {
             darkTheme = false,
             dynamicColor = false,
             paletteStyle = PaletteStyle.Vibrant,
-            wallpaperKind = WallpaperKind.Ember,
+            wallpaperKind = WallpaperPreferences(WallpaperKind.Ember),
             reduceTransparency = true,
         )
         val encoded = json.encodeToString(SettingsState.serializer(), settings)
@@ -137,7 +138,7 @@ class AppletModelTest {
             """{"paletteStyle":"DoesNotExist","wallpaperKind":"Nope"}""",
         )
         assertEquals(PaletteStyle.TonalSpot, fallback.paletteStyle)
-        assertEquals(WallpaperKind.Aurora, fallback.wallpaperKind)
+        assertEquals(WallpaperPreferences(), fallback.wallpaperKind)
     }
 
     @Test
@@ -199,7 +200,7 @@ class AppletModelTest {
             serializer = AppletPlacementConfig.serializer(),
             default = { AppletPlacementConfig() },
         )
-        val settings = SettingsState(reduceTransparency = true, wallpaperKind = WallpaperKind.Ember)
+        val settings = SettingsState(reduceTransparency = true, wallpaperKind = WallpaperPreferences(WallpaperKind.Ember))
         val launcher = LauncherState(showPinned = false, gridMinCellWidthDp = 132, kind = LauncherKind.List)
         val placement = AppletPlacementConfig(enabled = true, inTopbar = false, inDrawer = true, order = 1)
         val writerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -209,7 +210,7 @@ class AppletModelTest {
                 PreferenceKey("settings", SettingsState.serializer(), { SettingsState() }),
                 settings,
             )
-            store.preferences.save(Wallpaper.preferencesKey(), WallpaperKind.Forest)
+            store.preferences.save(Wallpaper.preferencesKey(), WallpaperPreferences(WallpaperKind.Forest))
             store.preferences.save(Launcher.preferencesKey(), launcher)
             store.preferences.save(screenshotPreferences, ScreenshotPreferences(notifyOnCapture = false))
             store.preferences.save(screenshotPlacement, placement)
@@ -220,7 +221,7 @@ class AppletModelTest {
         val readerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         try {
             val reloaded = ShellStateStore(scope = readerScope, file = file)
-            assertEquals(WallpaperKind.Forest, reloaded.preferences.load(Wallpaper.preferencesKey()))
+            assertEquals(WallpaperPreferences(WallpaperKind.Forest), reloaded.preferences.load(Wallpaper.preferencesKey()))
             assertEquals(launcher, reloaded.preferences.load(Launcher.preferencesKey()))
             assertEquals(
                 ScreenshotPreferences(notifyOnCapture = false),
@@ -228,7 +229,7 @@ class AppletModelTest {
             )
             assertEquals(placement, reloaded.preferences.load(screenshotPlacement))
             assertEquals(
-                settings.copy(wallpaperKind = WallpaperKind.Forest, launcher = launcher),
+                settings.copy(wallpaperKind = WallpaperPreferences(WallpaperKind.Forest), launcher = launcher),
                 reloaded.loadSettings(),
             )
             assertFalse(
@@ -322,7 +323,7 @@ class AppletModelTest {
                 button = PointerButton.Primary,
             )
             val deadline = System.nanoTime() + 10_000_000_000L
-            while (captureHost.lastCapture == null) {
+            while (captureHost.lastCapture == null || captureHost.isCapturing) {
                 scene.frame()
                 check(System.nanoTime() < deadline) { "Timed out waiting for screenshot capture" }
                 Thread.sleep(10)
@@ -333,7 +334,6 @@ class AppletModelTest {
             assertPngDimensions(record.path, frameBitmap.width, frameBitmap.height)
             assertEquals(frameBitmap.width, record.width)
             assertEquals(frameBitmap.height, record.height)
-            assertFalse(captureHost.isCapturing)
             assertEquals(1, notifications.notifications.size)
             assertEquals("Screenshot saved", notifications.notifications.single().summary)
             assertNotNull(findText(scene.semanticsOwners.single().rootSemanticsNode, "1600×1000"))

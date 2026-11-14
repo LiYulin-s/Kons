@@ -4,7 +4,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.key.KeyEvent
+import kotlinx.coroutines.CancellationException
+import uk.yurin.kons.portal.globalshortcuts.GlobalShortcutActivation
+import uk.yurin.kons.runtime.KeyBindingEvent
+import uk.yurin.kons.runtime.KeyBindingHandler
 import uk.yurin.kons.runtime.LocalKeyBindings
 import uk.yurin.kons.scope.ShellScope
 import uk.yurin.kons.shell.chrome.ActiveDrawer
@@ -38,6 +46,36 @@ internal fun ShellBindings(
     keybinds: ShellKeybinds,
     scope: ShellScope,
 ) {
+    val portalPrompt by session.portal.dialogs.prompt.collectAsState()
+    val overlayOwnsFocus = navigation.panelOpen || portalPrompt?.modal == true || session.portal.dialogState.ownsKeyboardFocus
+    DisposableEffect(session, navigation, actions) {
+        val scene = session.portal.bindScene {
+            navigation.closePanels()
+            session.drag.cancel()
+        }
+        val activations = session.portal.platform.subscribeActivationRequests(session.portal::requestActivation)
+        onDispose {
+            activations.close()
+            scene.close()
+        }
+    }
+    LaunchedEffect(session.portal, keybinds.host) {
+        val initialized = try {
+            session.settings.hydrate()
+            keybinds.host.hydrate()
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+        session.portal.initialized(initialized)
+        if (session.startPortalEagerly) {
+            session.portal.start().exceptionOrNull()?.let { error ->
+                System.err.println("Kons portal backend unavailable: ${error.message}")
+            }
+        }
+    }
     val fullscreen = session.workspaceRender.fullscreenSlot
     LaunchedEffect(fullscreen) {
         if (fullscreen != null && navigation.panelOpen) navigation.closePanels()
@@ -52,8 +90,8 @@ internal fun ShellBindings(
         }
     }
     SideEffect { session.launches.reconcileSlots() }
-    LaunchedEffect(navigation.panelOpen) {
-        session.focus.onOverlayStateChanged(navigation.panelOpen, session.windows, actions.focusManager)
+    LaunchedEffect(overlayOwnsFocus) {
+        session.focus.onOverlayStateChanged(overlayOwnsFocus, session.windows, actions.focusManager)
     }
     LaunchedEffect(session.wm.activeWorkspaceId) {
         session.focus.onWorkspaceChanged(session.wm.activeWorkspaceId, session.windows, actions.focusManager)
@@ -61,10 +99,48 @@ internal fun ShellBindings(
     LaunchedEffect(session.windows) {
         session.focus.onWindowsChanged(session.windows, actions.focusManager)
     }
-    LaunchedEffect(keybinds.host) { keybinds.host.hydrate() }
+    LaunchedEffect(session.windows, session.portal.activationWindow) {
+        val target = session.portal.activationWindow ?: return@LaunchedEffect
+        val slot = session.wm.slotId(target) ?: return@LaunchedEffect
+        if (session.wm.requestActivateSlot(slot)) session.portal.clearActivation()
+    }
     val bindings = LocalKeyBindings.current
-    DisposableEffect(bindings, keybinds, scope) {
-        val unregister = bindings.register { event -> keybinds.handle(event, scope) }
-        onDispose { unregister() }
+    val currentScope by rememberUpdatedState(scope)
+    DisposableEffect(bindings, keybinds, session.portal) {
+        val portalShortcuts = session.portal.globalShortcuts
+        val capability = portalShortcuts.bind(
+            keybinds.host,
+            bindings::resolveKeysym,
+            session.portal.platform::createActivationToken,
+            bindings::timestampMillis,
+            session.portal::prepareSessionDialog,
+        )
+        val held = HashMap<Long, MutableMap<Int, GlobalShortcutActivation>>()
+        val registration = try {
+            bindings.register(object : KeyBindingHandler {
+                override fun onPress(event: KeyEvent, physical: KeyBindingEvent): Boolean {
+                    if (session.portal.modalVisible) return !session.portal.keyboardFocusReady
+                    val actionId = keybinds.matchActionId(event) ?: return false
+                    if (!portalShortcuts.containsAction(actionId)) return keybinds.dispatchMatched(actionId, currentScope)
+                    portalShortcuts.activate(actionId, physical)?.let { activation ->
+                        held.getOrPut(physical.deviceId) { HashMap() }[physical.evdevCode] = activation
+                    }
+                    // A confirmed, committing reservation also owns its keys, but cannot activate.
+                    return true
+                }
+
+                override fun onRelease(event: KeyEvent, physical: KeyBindingEvent) {
+                    val device = held[physical.deviceId] ?: return
+                    device.remove(physical.evdevCode)?.deactivate(physical.timestampMillis)
+                    if (device.isEmpty()) held.remove(physical.deviceId)
+                }
+            })
+        } catch (error: Throwable) {
+            capability.close()
+            throw error
+        }
+        onDispose {
+            try { registration.close() } finally { capability.close() }
+        }
     }
 }

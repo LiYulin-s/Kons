@@ -10,17 +10,26 @@ import androidx.compose.ui.unit.IntSize
 import java.lang.foreign.MemorySegment
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.jetbrains.skia.Canvas
+import uk.yurin.kons.capture.CaptureService
+import uk.yurin.kons.capture.LocalCaptureService
 import uk.yurin.kons.input.SeatInputRouter
+import uk.yurin.kons.portal.platform.CompositorPortalPlatform
+import uk.yurin.kons.portal.platform.LocalPortalPlatform
 import uk.yurin.kons.window.*
 import uk.yurin.skiko.wlroots.WlrootsGraphics
 import uk.yurin.wlroots.NativeRect
+import uk.yurin.wlroots.SeatState
 import uk.yurin.wlroots.WlrootsBackend
 import uk.yurin.wlroots.WlrootsEvents
 import uk.yurin.wlroots.WlrootsOutput
 import uk.yurin.wlroots.WlrootsInputDevice
 import uk.yurin.wlroots.WlrootsToplevel
 import uk.yurin.wlroots.ToplevelConfigure
+import uk.yurin.wlroots.ToplevelId
 
 /** Runs the compositor on the calling thread. Layout is supplied entirely by [content]. */
 fun runCompose(content: @Composable () -> Unit) {
@@ -34,10 +43,24 @@ fun runCompose(content: @Composable () -> Unit) {
 }
 
 internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvents, ComposeHostCallbacks, AutoCloseable {
+    internal val runtimeStartNanos = System.nanoTime()
+    internal val portalModalInputGate = PortalModalInputGate()
+    internal val canPresentPortalModal: StateFlow<Boolean> = portalModalInputGate.canPresent
     override val backend = WlrootsBackend(this)
+    internal val lifecycle = CompositorLifecycle(backend)
+    private val portalPlatform = CompositorPortalPlatform(this)
     internal var focusedWindow: NativeWindow? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            if (::capture.isInitialized) capture.refresh()
+        }
     /** WM key bindings consulted by the keyboard adapter before Compose. */
-    internal val keyBindings = KeyBindings()
+    internal val keyBindings = KeyBindings(
+        assertThread = backend::assertThread,
+        timestampMillis = { ((System.nanoTime() - runtimeStartNanos) / 1_000_000).toULong() },
+        keysymResolver = { name -> if (::input.isInitialized) input.keyboard.resolveKeysym(name) else null },
+    )
     lateinit var registry: WindowRegistry
         private set
     lateinit var input: SeatInputRouter
@@ -45,6 +68,8 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
     lateinit var host: ComposeSceneHost
         private set
     override lateinit var graphics: WlrootsGraphics
+        private set
+    internal lateinit var capture: CaptureService
         private set
     private lateinit var dragIcon: DragIconRenderer
     private val configurations = LinkedHashSet<NativeWindow>()
@@ -72,12 +97,16 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
             // published by the native backend.
             for (output in backend.outputs.value) graphics.outputAdded(output)
             graphics.desktopChanged(backend.desktopBounds)
+            capture = CaptureService(this)
+            capture.desktopChanged()
             input.setScene(host.scene)
             input.onDragIconChanged = ::invalidate
             host.setContent {
                 CompositionLocalProvider(
                     LocalWindows provides registry.windowSlots,
                     LocalKeyBindings provides keyBindings,
+                    LocalPortalPlatform provides portalPlatform,
+                    LocalCaptureService provides capture,
                 ) {
                     content()
                 }
@@ -105,7 +134,16 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
     override fun invalidate() {
         if (closed) return
         if (::graphics.isInitialized) graphics.contentChanged()
+        if (::capture.isInitialized) capture.sceneChanged()
         backend.invalidateOutputs()
+    }
+
+    internal fun captureWindowChanged(id: WindowId) {
+        if (::capture.isInitialized && !closed) capture.windowChanged(id)
+    }
+
+    internal fun captureCursorChanged() {
+        if (::capture.isInitialized && !closed) capture.cursorChanged()
     }
 
     override fun afterLayout() {
@@ -231,42 +269,128 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
     }
 
     override fun outputAdded(output: WlrootsOutput) {
+        if (closed) return
         graphics.outputAdded(output)
+        if (::capture.isInitialized) capture.outputAdded(output)
     }
 
     override fun outputRemoved(output: WlrootsOutput) {
+        if (closed) return
+        if (::capture.isInitialized) capture.outputRemoved(output)
         graphics.outputRemoved(output)
     }
 
     override fun outputLayoutChanged(bounds: NativeRect) {
+        if (closed) return
         graphics.desktopChanged(bounds)
+        if (::capture.isInitialized) capture.desktopChanged()
         host.resize(IntSize(bounds.width.coerceAtLeast(0), bounds.height.coerceAtLeast(0)))
     }
 
     override fun outputFrame(output: WlrootsOutput) {
+        if (closed) return
         graphics.frame(output)
     }
 
-    override fun newInput(device: WlrootsInputDevice) = input.addDevice(device)
-    override fun newToplevel(toplevel: WlrootsToplevel) = registry.newToplevel(toplevel)
-    override fun newPopup(popup: MemorySegment) = registry.newPopup(popup)
+    override fun newInput(device: WlrootsInputDevice) {
+        if (!closed) input.addDevice(device)
+    }
+
+    override fun newToplevel(toplevel: WlrootsToplevel) {
+        if (!closed) registry.newToplevel(toplevel)
+    }
+
+    override fun newPopup(popup: MemorySegment) {
+        if (!closed) registry.newPopup(popup)
+    }
+
+    override fun activationRequested(id: ToplevelId) {
+        if (!closed) portalPlatform.activationRequested(id)
+    }
 
     override fun close() {
         if (closed) return
         closed = true
+        portalModalInputGate.close()
         fun release(block: () -> Unit) {
             try { block() } catch (failure: Throwable) { backend.requestStop(failure) }
         }
         try {
+            release { lifecycle.close() }
+            release { keyBindings.close() }
+            if (::capture.isInitialized) release { capture.close() }
             release { backend.destroyClients() }
             if (::registry.isInitialized) release { registry.close() }
             if (::input.isInitialized) release { input.close() }
             if (::dragIcon.isInitialized) release { dragIcon.close() }
-            if (::host.isInitialized) release { host.close() }
+            if (::host.isInitialized) {
+                release { host.close() }
+                release { lifecycle.drain { host.awaitClosed() } }
+            }
             if (::graphics.isInitialized) release { graphics.close() }
             release { backend.close() }
         } finally {
             terminated.countDown()
         }
+    }
+}
+
+/**
+ * Owner-thread input barrier for portal presentation. Native observations and
+ * router transitions publish only availability edges, never frame-driven work.
+ */
+internal class PortalModalInputGate : AutoCloseable {
+    private val presentation = MutableStateFlow(false)
+    val canPresent: StateFlow<Boolean> = presentation.asStateFlow()
+
+    private var seatAvailable = false
+    private var seatBusy = true
+    private var routerInitialized = false
+    private var routerBusy = true
+    private var keyboardBusy = false
+    private var closed = false
+
+    fun updateSeat(state: SeatState) {
+        if (closed) return
+        val busy = state.keyboardGrabbed || state.pointerGrabbed || state.touchGrabbed ||
+            state.activeTouchCount != 0 || state.dragActive
+        if (seatAvailable == state.isAlive && seatBusy == busy) return
+        seatAvailable = state.isAlive
+        seatBusy = busy
+        publish()
+    }
+
+    fun updateKeyboard(hasPhysicalHeldKeys: Boolean) {
+        if (closed || keyboardBusy == hasPhysicalHeldKeys) return
+        keyboardBusy = hasPhysicalHeldKeys
+        publish()
+    }
+
+    fun updateRouter(
+        physicalButtonsHeld: Boolean,
+        pointerCaptured: Boolean,
+        physicalTouchesHeld: Boolean,
+        touchCaptured: Boolean,
+        touchPointersActive: Boolean,
+        dragActive: Boolean,
+    ) {
+        if (closed) return
+        val busy = physicalButtonsHeld || pointerCaptured || physicalTouchesHeld ||
+            touchCaptured || touchPointersActive || dragActive
+        if (routerInitialized && routerBusy == busy) return
+        routerInitialized = true
+        routerBusy = busy
+        publish()
+    }
+
+    private fun publish() {
+        val available = !closed && seatAvailable && routerInitialized && !seatBusy && !routerBusy && !keyboardBusy
+        if (presentation.value != available) presentation.value = available
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        publish()
     }
 }

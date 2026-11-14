@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -25,7 +26,9 @@ import kotlinx.coroutines.cancel
 import org.jetbrains.skiko.SceneDispatcher
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import uk.yurin.kons.notification.NotificationEvent
 import uk.yurin.kons.notification.NotificationHost
+import uk.yurin.kons.notification.NotificationOrigin
 import uk.yurin.kons.notification.NotificationsAdapter
 import uk.yurin.kons.scope.ShellNotificationAction
 import uk.yurin.kons.shell.notification.NotificationCenterSection
@@ -87,7 +90,9 @@ class NotificationTest {
         try {
             val host = NotificationHost(scope = scope, defaultTimeoutMs = 5_000L)
             val invoked = mutableListOf<Pair<UInt, String>>()
-            host.onSignalAction = { id, key -> invoked += id to key }
+            host.subscribe { event ->
+                if (event is NotificationEvent.ActionInvoked) invoked += event.item.id to event.actionKey
+            }
             val notifications = NotificationsAdapter(host)
             notifications.post(summary = "Later reminder", appName = "Calendar")
             val id = notifications.post(
@@ -122,6 +127,55 @@ class NotificationTest {
                 scene.close()
             }
         } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun retainedPortalCardClickCannotActivateAReplacementWithTheSameNumericId() {
+        val scope = CoroutineScope(SceneDispatcher + SupervisorJob())
+        val host = NotificationHost(scope)
+        val origin = NotificationOrigin.Portal("uk.yurin.kons.NotificationTest", "same-id")
+        val invoked = mutableListOf<NotificationEvent.ActionInvoked>()
+        val subscription = host.subscribe { if (it is NotificationEvent.ActionInvoked) invoked += it }
+        val id = host.notify("Portal app", 0u, "", "Old", "", listOf("default", "Open"), origin = origin)
+        val scene = ImageComposeScene(600, 400) {
+            MaterialTheme { NotificationToastOverlay(host) }
+        }
+        try {
+            scene.frame()
+            val oldCard = assertNotNull(findByTag(scene.semanticsOwners.single().rootSemanticsNode, "notification-card-$id"))
+            val staleClick = assertNotNull(oldCard.config.getOrNull(SemanticsActions.OnClick)?.action)
+            host.notify("Portal app", id, "", "New", "", listOf("default", "Open new"), origin = origin)
+            val replacement = host.notifications.single()
+            assertTrue(staleClick())
+            assertTrue(invoked.isEmpty(), "A remembered default key must not act on the new revision")
+            assertEquals(replacement.generation, host.notifications.single().generation)
+            scene.frame()
+            val currentCard = assertNotNull(findByTag(scene.semanticsOwners.single().rootSemanticsNode, "notification-card-$id"))
+            val point = currentCard.boundsInRoot.center
+            time += 10
+            scene.sendPointerEvent(
+                PointerEventType.Press, point, timeMillis = time,
+                buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary,
+            )
+            scene.frame()
+            host.notify("Portal app", id, "", "Newest", "", listOf("default", "Open newest"), origin = origin)
+            val newest = host.notifications.single()
+            scene.frame()
+            time += 10
+            scene.sendPointerEvent(
+                PointerEventType.Release, point, timeMillis = time,
+                buttons = PointerButtons(isPrimaryPressed = false), button = PointerButton.Primary,
+            )
+            scene.frame()
+            assertTrue(invoked.isEmpty(), "An old physical press must not activate a replacement")
+            val newestCard = assertNotNull(findByTag(scene.semanticsOwners.single().rootSemanticsNode, "notification-card-$id"))
+            assertTrue(assertNotNull(newestCard.config.getOrNull(SemanticsActions.OnClick)?.action).invoke())
+            assertEquals(newest.generation, invoked.single().item.generation)
+        } finally {
+            subscription.close()
+            scene.close()
             scope.cancel()
         }
     }

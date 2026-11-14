@@ -106,11 +106,16 @@ class SlotNativeSmokeTest {
         val composeHost: ComposeSceneHost by lazy { call(backend.events, "getHost") as ComposeSceneHost }
         val scene: ComposeScene get() = composeHost.scene
         private val input: Any by lazy { call(backend.events, "getInput")!! }
-        private val dispatch by lazy {
-            bindings.javaClass.declaredMethods.single { it.name.startsWith("dispatch") && it.parameterCount == 1 }
+        private val dispatchPress by lazy {
+            bindings.javaClass.declaredMethods.single { it.name.startsWith("dispatchPress") && it.parameterCount == 2 }
+                .apply { isAccessible = true }
+        }
+        private val dispatchHeld by lazy {
+            bindings.javaClass.declaredMethods.single { it.name.startsWith("dispatchHeld") && it.parameterCount == 2 }
                 .apply { isAccessible = true }
         }
         private val unboxKey = KeyEvent::class.java.getDeclaredMethod("unbox-impl").apply { isAccessible = true }
+        private var syntheticKeyCode = 0
 
         fun <T> onOwner(block: () -> T): T {
             if (Thread.currentThread() === ownerThread) return block()
@@ -180,12 +185,13 @@ class SlotNativeSmokeTest {
         fun key(key: Key, mod: Boolean = false, shift: Boolean = false): Boolean {
             composeHost.beforeInput()
             println("NATIVE_KEY key=$key mod=$mod shift=$shift before=${wm.layout.kind}")
-            val down = KeyEvent(key, KeyEventType.KeyDown, isMetaPressed = mod, isShiftPressed = shift)
-            val handled = dispatch.invoke(bindings, unboxKey.invoke(down)) as Boolean
-            if (!handled) {
-                scene.sendKeyEvent(down)
-                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp, isMetaPressed = mod, isShiftPressed = shift))
-            }
+            val physical = uk.yurin.kons.runtime.KeyBindingEvent(Long.MAX_VALUE, ++syntheticKeyCode, bindings.timestampMillis())
+            val down = KeyEvent(key, KeyEventType.KeyDown, isMetaPressed = mod, isShiftPressed = shift, nativeEvent = physical)
+            val handled = dispatchPress.invoke(bindings, unboxKey.invoke(down), physical) as Boolean
+            if (!handled) scene.sendKeyEvent(down)
+            val released = physical.copy(timestampMillis = bindings.timestampMillis())
+            val up = KeyEvent(key, KeyEventType.KeyUp, isMetaPressed = mod, isShiftPressed = shift, nativeEvent = released)
+            if (!(dispatchHeld.invoke(bindings, unboxKey.invoke(up), released) as Boolean)) scene.sendKeyEvent(up)
             println("NATIVE_KEY after=${wm.layout.kind}")
             return handled
         }

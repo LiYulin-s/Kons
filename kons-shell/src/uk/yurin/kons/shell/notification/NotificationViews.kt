@@ -88,13 +88,17 @@ internal fun NotificationToastOverlay(
                         animationSpec = tween(160, easing = FastOutSlowInEasing),
                     ) { it / 2 } + fadeOut(tween(120)),
                 ) {
-                    NotificationCard(
-                        item = item,
-                        iconLoader = iconLoader,
-                        onInvokeAction = { key -> host.invokeAction(item.id, key) },
-                        onDismiss = { host.dismissPopup(item.id) },
-                        isPopup = true,
-                    )
+                    // Preserve the popup's placement/animation, but cancel gestures belonging
+                    // to a replaced revision instead of reusing its pressed clickable node.
+                    key(item.generation) {
+                        NotificationCard(
+                            item = item,
+                            iconLoader = iconLoader,
+                            onInvokeAction = { key -> host.invokeAction(item, key) },
+                            onDismiss = { host.dismissPopup(item) },
+                            isPopup = true,
+                        )
+                    }
                 }
             }
         }
@@ -197,12 +201,12 @@ internal fun NotificationCenterSection(
         }
 
         items.forEach { item ->
-            key(item.id) {
+            key(item.id, item.generation) {
                 NotificationCard(
                     item = item,
                     iconLoader = iconLoader,
-                    onInvokeAction = { actionKey -> host.invokeAction(item.id, actionKey) },
-                    onDismiss = { host.dismissNotification(item.id) },
+                    onInvokeAction = { actionKey -> host.invokeAction(item, actionKey) },
+                    onDismiss = { host.dismissNotification(item) },
                     isPopup = false,
                 )
             }
@@ -271,6 +275,7 @@ internal fun NotificationCard(
             ) {
                 NotificationAvatar(
                     iconName = item.appIcon.ifBlank { item.desktopEntry.orEmpty() },
+                    image = item.iconImage,
                     appName = item.appName,
                     isCritical = isCritical,
                     loader = iconLoader,
@@ -283,6 +288,7 @@ internal fun NotificationCard(
                     ) {
                         Text(
                             text = item.appName,
+                            modifier = Modifier.weight(1f, fill = false),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = secondaryColor,
@@ -297,6 +303,8 @@ internal fun NotificationCard(
                             ) {
                                 Text(
                                     "Urgent",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                 )
@@ -357,20 +365,21 @@ internal fun NotificationCard(
 @Composable
 private fun NotificationAvatar(
     iconName: String,
+    image: ImageBitmap?,
     appName: String,
     isCritical: Boolean,
     loader: AppIconLoader?,
     size: Dp,
 ) {
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val bitmap by produceState<ImageBitmap?>(null, iconName, px, loader) {
-        value = if (iconName.isBlank() || loader == null) {
+    val bitmap by produceState<ImageBitmap?>(null, image, iconName, px, loader) {
+        value = image ?: if (iconName.isBlank() || loader == null) {
             null
         } else {
             withContext(Dispatchers.IO) { loader.load(iconName, px) }
         }
     }
-    val loaded = bitmap
+    val loaded = image ?: bitmap
     if (loaded != null) {
         Image(
             painter = BitmapPainter(loaded),

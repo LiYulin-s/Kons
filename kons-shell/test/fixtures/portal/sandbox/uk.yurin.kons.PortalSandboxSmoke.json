@@ -1,0 +1,29 @@
+{
+  "app-id": "uk.yurin.kons.PortalSandboxSmoke",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "25.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "portal-sandbox-client",
+  "finish-args": [
+    "--socket=wayland",
+    "--talk-name=org.freedesktop.portal.Desktop"
+  ],
+  "modules": [
+    {
+      "name": "portal-sandbox-smoke",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cc -std=c11 -Wall -Wextra -Werror sandbox-client.c $(pkg-config --cflags --libs gio-unix-2.0) -o portal-sandbox-client",
+        "cc -std=c11 -Wall -Wextra -Werror restricted-consumer.c $(pkg-config --cflags --libs gio-2.0 libpipewire-0.3) -o portal-restricted-consumer",
+        "install -Dm755 portal-sandbox-client /app/bin/portal-sandbox-client",
+        "install -Dm755 portal-restricted-consumer /app/bin/portal-restricted-consumer",
+        "install -Dm644 uk.yurin.kons.PortalSandboxSmoke.desktop /app/share/applications/uk.yurin.kons.PortalSandboxSmoke.desktop"
+      ],
+      "sources": [
+        { "type": "file", "path": "sandbox-client.c" },
+        { "type": "file", "path": "restricted-consumer.c" },
+        { "type": "file", "path": "uk.yurin.kons.PortalSandboxSmoke.desktop" }
+      ]
+    }
+  ]
+}

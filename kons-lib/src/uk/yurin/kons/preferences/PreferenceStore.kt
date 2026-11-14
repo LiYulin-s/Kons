@@ -16,7 +16,7 @@ import kotlinx.serialization.json.Json
  * Loading an absent or malformed value never writes a replacement to disk.
  * The caller owns [scope] and must cancel it when the store's session ends.
  */
-class PreferenceStore internal constructor(
+class PreferenceStore(
     private val scope: CoroutineScope,
     private val dataStore: DataStore<Preferences>,
     private val json: Json = preferenceJson(),
@@ -50,9 +50,14 @@ class PreferenceStore internal constructor(
     suspend fun raw(key: String): String? = dataStore.data.first()[stringPreferencesKey(key)]
 
     /** Writes and awaits a raw payload, for protocols such as keybinding overrides. */
-    suspend fun writeRaw(key: String, value: String) {
-        val preferenceKey = stringPreferencesKey(key)
-        dataStore.edit { it[preferenceKey] = value }
+    suspend fun writeRaw(key: String, value: String) = writeRaw(mapOf(key to value))
+
+    /** Commits related preference slices atomically in one DataStore transaction. */
+    suspend fun writeRaw(values: Map<String, String>) {
+        if (values.isEmpty()) return
+        dataStore.edit { preferences ->
+            for ((key, value) in values) preferences[stringPreferencesKey(key)] = value
+        }
     }
 
     suspend fun strings(): Map<String, String> =

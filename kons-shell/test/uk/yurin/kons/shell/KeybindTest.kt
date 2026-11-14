@@ -46,6 +46,8 @@ import uk.yurin.kons.window.windowSlot
 import uk.yurin.wlroots.DecorationMode
 import uk.yurin.kons.shell.appearance.Wallpaper
 import uk.yurin.kons.shell.appearance.WallpaperKind
+import uk.yurin.kons.shell.appearance.WallpaperPreferences
+import uk.yurin.kons.shell.appearance.WallpaperPreferencesSerializer
 import uk.yurin.kons.shell.applets.BuiltInApplets
 import uk.yurin.kons.shell.applets.brightness.BrightnessApplet
 import uk.yurin.kons.shell.chrome.ActiveDrawer
@@ -57,7 +59,6 @@ import uk.yurin.kons.shell.layout.LayoutKind
 import uk.yurin.kons.shell.layout.SplitAxis
 import uk.yurin.kons.shell.layout.niriRects
 import uk.yurin.kons.shell.settings.SettingsHost
-import uk.yurin.kons.shell.settings.WallpaperKindSerializer
 import uk.yurin.kons.shell.workspace.SlotId
 import uk.yurin.kons.shell.workspace.WindowManagerState
 import uk.yurin.kons.shell.workspace.WorkspaceContent
@@ -83,7 +84,7 @@ class KeybindTest {
         workspaces: Int = 4,
         registeredApplets: List<AppletSpec<*>> = BuiltInApplets,
         launcherSpec: LauncherSpec<LauncherState> = Launcher,
-        wallpaperSpec: WallpaperSpec<WallpaperKind> = Wallpaper,
+        wallpaperSpec: WallpaperSpec<WallpaperPreferences> = Wallpaper,
     ) {
         val owner = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).also(owners::add)
         val wm = WindowManagerState(workspaces)
@@ -165,17 +166,16 @@ class KeybindTest {
             ctrl: Boolean = false,
             commitFrame: Boolean = true,
         ): Boolean {
-            val handled = binds.handle(
-                KeyEvent(
-                    key = key,
-                    type = KeyEventType.KeyDown,
-                    isMetaPressed = meta,
-                    isAltPressed = alt,
-                    isShiftPressed = shift,
-                    isCtrlPressed = ctrl,
-                ),
-                shellScope,
+            val event = KeyEvent(
+                key = key,
+                type = KeyEventType.KeyDown,
+                isMetaPressed = meta,
+                isAltPressed = alt,
+                isShiftPressed = shift,
+                isCtrlPressed = ctrl,
             )
+            val actionId = binds.matchActionId(event)
+            val handled = actionId != null && binds.dispatchMatched(actionId, shellScope)
             if (commitFrame) frame()
             return handled
         }
@@ -340,12 +340,7 @@ class KeybindTest {
         assertFalse(world.press(Key.L, meta = true, ctrl = true))
         assertFalse(world.press(Key.Spacebar, meta = true, shift = true))
         assertFalse(world.press(Key.Z, meta = true))
-        assertFalse(
-            world.binds.handle(
-                KeyEvent(key = Key.L, type = KeyEventType.KeyUp, isMetaPressed = true),
-                world.shellScope,
-            ),
-        )
+        assertNull(world.binds.matchActionId(KeyEvent(key = Key.L, type = KeyEventType.KeyUp, isMetaPressed = true)))
         assertEquals(world.slot(a), world.wm.focusedSlot)
     }
 
@@ -573,14 +568,14 @@ class KeybindTest {
         val selectedWallpaper = wallpaper(
             id = "test-wallpaper",
             label = "Test wallpaper",
-            serializer = WallpaperKindSerializer,
-            defaultPreferences = { WallpaperKind.Aurora },
+            serializer = WallpaperPreferencesSerializer,
+            defaultPreferences = { WallpaperPreferences() },
         ) {
             content { _, _, _ -> }
             keybinds { preferences ->
                 action("next", "Next wallpaper", listOf(KeyChord(BindingKey.F12))) {
                     preferences.update { current ->
-                        WallpaperKind.entries[(current.ordinal + 1).mod(WallpaperKind.entries.size)]
+                        WallpaperPreferences(WallpaperKind.entries[(current.preset.ordinal + 1).mod(WallpaperKind.entries.size)])
                     }
                 }
             }
@@ -594,7 +589,7 @@ class KeybindTest {
         assertEquals(previousPins, world.settings.state.launcher.showPinned)
         assertTrue(world.press(Key.F12))
         assertEquals(
-            WallpaperKind.entries[(previousWallpaper.ordinal + 1).mod(WallpaperKind.entries.size)],
+            WallpaperPreferences(WallpaperKind.entries[(previousWallpaper.preset.ordinal + 1).mod(WallpaperKind.entries.size)]),
             world.settings.state.wallpaperKind,
         )
     }
@@ -608,8 +603,10 @@ class KeybindTest {
             }
         }
         val host = KeybindHost(commands.map { it.toEntry() }, null)
-        val dispatcher = KeybindDispatcher(host, world.shellScope) { emptyMap() }
-        assertFalse(dispatcher.handle(KeyEvent(Key.F12, KeyEventType.KeyDown), emptySet(), null))
+        val dispatcher = KeybindDispatcher(world.shellScope) { emptyMap() }
+        val matched = host.matchActionId(KeyEvent(Key.F12, KeyEventType.KeyDown), emptySet(), null)
+        assertEquals("missing.handler", matched)
+        assertFalse(dispatcher.dispatchMatched(checkNotNull(matched)))
     }
 
     @Test
@@ -646,8 +643,10 @@ class KeybindTest {
             }
             val host = KeybindHost(commands.map { it.toEntry() }, null)
             val handlers = commands.associateBy { it.id }
-            val dispatcher = KeybindDispatcher(host, world.shellScope) { handlers }
-            assertTrue(dispatcher.handle(KeyEvent(Key.F12, KeyEventType.KeyDown), emptySet(), null))
+            val dispatcher = KeybindDispatcher(world.shellScope) { handlers }
+            val matched = host.matchActionId(KeyEvent(Key.F12, KeyEventType.KeyDown), emptySet(), null)
+            assertEquals("layout.suspended", matched)
+            assertTrue(dispatcher.dispatchMatched(checkNotNull(matched)))
             world.invalidate()
             val workspacesAfterSwitch = world.wm.workspaces
             gate.complete(Unit)

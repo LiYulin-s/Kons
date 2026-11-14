@@ -21,12 +21,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -50,8 +55,10 @@ import org.jetbrains.skia.Shader
 import org.jetbrains.skia.Surface
 import uk.yurin.kons.wallpaper.WallpaperSpec
 import uk.yurin.kons.wallpaper.wallpaper
-import uk.yurin.kons.shell.settings.WallpaperKindSerializer
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
+@kotlinx.serialization.Serializable
 internal enum class WallpaperKind(val label: String) {
     Aurora("Aurora"),
     Ember("Ember"),
@@ -117,43 +124,25 @@ internal val BuiltInWallpaperPresets: List<WallpaperMesh> = listOf(
     DuskMesh,
 )
 
-internal val WallpaperSpec<WallpaperKind>.Aurora: WallpaperMesh get() = AuroraMesh
-internal val WallpaperSpec<WallpaperKind>.Ember: WallpaperMesh get() = EmberMesh
-internal val WallpaperSpec<WallpaperKind>.Forest: WallpaperMesh get() = ForestMesh
-internal val WallpaperSpec<WallpaperKind>.Dusk: WallpaperMesh get() = DuskMesh
-internal val WallpaperSpec<WallpaperKind>.Presets: List<WallpaperMesh> get() = BuiltInWallpaperPresets
+internal val WallpaperSpec<WallpaperPreferences>.Aurora: WallpaperMesh get() = AuroraMesh
+internal val WallpaperSpec<WallpaperPreferences>.Ember: WallpaperMesh get() = EmberMesh
+internal val WallpaperSpec<WallpaperPreferences>.Forest: WallpaperMesh get() = ForestMesh
+internal val WallpaperSpec<WallpaperPreferences>.Dusk: WallpaperMesh get() = DuskMesh
+internal val WallpaperSpec<WallpaperPreferences>.Presets: List<WallpaperMesh> get() = BuiltInWallpaperPresets
 
 /**
  * Built-in wallpaper component defined via the [wallpaper] DSL: deterministic
  * Skia [WallpaperMesh] presets whose colors `kmpalette` extracts off the
  * compositor thread.
  */
-internal val Wallpaper: WallpaperSpec<WallpaperKind> = wallpaper(
+internal val Wallpaper: WallpaperSpec<WallpaperPreferences> = wallpaper(
     id = "mesh",
     label = "Wallpaper",
-    serializer = WallpaperKindSerializer,
-    defaultPreferences = { WallpaperKind.Aurora },
+    serializer = WallpaperPreferencesSerializer,
+    defaultPreferences = { WallpaperPreferences() },
 ) {
     content { state, onThemeColor, modifier ->
-        Crossfade(
-            targetState = state,
-            animationSpec = tween(durationMillis = 360),
-            modifier = modifier.fillMaxSize(),
-            label = "wallpaperCrossfade",
-        ) { target ->
-            val spec = target.create()
-            val bitmap = rememberWallpaperBitmap(spec)
-            val palette = rememberPaletteState()
-            LaunchedEffect(bitmap) { palette.generate(bitmap) }
-            val reported = palette.themeColor(fallback = Color(spec.blobA))
-            LaunchedEffect(reported, onThemeColor) { onThemeColor(reported) }
-            Image(
-                bitmap,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        }
+        WallpaperPicture(state, onThemeColor, modifier)
     }
 
     configurator { state, onSet, modifier ->
@@ -161,18 +150,77 @@ internal val Wallpaper: WallpaperSpec<WallpaperKind> = wallpaper(
             modifier.selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (state.imagePath != null) {
+                Text(state.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("wallpaper-image-name"))
+                TextButton(
+                    onClick = { onSet(state.copy(imagePath = null)) },
+                    modifier = Modifier.testTag("wallpaper-restore-preset"),
+                ) { Text("恢复预设") }
+            }
             BuiltInWallpaperPresets.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { preset ->
                         WallpaperPresetCard(
                             preset = preset,
-                            selected = state == preset.kind,
-                            onClick = { onSet(preset.kind) },
+                            selected = state.imagePath == null && state.preset == preset.kind,
+                            onClick = { onSet(WallpaperPreferences(preset.kind)) },
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+/** Only the current generation may publish either an IO result or its extracted palette. */
+@Composable
+internal fun WallpaperPicture(
+    preferences: WallpaperPreferences,
+    onThemeColor: (Color) -> Unit,
+    modifier: Modifier = Modifier,
+    load: suspend (WallpaperPreferences) -> WallpaperFrame = ::loadWallpaperFrame,
+) {
+    val generation = remember(preferences) { Any() }
+    val latestGeneration by rememberUpdatedState(generation)
+    var frame by remember(generation) { mutableStateOf<WallpaperFrame?>(null) }
+    LaunchedEffect(generation, load) {
+        val loaded = load(preferences)
+        currentCoroutineContext().ensureActive()
+        if (generation === latestGeneration) frame = loaded
+    }
+    val current = frame
+    if (current != null) {
+        key(generation) {
+            val palette = rememberPaletteState()
+            LaunchedEffect(current.bitmap) { palette.generate(current.bitmap) }
+            val reported = palette.themeColor(fallback = Color(preferences.preset.create().blobA))
+            LaunchedEffect(reported, onThemeColor) {
+                if (generation === latestGeneration) onThemeColor(reported)
+            }
+        }
+    }
+    Box(modifier.fillMaxSize()) {
+        Crossfade(
+            targetState = current,
+            animationSpec = tween(durationMillis = 360),
+            modifier = Modifier.fillMaxSize(),
+            label = "wallpaperCrossfade",
+        ) { target ->
+            if (target == null) {
+                Box(Modifier.fillMaxSize().background(Color(preferences.preset.create().top)))
+            } else {
+                Image(target.bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
+        current?.error?.let { error ->
+            Text(
+                error,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
+                    .background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                    .padding(12.dp).testTag("wallpaper-image-error"),
+            )
         }
     }
 }

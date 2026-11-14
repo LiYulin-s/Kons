@@ -2,9 +2,7 @@ package uk.yurin.skiko.wlroots
 
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout
 import java.util.LinkedHashMap
-import java.util.LinkedHashSet
 import org.jetbrains.skia.BackendTexture
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -16,11 +14,9 @@ import uk.yurin.wlroots.ffm.SignalListener
 import uk.yurin.wlroots.ffm.generated.WlrootsNative as C
 import uk.yurin.wlroots.ffm.generated.pixman_box32
 import uk.yurin.wlroots.ffm.generated.pixman_region32
-import uk.yurin.wlroots.ffm.generated.wlr_allocator
 import uk.yurin.wlroots.ffm.generated.wlr_box
 import uk.yurin.wlroots.ffm.generated.wlr_client_buffer
 import uk.yurin.wlroots.ffm.generated.wlr_dmabuf_attributes
-import uk.yurin.wlroots.ffm.generated.wlr_drm_format
 import uk.yurin.wlroots.ffm.generated.wlr_fbox
 import uk.yurin.wlroots.ffm.generated.wlr_gles2_texture_attribs
 import uk.yurin.wlroots.ffm.generated.wlr_render_texture_options
@@ -75,20 +71,9 @@ internal class SurfaceTextureStore(private val gpu: WlrootsGpuContext) : AutoClo
         }
     }
 
-    private class CopySlot(
-        val buffer: MemorySegment,
-        val texture: MemorySegment,
-        val textureId: Int,
-        val textureTarget: Int,
-        val hasAlpha: Boolean,
-        val width: Int,
-        val height: Int,
-    ) {
-        var destroyed: Boolean = false
-    }
 
     private class CopyLease(
-        val slot: CopySlot,
+        val slot: WlrootsGpuBuffer,
         val base: MemorySegment,
     ) {
         var token: GpuRetirement? = null
@@ -106,14 +91,14 @@ internal class SurfaceTextureStore(private val gpu: WlrootsGpuContext) : AutoClo
     }
 
     private val entries = LinkedHashMap<Long, CacheEntry>()
-    private val freeSlots = ArrayList<CopySlot>()
+    private val freeSlots = ArrayList<WlrootsGpuBuffer>()
     private val liveBorrowLeases = ArrayList<BorrowLease>()
     private val scratch = Arena.ofConfined()
     private val textureOptions = scratch.allocate(wlr_render_texture_options.layout())
     private val glesAttribs = scratch.allocate(wlr_gles2_texture_attribs.layout())
     private val dmabufAttribs = scratch.allocate(wlr_dmabuf_attributes.layout())
 
-    private var preferredModifier: Long? = null
+    private val bufferAllocator = WlrootsGpuBufferAllocator(gpu)
     private var closing: Boolean = false
     private var closed: Boolean = false
 
@@ -225,14 +210,18 @@ internal class SurfaceTextureStore(private val gpu: WlrootsGpuContext) : AutoClo
         val slots = freeSlots.toList()
         freeSlots.clear()
         for (slot in slots) {
-            destroyCopySlot(slot)
+            slot.close()
         }
 
         // In-use copy/borrow leases are released by gpu.close(): it abandons
         // Skia first and then releases every still-registered retirement,
         // including images retained by Compose Pictures.
         try {
-            scratch.close()
+            try {
+                bufferAllocator.close()
+            } finally {
+                scratch.close()
+            }
         } finally {
             closed = true
         }
@@ -473,7 +462,7 @@ internal class SurfaceTextureStore(private val gpu: WlrootsGpuContext) : AutoClo
         }
     }
 
-    private fun drawCopy(slot: CopySlot, texture: MemorySegment) {
+    private fun drawCopy(slot: WlrootsGpuBuffer, texture: MemorySegment) {
         val renderPass = C.wlr_renderer_begin_buffer_pass(
             gpu.backend.renderer,
             slot.buffer,
@@ -512,7 +501,7 @@ internal class SurfaceTextureStore(private val gpu: WlrootsGpuContext) : AutoClo
         notifyBorrowDescriptors()
     }
 
-    private fun obtainCopySlot(width: Int, height: Int): CopySlot {
+    private fun obtainCopySlot(width: Int, height: Int): WlrootsGpuBuffer {
         for (index in freeSlots.indices) {
             val slot = freeSlots[index]
             if (slot.width == width && slot.height == height) {
@@ -520,123 +509,9 @@ internal class SurfaceTextureStore(private val gpu: WlrootsGpuContext) : AutoClo
                 return slot
             }
         }
-        return createCopySlot(width, height)
+        return bufferAllocator.allocate(width, height)
     }
 
-    private fun createCopySlot(width: Int, height: Int): CopySlot {
-        val formats = C.wlr_renderer_get_texture_formats(
-            gpu.backend.renderer,
-            wlr_allocator.buffer_caps(gpu.backend.allocator),
-        )
-        if (formats.isNullAddress()) {
-            throw IllegalStateException("The wlroots renderer exposed no allocatable texture formats")
-        }
-        val format = C.wlr_drm_format_set_get(formats, C.DRM_FORMAT_ARGB8888())
-        if (format.isNullAddress()) {
-            throw IllegalStateException("The wlroots renderer does not support ARGB8888 GPU copies")
-        }
-
-        val candidates = modifierCandidates(format)
-        var attempted = 0
-        for (candidate in candidates) {
-            attempted++
-            val buffer = createBuffer(width, height, format, candidate)
-            if (buffer.isNullAddress()) continue
-
-            var texture = MemorySegment.NULL
-            var success = false
-            try {
-                val framebuffer = C.wlr_gles2_renderer_get_buffer_fbo(gpu.backend.renderer, buffer)
-                if (framebuffer == 0) continue
-                texture = C.wlr_texture_from_buffer(gpu.backend.renderer, buffer)
-                if (texture.isNullAddress()) continue
-                if (wlr_texture.width(texture) != width || wlr_texture.height(texture) != height) continue
-                C.wlr_gles2_texture_get_attribs(texture, glesAttribs)
-                val target = wlr_gles2_texture_attribs.target(glesAttribs)
-                val textureId = wlr_gles2_texture_attribs.tex(glesAttribs)
-                val hasAlpha = wlr_gles2_texture_attribs.has_alpha(glesAttribs)
-                if (target != C.GL_TEXTURE_2D() || textureId == 0) continue
-
-                success = true
-                preferredModifier = candidate
-                return CopySlot(buffer, texture, textureId, target, hasAlpha, width, height)
-            } finally {
-                if (!success) {
-                    if (!texture.isNullAddress()) {
-                        C.wlr_texture_destroy(texture)
-                    }
-                    C.wlr_buffer_drop(buffer)
-                }
-            }
-        }
-        throw IllegalStateException(
-            "No usable ARGB8888 GPU copy buffer for ${width}x$height after $attempted format attempts",
-        )
-    }
-
-    private fun modifierCandidates(format: MemorySegment): List<Long?> {
-        val length = wlr_drm_format.len(format)
-        if (length <= 0L) return listOf<Long?>(null)
-
-        val modifierPointer = wlr_drm_format.modifiers(format)
-        if (modifierPointer.isNullAddress()) return listOf<Long?>(null)
-        val modifiers = modifierPointer.reinterpret(length * 8L)
-        val declared = LinkedHashSet<Long>()
-        for (index in 0L until length) {
-            declared.add(modifiers.get(ValueLayout.JAVA_LONG, index * 8L))
-        }
-        if (declared.isEmpty()) return listOf<Long?>(null)
-
-        val ordered = ArrayList<Long>(declared.size + 1)
-        val preferred = preferredModifier
-        if (preferred != null) {
-            declared.remove(preferred)
-            ordered.add(preferred)
-        }
-        val linear = C.DRM_FORMAT_MOD_LINEAR()
-        if (declared.remove(linear)) ordered.add(linear)
-        val invalid = C.DRM_FORMAT_MOD_INVALID()
-        if (declared.remove(invalid)) ordered.add(invalid)
-        val remaining = declared.toMutableList()
-        remaining.sortWith(Comparator { first: Long, second: Long ->
-            java.lang.Long.compareUnsigned(first, second)
-        })
-        ordered.addAll(remaining)
-        return ordered.map { it as Long? }
-    }
-
-    private fun createBuffer(
-        width: Int,
-        height: Int,
-        declaredFormat: MemorySegment,
-        candidate: Long?,
-    ): MemorySegment {
-        if (candidate == null) {
-            return C.wlr_allocator_create_buffer(
-                gpu.backend.allocator,
-                width,
-                height,
-                declaredFormat,
-            )
-        }
-        return singleModifierFormat(width, height, candidate)
-    }
-
-    private fun singleModifierFormat(width: Int, height: Int, modifier: Long): MemorySegment {
-        val arena = Arena.ofConfined()
-        try {
-            val format = arena.allocate(wlr_drm_format.layout())
-            val modifiers = arena.allocate(ValueLayout.JAVA_LONG, 1)
-            modifiers.set(ValueLayout.JAVA_LONG, 0, modifier)
-            wlr_drm_format.format(format, C.DRM_FORMAT_ARGB8888())
-            wlr_drm_format.len(format, 1)
-            wlr_drm_format.capacity(format, 1)
-            wlr_drm_format.modifiers(format, modifiers)
-            return C.wlr_allocator_create_buffer(gpu.backend.allocator, width, height, format)
-        } finally {
-            arena.close()
-        }
-    }
 
     /**
      * Unlocks the client buffers once the copy's GPU read has been fenced.
@@ -677,12 +552,12 @@ internal class SurfaceTextureStore(private val gpu: WlrootsGpuContext) : AutoClo
                 isSlotUseful(slot)
             if (keep) freeSlots.add(slot)
         } finally {
-            if (!keep) destroyCopySlot(slot)
+            if (!keep) slot.close()
             releaseLock(lease)
         }
     }
 
-    private fun isSlotUseful(slot: CopySlot): Boolean {
+    private fun isSlotUseful(slot: WlrootsGpuBuffer): Boolean {
         for (entry in entries.values) {
             val texture = entry.texture ?: continue
             if (texture.width == slot.width && texture.height == slot.height) return true
@@ -690,75 +565,6 @@ internal class SurfaceTextureStore(private val gpu: WlrootsGpuContext) : AutoClo
         return false
     }
 
-    private fun destroyCopySlot(slot: CopySlot) {
-        if (slot.destroyed) return
-        slot.destroyed = true
-        // A lost renderer may already have invalidated its GL objects. Leaving
-        // the buffers to the renderer teardown avoids GL calls without a live
-        // context; the process is already terminating.
-        if (gpu.backend.isRendererLost) return
-        try {
-            withNativeGl {
-                C.wlr_texture_destroy(slot.texture)
-            }
-        } catch (failure: Throwable) {
-            // No valid GL context remains; leave the buffer to renderer
-            // teardown instead of issuing more GL commands without one.
-            gpu.backend.requestStop(failure)
-            return
-        }
-        C.wlr_buffer_drop(slot.buffer)
-    }
-
-    /**
-     * Makes wlroots' EGL context current for native cleanup without touching
-     * the Skia context, which may already have been abandoned by
-     * [WlrootsGpuContext.close]. When called from an active render pass this is
-     * a no-op.
-     */
-    private fun <T> withNativeGl(block: () -> T): T {
-        val display = gpu.display
-        val context = gpu.nativeContext
-        val previousDisplay = C.eglGetCurrentDisplay()
-        val previousContext = C.eglGetCurrentContext()
-        if (previousDisplay.address() == display.address() &&
-            previousContext.address() == context.address()
-        ) {
-            return block()
-        }
-        val previousDraw = if (previousContext.isNullAddress()) {
-            MemorySegment.NULL
-        } else {
-            C.eglGetCurrentSurface(C.EGL_DRAW())
-        }
-        val previousRead = if (previousContext.isNullAddress()) {
-            MemorySegment.NULL
-        } else {
-            C.eglGetCurrentSurface(C.EGL_READ())
-        }
-        gpu.checkEgl(
-            C.eglMakeCurrent(display, MemorySegment.NULL, MemorySegment.NULL, context),
-            "eglMakeCurrent(GPU texture cleanup)",
-        )
-        var primaryFailure: Throwable? = null
-        try {
-            return block()
-        } catch (failure: Throwable) {
-            primaryFailure = failure
-            throw failure
-        } finally {
-            val restoreDisplay = if (previousDisplay.isNullAddress()) display else previousDisplay
-            try {
-                gpu.checkEgl(
-                    C.eglMakeCurrent(restoreDisplay, previousDraw, previousRead, previousContext),
-                    "eglMakeCurrent(GPU cleanup restore)",
-                )
-            } catch (restoreFailure: Throwable) {
-                val primary = primaryFailure
-                if (primary != null) primary.addSuppressed(restoreFailure) else throw restoreFailure
-            }
-        }
-    }
 
     private fun releaseLock(lease: CopyLease) {
         if (lease.locksReleased) return

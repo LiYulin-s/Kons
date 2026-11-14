@@ -31,22 +31,26 @@ private val SettingsPreferences = PreferenceKey(
     default = { SettingsState() },
 )
 
+
+internal interface SettingsPersistence {
+    suspend fun loadSettings(): SettingsState?
+    suspend fun saveSettings(state: SettingsState)
+}
 /**
  * Shell product preferences composed over the same store used by applets and
- * keybindings. The launcher/wallpaper keys retain their existing wire format.
+ * keybindings. Historical launcher/wallpaper keys and their load priority stay stable.
  */
 internal class ShellStateStore(
-    scope: CoroutineScope,
-    json: Json = Json {
-        classDiscriminator = "class"
-        encodeDefaults = true
-        ignoreUnknownKeys = true
-    },
-    file: File = XdgDirs().configHome.resolve("kons/state.preferences_pb").toFile(),
-) {
-    val preferences = PreferenceStore(scope = scope, file = file, json = json)
+    val preferences: PreferenceStore,
+    private val json: Json = settingsJson(),
+) : SettingsPersistence {
+    constructor(
+        scope: CoroutineScope,
+        json: Json = settingsJson(),
+        file: File = XdgDirs().configHome.resolve("kons/state.preferences_pb").toFile(),
+    ) : this(PreferenceStore(scope = scope, file = file, json = json), json)
 
-    suspend fun loadSettings(): SettingsState? {
+    override suspend fun loadSettings(): SettingsState? {
         val base = preferences.loadOrNull(SettingsPreferences)
         val wallpaper = preferences.loadOrNull(Wallpaper.preferencesKey())
         val launcher = preferences.loadOrNull(Launcher.preferencesKey())
@@ -58,13 +62,21 @@ internal class ShellStateStore(
         )
     }
 
-    fun persistSettings(state: SettingsState) {
+    override suspend fun saveSettings(state: SettingsState) {
         val normalized = state.copy(
             launcher = Launcher.normalizePreferences(state.launcher),
             wallpaperKind = Wallpaper.normalizePreferences(state.wallpaperKind),
         )
-        preferences.persist(SettingsPreferences, normalized)
-        preferences.persist(Wallpaper.preferencesKey(), normalized.wallpaperKind)
-        preferences.persist(Launcher.preferencesKey(), normalized.launcher)
+        preferences.writeRaw(mapOf(
+            SettingsPreferences.key to json.encodeToString(SettingsState.serializer(), normalized),
+            Wallpaper.preferencesKey().key to json.encodeToString(Wallpaper.preferencesSerializer, normalized.wallpaperKind),
+            Launcher.preferencesKey().key to json.encodeToString(Launcher.preferencesSerializer, normalized.launcher),
+        ))
     }
+}
+
+private fun settingsJson() = Json {
+    classDiscriminator = "class"
+    encodeDefaults = true
+    ignoreUnknownKeys = true
 }

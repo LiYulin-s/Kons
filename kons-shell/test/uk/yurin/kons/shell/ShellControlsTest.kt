@@ -68,6 +68,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.navigation3.runtime.NavBackStack
 import uk.yurin.kons.shell.appearance.Wallpaper
 import uk.yurin.kons.shell.appearance.WallpaperKind
+import uk.yurin.kons.shell.appearance.WallpaperPreferences
 import uk.yurin.kons.shell.applets.BuiltInApplets
 import uk.yurin.kons.shell.applets.brightness.BrightnessApplet
 import uk.yurin.kons.shell.applets.screenshot.ScreenshotApplet
@@ -284,8 +285,8 @@ class ShellControlsTest {
 
     @Test
     fun wallpaperPresetsAreOneRadioGroupThatNeverClearsSelection() {
-        var kind by mutableStateOf(WallpaperKind.Aurora)
-        var sets = mutableListOf<WallpaperKind>()
+        var kind by mutableStateOf(WallpaperPreferences())
+        var sets = mutableListOf<WallpaperPreferences>()
         val scene = testShellScene(420, 240, shell) {
             MaterialTheme {
                 Box(Modifier.fillMaxSize().padding(12.dp)) {
@@ -308,7 +309,7 @@ class ShellControlsTest {
 
             val ember = requireNotNull(findText(scene.root(), "Ember"))
             scene.click(ember.boundsInRoot.center)
-            assertEquals(WallpaperKind.Ember, kind)
+            assertEquals(WallpaperPreferences(WallpaperKind.Ember), kind)
             val after = findAllByRole(scene.root(), Role.RadioButton)
             val selected = after.filter { it.config.getOrNull(SemanticsProperties.Selected) == true }
             assertEquals(1, selected.size)
@@ -317,8 +318,8 @@ class ShellControlsTest {
             )
 
             scene.click(requireNotNull(findText(scene.root(), "Ember")).boundsInRoot.center)
-            assertEquals(WallpaperKind.Ember, kind, "clicking the selected preset keeps it selected")
-            assertEquals(listOf(WallpaperKind.Ember, WallpaperKind.Ember), sets)
+            assertEquals(WallpaperPreferences(WallpaperKind.Ember), kind, "clicking the selected preset keeps it selected")
+            assertEquals(listOf(WallpaperPreferences(WallpaperKind.Ember), WallpaperPreferences(WallpaperKind.Ember)), sets)
         } finally {
             scene.close()
         }

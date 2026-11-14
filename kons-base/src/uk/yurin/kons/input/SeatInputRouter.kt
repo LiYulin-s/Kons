@@ -41,6 +41,7 @@ import uk.yurin.wlroots.ffm.generated.wlr_cursor
 import uk.yurin.wlroots.ffm.generated.wlr_drag
 import uk.yurin.wlroots.ffm.generated.wlr_drag_icon
 import uk.yurin.wlroots.ffm.generated.wlr_keyboard
+import uk.yurin.wlroots.ffm.generated.wlr_pointer
 import uk.yurin.wlroots.ffm.generated.wlr_pointer_axis_event
 import uk.yurin.wlroots.ffm.generated.wlr_pointer_button_event
 import uk.yurin.wlroots.ffm.generated.wlr_pointer_motion_absolute_event
@@ -55,6 +56,7 @@ import uk.yurin.wlroots.ffm.generated.wlr_touch_down_event
 import uk.yurin.wlroots.ffm.generated.wlr_touch_motion_event
 import uk.yurin.wlroots.ffm.generated.wlr_touch_point
 import uk.yurin.wlroots.ffm.generated.wlr_touch_up_event
+import uk.yurin.wlroots.ffm.generated.wlr_surface
 import uk.yurin.wlroots.ffm.generated.wlr_xdg_surface
 
 /**
@@ -118,6 +120,7 @@ internal class SeatInputRouter(
 
     private val cursorListeners = ArrayList<SignalListener>(10)
     private val seatListeners = ArrayList<SignalListener>(3)
+    private var seatObservation: AutoCloseable? = null
     private val deviceStates = LinkedHashMap<InputDeviceId, DeviceBinding>()
 
     private var pointerDeviceCount = 0
@@ -125,11 +128,19 @@ internal class SeatInputRouter(
 
     private var pointerCapture: PointerCapture? = null
     private val pressedButtons = LinkedHashSet<Int>()
-    private val physicalButtons = LinkedHashSet<Int>()
+    private val physicalButtons = PhysicalInputState()
+    private val physicalTouches = PhysicalInputState()
+    private var pointerSequenceTransitions = 0
     private var interaction: ClientInteraction? = null
 
     private var enteredSurface: NativeSurface? = null
     private var cursorOwnerWindow: NativeWindow? = null
+    private var cursorSurfaceCommit: SignalListener? = null
+    private var cursorSurfaceDestroy: SignalListener? = null
+
+    /** Identity-only cursor ownership for window capture; native cursor textures stay on owner. */
+    internal val captureCursorWindow: uk.yurin.kons.window.WindowId?
+        get() = cursorOwnerWindow?.takeIf { it.isAlive && it.isMapped }?.id
 
     private val touchCaptures = LinkedHashMap<Long, TouchCapture>()
     private val activeTouchPointers = LinkedHashMap<Long, ComposeScenePointer>()
@@ -166,6 +177,8 @@ internal class SeatInputRouter(
         resetDefaultCursor()
         attachCursorListeners()
         attachSeatListeners()
+        seatObservation = seat.observeState(runtime.portalModalInputGate::updateSeat)
+        publishPortalModalInputState()
     }
 
     /** Installs the Compose scene that receives every physical input event. */
@@ -252,8 +265,8 @@ internal class SeatInputRouter(
     }
 
     /**
-     * Claims one pointer/touch change for [window] from Compose Main-pass
-     * coordinates.
+     * Claims one pointer/touch change for [window] during Compose Final-pass
+     * front-to-back native arbitration, after ordinary Compose controls.
      *
      * [positionInWindow] is the change position in the window root layout
      * node's coordinate space (the same space as `PointerInputChange.position`
@@ -451,7 +464,6 @@ internal class SeatInputRouter(
         if (capture != null && capture.surface === surface) {
             pointerCapture = null
             pressedButtons.clear()
-            physicalButtons.clear()
         }
         val activeInteraction = interaction
         if (activeInteraction != null && activeInteraction.surface === surface) {
@@ -474,6 +486,7 @@ internal class SeatInputRouter(
             activeTouchPointers.remove(touch.pointerId)
         }
         cancelTouchPoints(removedTouches)
+        publishPortalModalInputState()
     }
 
     /** Forgets a window whose native role is being destroyed. */
@@ -483,7 +496,6 @@ internal class SeatInputRouter(
         if (capture != null && capture.window === window) {
             pointerCapture = null
             pressedButtons.clear()
-            physicalButtons.clear()
         }
         if (interaction?.window === window) finishInteraction(DragPhase.Cancel)
 
@@ -510,6 +522,7 @@ internal class SeatInputRouter(
             keyboard.forgetClientHeldKeys()
             runtime.invalidate()
         }
+        publishPortalModalInputState()
     }
 
     // ---- device lifecycle ----
@@ -527,6 +540,11 @@ internal class SeatInputRouter(
                 if (!keyboard.attach(handle, keyboardHandle)) return
             }
             InputDeviceType.Pointer -> {
+                val pointer = C.wlr_pointer_from_input_device(handle)
+                for (index in 0L until wlr_pointer.button_count(pointer)) {
+                    physicalButtons.press(handle.address(), wlr_pointer.buttons(pointer, index))
+                }
+                publishPortalModalInputState()
                 C.wlr_cursor_attach_input_device(cursor, handle)
                 pointerDeviceCount++
             }
@@ -546,6 +564,7 @@ internal class SeatInputRouter(
             if (!snapshot.isAlive) removeDevice(device.id)
         }
         updateCapabilities()
+        publishPortalModalInputState()
     }
 
     private fun removeDevice(deviceId: InputDeviceId) {
@@ -558,27 +577,34 @@ internal class SeatInputRouter(
                 keyboard.detach(binding.deviceAddress)
             }
             InputDeviceType.Pointer -> {
-                if (pointerDeviceCount > 0) pointerDeviceCount--
-                // wlr_cursor detaches an input device from its own destroy
-                // listener; the native device may already be gone here, so the
-                // router must not touch its pointer again.
-                if (pointerDeviceCount == 0) {
-                    pointerCapture = null
-                    pressedButtons.clear()
-                    physicalButtons.clear()
-                    pendingHoverClaim = null
-                    clearPointerFocus()
-                    finishInteraction(DragPhase.Cancel)
-                    scene?.cancelPointerInput()
+                pointerSequenceTransitions++
+                try {
+                    val heldButtonsRemoved = physicalButtons.removeDevice(binding.deviceAddress)
+                    if (pointerDeviceCount > 0) pointerDeviceCount--
+                    // wlr_cursor detaches the native device itself. Its pointer
+                    // must not be dereferenced by this death observation.
+                    if (pointerDeviceCount == 0 || (heldButtonsRemoved && !physicalButtons.hasHeldInputs)) {
+                        pointerCapture = null
+                        pressedButtons.clear()
+                        pendingHoverClaim = null
+                        clearPointerFocus()
+                        finishInteraction(DragPhase.Cancel)
+                        scene?.cancelPointerInput()
+                    }
+                } finally {
+                    pointerSequenceTransitions--
+                    publishPortalModalInputState()
                 }
             }
             InputDeviceType.Touch -> {
                 if (touchDeviceCount > 0) touchDeviceCount--
-                if (touchDeviceCount == 0) cancelTouchesForDevice(binding.deviceAddress)
+                cancelTouchesForDevice(binding.deviceAddress)
+                physicalTouches.removeDevice(binding.deviceAddress)
             }
             else -> Unit
         }
         updateCapabilities()
+        publishPortalModalInputState()
     }
 
     private fun updateCapabilities() {
@@ -619,6 +645,7 @@ internal class SeatInputRouter(
     private fun handlePointerMotion(event: MemorySegment) {
         if (closed) return
         C.wlr_cursor_move(cursor, MemorySegment.NULL, wlr_pointer_motion_event.delta_x(event), wlr_pointer_motion_event.delta_y(event))
+        runtime.captureCursorChanged()
         val scenePosition = currentScenePosition()
         handlePointerMove(scenePosition, wlr_pointer_motion_event.time_msec(event), NativePointerEventData(
             timeMillis = wlr_pointer_motion_event.time_msec(event),
@@ -636,6 +663,7 @@ internal class SeatInputRouter(
             wlr_pointer_motion_absolute_event.x(event),
             wlr_pointer_motion_absolute_event.y(event),
         )
+        runtime.captureCursorChanged()
         val scenePosition = currentScenePosition()
         handlePointerMove(scenePosition, time, NativePointerEventData(
             timeMillis = time,
@@ -648,8 +676,20 @@ internal class SeatInputRouter(
         val time = wlr_pointer_button_event.time_msec(event)
         val button = wlr_pointer_button_event.button(event)
         val pressed = wlr_pointer_button_event.state(event) == C.WL_POINTER_BUTTON_STATE_PRESSED()
-        val scenePosition = currentScenePosition()
-        if (pressed) physicalButtons.add(button) else physicalButtons.remove(button)
+        // wlr_pointer embeds its input-device base as its first field.
+        val device = wlr_pointer_button_event.pointer(event).address()
+        pointerSequenceTransitions++
+        if (pressed) physicalButtons.press(device, button) else physicalButtons.release(device, button)
+        publishPortalModalInputState()
+        try {
+            dispatchPointerButton(time, button, pressed, currentScenePosition())
+        } finally {
+            pointerSequenceTransitions--
+            publishPortalModalInputState()
+        }
+    }
+
+    private fun dispatchPointerButton(time: Int, button: Int, pressed: Boolean, scenePosition: Offset) {
         updateDragIconPosition(scenePosition)
 
         val buttonIndex = composeButtonIndex(button)
@@ -819,6 +859,7 @@ internal class SeatInputRouter(
         if (pointerCapture != null && reservedNow) {
             pointerCapture = null
             pressedButtons.clear()
+            publishPortalModalInputState()
         }
         val capture = pointerCapture
         if (capture != null) {
@@ -826,6 +867,7 @@ internal class SeatInputRouter(
                 pointerCapture = null
                 pressedButtons.clear()
                 clearPointerFocus()
+                publishPortalModalInputState()
             } else {
                 val local = surfaceLocal(scenePosition, capture.surface) ?: capture.local
                 capture.local = local
@@ -921,12 +963,14 @@ internal class SeatInputRouter(
             wlr_touch_down_event.y(event),
         )
         val pointerId = touchPointerId(touchDevice, touchId)
+        physicalTouches.press(touchDevice.address(), touchId)
         activeTouchPointers[pointerId] = ComposeScenePointer(
             id = PointerId(pointerId),
             position = scenePosition,
             pressed = true,
             type = PointerType.Touch,
         )
+        publishPortalModalInputState()
 
         beginDispatch()
         val currentScene = prepareScene()
@@ -999,6 +1043,7 @@ internal class SeatInputRouter(
             if (!isPointerSurfaceUsable(capture.surface)) {
                 touchCaptures.remove(pointerId)
                 activeTouchPointers.remove(pointerId)
+                publishPortalModalInputState()
                 return
             }
             val local = resolveTouchDragTarget(scenePosition, time, touchId, capture)
@@ -1075,6 +1120,15 @@ internal class SeatInputRouter(
         val touchDevice = wlr_touch_up_event.touch(event)
         val touchId = wlr_touch_up_event.touch_id(event)
         val time = wlr_touch_up_event.time_msec(event)
+        try {
+            dispatchTouchUp(touchDevice, touchId, time)
+        } finally {
+            physicalTouches.release(touchDevice.address(), touchId)
+            publishPortalModalInputState()
+        }
+    }
+
+    private fun dispatchTouchUp(touchDevice: MemorySegment, touchId: Int, time: Int) {
         val pointerId = touchPointerId(touchDevice, touchId)
         val capture = touchCaptures.remove(pointerId)
         val pointer = activeTouchPointers.remove(pointerId)
@@ -1110,6 +1164,15 @@ internal class SeatInputRouter(
         if (closed) return
         val touchDevice = wlr_touch_cancel_event.touch(event)
         val touchId = wlr_touch_cancel_event.touch_id(event)
+        try {
+            dispatchTouchCancel(touchDevice, touchId)
+        } finally {
+            physicalTouches.release(touchDevice.address(), touchId)
+            publishPortalModalInputState()
+        }
+    }
+
+    private fun dispatchTouchCancel(touchDevice: MemorySegment, touchId: Int) {
         val pointerId = touchPointerId(touchDevice, touchId)
         activeTouchPointers.remove(pointerId)
         val capture = touchCaptures.remove(pointerId)
@@ -1130,6 +1193,11 @@ internal class SeatInputRouter(
     }
 
     private fun cancelTouchesForDevice(device: Long) {
+        val ordinal = touchDeviceOrdinals.remove(device)
+        if (ordinal != null) {
+            activeTouchPointers.keys.removeAll { (it - TOUCH_POINTER_BASE) ushr 32 == ordinal }
+            pendingTouchClaims.keys.removeAll { (it - TOUCH_POINTER_BASE) ushr 32 == ordinal }
+        }
         val removed = touchCaptures.values.filter { it.device.address() == device }
         if (removed.isEmpty()) {
             if (seat.isAlive) seat.refreshTouches()
@@ -1220,16 +1288,25 @@ internal class SeatInputRouter(
         if (!C.wlr_seat_client_validate_event_serial(focusedClient, serial)) return
 
         val surface = wlr_seat_pointer_request_set_cursor_event.surface(event)
-        if (surface.isNullAddress()) {
-            resetDefaultCursor()
-            return
-        }
+        clearCursorSurfaceObservation()
         C.wlr_cursor_set_surface(
             cursor,
             surface,
             wlr_seat_pointer_request_set_cursor_event.hotspot_x(event),
             wlr_seat_pointer_request_set_cursor_event.hotspot_y(event),
         )
+        if (!surface.isNullAddress()) {
+            val events = wlr_surface.events(surface)
+            cursorSurfaceCommit = listener(wlr_surface.events.commit(events)) {
+                runtime.captureCursorChanged()
+            }
+            cursorSurfaceDestroy = listener(wlr_surface.events.destroy(events)) {
+                clearCursorSurfaceObservation()
+                runtime.captureCursorChanged()
+            }
+        }
+        // wl_pointer.set_cursor(NULL) means hidden, not a request for the default theme cursor.
+        runtime.captureCursorChanged()
     }
 
     private fun handleRequestSetSelection(event: MemorySegment) {
@@ -1265,10 +1342,12 @@ internal class SeatInputRouter(
         if (closed || dragPtr.isNullAddress()) return
         clearDrag()
         drag = dragPtr
+        publishPortalModalInputState()
         // wlr_seat_start_pointer_drag() clears wlroots pointer focus. Mirror
         // that locally so the first drop-target motion still sends an enter.
         enteredSurface = null
         cursorOwnerWindow = null
+        runtime.captureCursorChanged()
         dragDestroyListener = listener(wlr_drag.events.destroy(wlr_drag.events(drag))) {
             clearDrag()
             onDragIconChanged?.invoke()
@@ -1284,6 +1363,7 @@ internal class SeatInputRouter(
         // next motion instead of trusting a stale local surface identity.
         enteredSurface = null
         cursorOwnerWindow = null
+        publishPortalModalInputState()
     }
 
     private fun updateDragIconPosition(scenePosition: Offset) {
@@ -1404,6 +1484,20 @@ internal class SeatInputRouter(
 
     internal fun isSeatReserved(): Boolean = seatGrabActive()
 
+    private fun publishPortalModalInputState() {
+        if (closed) return
+        runtime.portalModalInputGate.updateRouter(
+            // Re-entrant native grab/drag-end observers must not expose a
+            // modal between removing a button and dispatching its release.
+            physicalButtonsHeld = physicalButtons.hasHeldInputs || pointerSequenceTransitions != 0,
+            pointerCaptured = pointerCapture != null,
+            physicalTouchesHeld = physicalTouches.hasHeldInputs,
+            touchCaptured = touchCaptures.isNotEmpty(),
+            touchPointersActive = activeTouchPointers.isNotEmpty(),
+            dragActive = !drag.isNullAddress(),
+        )
+    }
+
     private fun listener(signal: MemorySegment, handler: (MemorySegment) -> Unit): SignalListener =
         SignalListener.attach(signal, { backend.requestStop(it) }, backend.dispatcher::defer, handler)
 
@@ -1411,6 +1505,9 @@ internal class SeatInputRouter(
         if (closed) return
         backend.assertThread()
         closed = true
+        runtime.portalModalInputGate.close()
+        seatObservation?.close()
+        seatObservation = null
         interaction?.let { active ->
             when (val edge = active.edge) {
                 null -> active.window.request(WindowRequest.Move(DragPhase.Cancel, Offset.Zero))
@@ -1421,11 +1518,14 @@ internal class SeatInputRouter(
         pointerCapture = null
         pressedButtons.clear()
         physicalButtons.clear()
+        physicalTouches.clear()
+        touchDeviceOrdinals.clear()
         touchCaptures.clear()
         activeTouchPointers.clear()
         pendingHoverClaim = null
         pendingTouchClaims.clear()
 
+        clearCursorSurfaceObservation()
         cursorListeners.forEach { it.close() }
         cursorListeners.clear()
         seatListeners.forEach { it.close() }
@@ -1457,32 +1557,25 @@ internal class SeatInputRouter(
     }
 
     private fun resetDefaultCursor() {
+        clearCursorSurfaceObservation()
         C.wlr_cursor_set_xcursor(cursor, xcursorManager, defaultCursorName)
+        runtime.captureCursorChanged()
     }
 
-    private fun composeButtons(): PointerButtons {
-        var primary = false
-        var secondary = false
-        var tertiary = false
-        var back = false
-        var forward = false
-        for (button in physicalButtons) {
-            when (button) {
-                BTN_LEFT -> primary = true
-                BTN_RIGHT -> secondary = true
-                BTN_MIDDLE -> tertiary = true
-                BTN_SIDE, BTN_BACK -> back = true
-                BTN_FORWARD, BTN_EXTRA -> forward = true
-            }
-        }
-        return PointerButtons(
-            isPrimaryPressed = primary,
-            isSecondaryPressed = secondary,
-            isTertiaryPressed = tertiary,
-            isBackPressed = back,
-            isForwardPressed = forward,
-        )
+    private fun clearCursorSurfaceObservation() {
+        cursorSurfaceCommit?.close()
+        cursorSurfaceCommit = null
+        cursorSurfaceDestroy?.close()
+        cursorSurfaceDestroy = null
     }
+
+    private fun composeButtons(): PointerButtons = PointerButtons(
+        isPrimaryPressed = physicalButtons.contains(BTN_LEFT),
+        isSecondaryPressed = physicalButtons.contains(BTN_RIGHT),
+        isTertiaryPressed = physicalButtons.contains(BTN_MIDDLE),
+        isBackPressed = physicalButtons.contains(BTN_SIDE) || physicalButtons.contains(BTN_BACK),
+        isForwardPressed = physicalButtons.contains(BTN_FORWARD) || physicalButtons.contains(BTN_EXTRA),
+    )
 
     private fun composeButtonIndex(button: Int): Int? = when (button) {
         BTN_LEFT -> 0

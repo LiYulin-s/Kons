@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kons portal media verification</title>
+<style>
+  body { color: #eee; background: #202127; font: 16px system-ui, sans-serif; margin: 24px; }
+  button { font: inherit; padding: 10px 18px; margin-right: 8px; }
+  #native-surface-marker { display: flex; width: 54px; height: 10px; margin-bottom: 8px; }
+  #native-surface-marker span { flex: 1; }
+  #state { font-weight: 700; }
+  video { display: block; width: min(100%, 960px); max-height: 60vh; background: #08090b; margin: 16px 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="native-surface-marker" aria-label="Native browser surface identity">
+  <span style="background:#31c1e7"></span><span style="background:#c94bb1"></span><span style="background:#e6b94f"></span>
+</div>
+<h1>ScreenCast portal: genuine browser capture</h1>
+<p id="instructions">Click Share, then choose a source or Cancel in the system chooser. This page does not grant permission or replace the chooser.</p>
+<button id="start" type="button">Share screen or window</button>
+<button id="stop" type="button" disabled>Stop sharing</button>
+<p>State: <output id="state" aria-live="polite">idle</output></p>
+<video id="video" autoplay muted playsinline></video>
+<pre id="evidence" aria-label="Observed media evidence"></pre>
+<script>
+"use strict";
+(() => {
+  const start = document.querySelector("#start");
+  const stop = document.querySelector("#stop");
+  const video = document.querySelector("#video");
+  const state = document.querySelector("#state");
+  const evidenceView = document.querySelector("#evidence");
+  const facts = [];
+  let stream = null;
+  let track = null;
+  let requestPending = false;
+  let callback = null;
+  let generation = 0;
+  let actualFrames = 0;
+  let previousMediaTime = null;
+  let latestFrame = null;
+  let lastError = null;
+  let currentState = "idle";
+  let droppedFacts = 0;
+
+  function settings() {
+    return track ? { ...track.getSettings() } : null;
+  }
+
+  function snapshot() {
+    const quality = typeof video.getVideoPlaybackQuality === "function" ? video.getVideoPlaybackQuality() : null;
+    return {
+      state: currentState,
+      secureContext: window.isSecureContext,
+      getDisplayMediaAvailable: !!navigator.mediaDevices?.getDisplayMedia,
+      documentFocused: document.hasFocus(),
+      visibilityState: document.visibilityState,
+      viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
+      screen: { width: screen.width, height: screen.height, availWidth: screen.availWidth, availHeight: screen.availHeight },
+      requestPending,
+      generation,
+      actualFrames,
+      droppedFacts,
+      track: track ? { id: track.id, label: track.label, kind: track.kind, readyState: track.readyState,
+        muted: track.muted, enabled: track.enabled, settings: settings() } : null,
+      video: { width: video.videoWidth, height: video.videoHeight, currentTime: video.currentTime,
+        readyState: video.readyState, paused: video.paused,
+        totalVideoFrames: quality?.totalVideoFrames ?? null, droppedVideoFrames: quality?.droppedVideoFrames ?? null },
+      latestFrame,
+      error: lastError,
+      facts: facts.map(fact => ({ ...fact }))
+    };
+  }
+
+  function record(event, details = {}) {
+    const fact = { event, generation, performanceTimeMs: performance.now(), wallTimeMs: Date.now(), ...details };
+    facts.push(fact);
+    if (facts.length > 4096) {
+      facts.shift();
+      droppedFacts++;
+    }
+    // Consumers can observe actual browser events, not a fixture-generated success flag.
+    window.dispatchEvent(new CustomEvent("portal-media-evidence", { detail: fact }));
+    return fact;
+  }
+
+  function render() {
+    state.value = currentState;
+    state.textContent = currentState;
+    evidenceView.textContent = JSON.stringify({ state: currentState, secureContext: window.isSecureContext,
+      generation, actualFrames, settings: settings(), latestFrame, error: lastError,
+      lastEvent: facts.at(-1) }, null, 2);
+  }
+
+  function setState(value, details = {}) {
+    currentState = value;
+    record(value, details);
+    start.disabled = requestPending || !!stream;
+    stop.disabled = !stream;
+    render();
+  }
+
+  function cancelFrameCallback() {
+    if (callback !== null && typeof video.cancelVideoFrameCallback === "function") {
+      video.cancelVideoFrameCallback(callback);
+    }
+    callback = null;
+  }
+
+  function finish(reason, stopTracks) {
+    if (!stream) return;
+    const oldStream = stream;
+    const oldTrack = track;
+    const finalSettings = settings();
+    cancelFrameCallback();
+    stream = null;
+    track = null;
+    if (stopTracks) oldStream.getTracks().forEach(item => item.stop());
+    video.srcObject = null;
+    setState(reason, { trackId: oldTrack?.id, finalSettings, actualFrames, latestFrame });
+  }
+
+  function queueVideoFrame() {
+    const observedGeneration = generation;
+    callback = video.requestVideoFrameCallback((now, metadata) => onVideoFrame(now, metadata, observedGeneration));
+  }
+
+  function onVideoFrame(now, metadata, observedGeneration) {
+    if (!stream || observedGeneration !== generation) return;
+    callback = null;
+    actualFrames++;
+    const progressing = previousMediaTime === null || metadata.mediaTime > previousMediaTime;
+    latestFrame = record("video-frame", {
+      callbackTimeMs: now,
+      mediaTimeSeconds: metadata.mediaTime,
+      expectedDisplayTimeMs: metadata.expectedDisplayTime,
+      presentationTimeMs: metadata.presentationTime,
+      presentedFrames: metadata.presentedFrames,
+      width: metadata.width,
+      height: metadata.height,
+      videoWidth: video.videoWidth,
+      videoHeight: video.videoHeight,
+      progressing,
+      actualFrames
+    });
+    previousMediaTime = metadata.mediaTime;
+    render();
+    queueVideoFrame();
+  }
+
+  video.addEventListener("resize", () => {
+    record("video-resize", { width: video.videoWidth, height: video.videoHeight, settings: settings() });
+    render();
+  });
+  video.addEventListener("loadedmetadata", () => {
+    record("loadedmetadata", { width: video.videoWidth, height: video.videoHeight, settings: settings() });
+    render();
+  });
+  video.addEventListener("error", () => {
+    lastError = { name: "MediaError", code: video.error?.code, message: video.error?.message };
+    record("video-error", { error: lastError });
+    render();
+  });
+
+  start.addEventListener("click", async event => {
+    if (requestPending || stream) return;
+    generation++;
+    actualFrames = 0;
+    previousMediaTime = null;
+    latestFrame = null;
+    lastError = null;
+    requestPending = true;
+    setState("requesting", { userActivation: navigator.userActivation?.isActive ?? null,
+      trustedInput: event.isTrusted, documentFocused: document.hasFocus(),
+      clientX: event.clientX, clientY: event.clientY });
+    try {
+      // The user gesture above and the browser's real portal path are required.
+      // No fake-device, auto-selection, permission override or hidden audio source.
+      const selected = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      stream = selected;
+      const videos = stream.getVideoTracks();
+      const audios = stream.getAudioTracks();
+      if (videos.length !== 1 || audios.length !== 0) {
+        selected.getTracks().forEach(item => item.stop());
+        stream = null;
+        throw new Error("Expected exactly one real video track and no audio tracks");
+      }
+      track = videos[0];
+      track.addEventListener("ended", () => { if (stream === selected) finish("ended", true); }, { once: true });
+      track.addEventListener("mute", () => {
+        if (stream === selected) { record("track-muted", { settings: settings() }); render(); }
+      });
+      track.addEventListener("unmute", () => {
+        if (stream === selected) { record("track-unmuted", { settings: settings() }); render(); }
+      });
+      requestPending = false;
+      video.srcObject = stream;
+      setState("sharing", { trackId: track.id, label: track.label, settings: settings() });
+      if (typeof video.requestVideoFrameCallback === "function") {
+        queueVideoFrame();
+      } else {
+        record("frame-callback-unavailable");
+      }
+      await video.play();
+      if (stream !== selected) return;
+      record("playing", { width: video.videoWidth, height: video.videoHeight, settings: settings() });
+      render();
+    } catch (error) {
+      if (!stream && currentState !== "requesting") return;
+      requestPending = false;
+      lastError = { name: error.name, message: error.message, constraint: error.constraint ?? null };
+      if (stream) finish("playback-error", true);
+      // Browsers do not distinguish picker cancellation from permission denial.
+      setState(error.name === "NotAllowedError" || error.name === "AbortError" ? "cancelled-or-denied" : "error",
+        { error: lastError });
+    }
+  });
+
+  stop.addEventListener("click", () => finish("stopped", true));
+  for (const event of ["focus", "blur"]) window.addEventListener(event, () => {
+    record(`window-${event}`, { documentFocused: document.hasFocus(), visibilityState: document.visibilityState });
+  });
+  document.addEventListener("visibilitychange", () => {
+    record("visibility-change", { documentFocused: document.hasFocus(), visibilityState: document.visibilityState });
+  });
+  window.addEventListener("pagehide", () => finish("page-hidden", true));
+  Object.defineProperty(window, "portalMediaFixture", { value: Object.freeze({
+    snapshot,
+    stop: () => finish("stopped", true)
+  }), writable: false, configurable: false });
+  record("ready", { secureContext: window.isSecureContext,
+    getDisplayMediaAvailable: !!navigator.mediaDevices?.getDisplayMedia });
+  render();
+})();
+</script>
+</body>
+</html>

@@ -5,19 +5,15 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.monkopedia.sdbus.Variant
-import com.monkopedia.sdbus.containsValueOfType
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.freedesktop.dbus.types.UInt32
+import org.freedesktop.dbus.types.Variant
 
-/**
- * Live state owner for freedesktop notifications.
- *
- * Manages notification ID allocation, replacement, hint parsing, popup expiration timers, Do Not
- * Disturb filtering, and D-Bus signal callbacks (`NotificationClosed`, `ActionInvoked`).
- */
+/** Shared notification history, popup policy and revision-aware user interactions. */
 @Stable
 class NotificationHost(
     private val scope: CoroutineScope,
@@ -26,7 +22,11 @@ class NotificationHost(
 ) {
     private val lock = Any()
     private var nextId: UInt = 1u
+    private var nextGeneration = 1L
     private val expirationJobs = HashMap<UInt, Job>()
+    private class Subscription(val listener: (NotificationEvent) -> Unit)
+    @Volatile
+    private var listeners: List<Subscription> = emptyList()
 
     var notifications: List<NotificationItem> by mutableStateOf(emptyList())
         private set
@@ -40,19 +40,28 @@ class NotificationHost(
 
     val unreadCount: Int by derivedStateOf { notifications.count { !it.read } }
 
-    var onSignalClosed: (id: UInt, reason: UInt) -> Unit = { _, _ -> }
-    var onSignalAction: (id: UInt, actionKey: String) -> Unit = { _, _ -> }
+    /** Registration changes the immutable listener snapshot, never notification delivery. */
+    fun subscribe(listener: (NotificationEvent) -> Unit): AutoCloseable {
+        val subscription = Subscription(listener)
+        synchronized(lock) { listeners = listeners + subscription }
+        return AutoCloseable { synchronized(lock) { listeners = listeners - subscription } }
+    }
+
+    private fun publish(event: NotificationEvent) {
+        for (subscription in listeners) runCatching { subscription.listener(event) }
+    }
 
     fun setDoNotDisturb(enabled: Boolean) {
-        synchronized(lock) {
+        val discarded = synchronized(lock) {
             _doNotDisturb = enabled
             if (enabled) {
-                val criticalOnly = activePopups.filter { it.urgency == NotificationUrgency.Critical }
-                val removedIds = activePopups.map { it.id }.toSet() - criticalOnly.map { it.id }.toSet()
-                removedIds.forEach { expirationJobs.remove(it)?.cancel() }
-                activePopups = criticalOnly
-            }
+                val hidden = activePopups.filter { it.urgency != NotificationUrgency.Critical }
+                hidden.forEach { expirationJobs.remove(it.id)?.cancel() }
+                activePopups = activePopups.filter { it.urgency == NotificationUrgency.Critical }
+                hidden.filter { item -> notifications.none { it.generation == item.generation } }
+            } else emptyList()
         }
+        discarded.forEach { publish(NotificationEvent.Discarded(it, NotificationDiscardCause.Evicted)) }
     }
 
     fun notify(
@@ -62,17 +71,17 @@ class NotificationHost(
         summary: String,
         body: String,
         actions: List<String>,
-        hints: Map<String, Variant> = emptyMap(),
+        hints: Map<String, Variant<*>> = emptyMap(),
         expireTimeout: Int = -1,
+        showPopup: Boolean = true,
+        iconImage: ImageBitmap? = null,
+        origin: NotificationOrigin = NotificationOrigin.Desktop,
     ): UInt {
         val parsedActions = buildList {
             var index = 0
             while (index + 1 < actions.size) {
                 val key = actions[index]
-                val label = actions[index + 1]
-                if (key.isNotBlank()) {
-                    add(NotificationAction(key, label))
-                }
+                if (key.isNotBlank()) add(NotificationAction(key, actions[index + 1]))
                 index += 2
             }
         }
@@ -81,21 +90,18 @@ class NotificationHost(
         val desktopEntry = parseStringHint(hints["desktop-entry"]) ?: parseStringHint(hints["desktop_entry"])
         val transient = parseBooleanHint(hints["transient"]) ?: false
         val resident = parseBooleanHint(hints["resident"]) ?: false
-
-        val id: UInt
-        val item: NotificationItem
-        val showPopup: Boolean
-        synchronized(lock) {
-            id = if (replacesId != 0u) {
+        val discarded = ArrayList<NotificationEvent.Discarded>()
+        val id = synchronized(lock) {
+            val before = allItems()
+            val previous = before.firstOrNull { it.id == replacesId }
+            val id = if (replacesId != 0u && (previous == null || previous.origin == origin)) {
                 if (replacesId >= nextId) nextId = replacesId + 1u
                 replacesId
             } else {
-                val allocated = nextId
-                nextId += 1u
-                allocated
+                allocateId()
             }
             expirationJobs.remove(id)?.cancel()
-            item = NotificationItem(
+            val item = NotificationItem(
                 id = id,
                 appName = appName.ifBlank { desktopEntry ?: "System" },
                 appIcon = appIcon,
@@ -109,7 +115,9 @@ class NotificationHost(
                 resident = resident,
                 expireTimeoutMs = expireTimeout,
                 timestampMillis = clock(),
-                read = false,
+                iconImage = iconImage,
+                origin = origin,
+                generation = nextGeneration++,
             )
             val existingIndex = notifications.indexOfFirst { it.id == id }
             notifications = if (existingIndex >= 0) {
@@ -117,20 +125,48 @@ class NotificationHost(
             } else {
                 (listOf(item) + notifications).take(MaxNotificationHistory)
             }
-            showPopup = !doNotDisturb || urgency == NotificationUrgency.Critical
-            if (showPopup) {
-                val popupFiltered = activePopups.filterNot { it.id == id }
-                activePopups = (listOf(item) + popupFiltered).take(MaxVisibleNotificationPopups)
-            }
-            val effectiveTimeoutMs = resolveTimeoutMs(expireTimeout, urgency)
-            if (showPopup && effectiveTimeoutMs > 0L) {
-                expirationJobs[id] = scope.launch {
-                    delay(effectiveTimeoutMs)
-                    onPopupExpired(id)
+            activePopups = activePopups.filterNot { it.id == id }
+            val displayPopup = showPopup && (!doNotDisturb || urgency == NotificationUrgency.Critical)
+            if (displayPopup) activePopups = (listOf(item) + activePopups).take(MaxVisibleNotificationPopups)
+            val after = allItems()
+            for (old in before) {
+                if (old.id == id) {
+                    discarded += NotificationEvent.Discarded(old, NotificationDiscardCause.Replaced)
+                } else if (after.none { it.generation == old.generation }) {
+                    expirationJobs.remove(old.id)?.cancel()
+                    discarded += NotificationEvent.Discarded(old, NotificationDiscardCause.Evicted)
                 }
             }
+            val effectiveTimeoutMs = resolveTimeoutMs(expireTimeout, urgency)
+            if (displayPopup && effectiveTimeoutMs > 0L) {
+                expirationJobs[id] = scope.launch {
+                    delay(effectiveTimeoutMs)
+                    onPopupExpired(id, item.generation)
+                }
+            }
+            id
         }
+        discarded.forEach(::publish)
         return id
+    }
+
+    private fun allItems(): List<NotificationItem> {
+        var combined: MutableList<NotificationItem>? = null
+        for (popup in activePopups) {
+            if (notifications.none { it.generation == popup.generation }) {
+                val items = combined ?: notifications.toMutableList().also { combined = it }
+                items += popup
+            }
+        }
+        return combined ?: notifications
+    }
+
+    private fun find(id: UInt): NotificationItem? =
+        notifications.firstOrNull { it.id == id } ?: activePopups.firstOrNull { it.id == id }
+
+    private fun allocateId(): UInt {
+        while (nextId == 0u || find(nextId) != null) nextId += 1u
+        return nextId.also { nextId += 1u }
     }
 
     private fun resolveTimeoutMs(expireTimeout: Int, urgency: NotificationUrgency): Long = when {
@@ -140,143 +176,145 @@ class NotificationHost(
         else -> expireTimeout.toLong()
     }
 
-    private fun onPopupExpired(id: UInt) {
-        var closedSignal: Pair<UInt, UInt>? = null
-        synchronized(lock) {
+    private fun onPopupExpired(id: UInt, generation: Long) {
+        val event: NotificationEvent? = synchronized(lock) {
+            val current = find(id)?.takeIf { it.generation == generation } ?: return@synchronized null
             expirationJobs.remove(id)
-            val current = notifications.firstOrNull { it.id == id }
             activePopups = activePopups.filterNot { it.id == id }
-            if (current != null && current.transient) {
-                notifications = notifications.filterNot { it.id == id }
-                closedSignal = id to NotificationCloseReason.Expired.code
+            when {
+                current.transient -> {
+                    notifications = notifications.filterNot { it.id == id }
+                    NotificationEvent.Closed(current, NotificationCloseReason.Expired)
+                }
+                notifications.none { it.generation == generation } ->
+                    NotificationEvent.Discarded(current, NotificationDiscardCause.Evicted)
+                else -> null
             }
         }
-        closedSignal?.let { (closedId, code) ->
-            runCatching { onSignalClosed(closedId, code) }
-        }
+        event?.let(::publish)
     }
 
-    /** Dismisses only the floating toast while keeping non-transient items in the notification center. */
-    fun dismissPopup(id: UInt) {
-        var closedSignal: Pair<UInt, UInt>? = null
-        synchronized(lock) {
+    /** Dismisses only the toast, retaining non-transient notification history. */
+    fun dismissPopup(id: UInt) = dismissPopupRevision(id, null)
+
+    fun dismissPopup(item: NotificationItem) = dismissPopupRevision(item.id, item.generation)
+
+    private fun dismissPopupRevision(id: UInt, generation: Long?) {
+        val event: NotificationEvent? = synchronized(lock) {
+            val current = find(id)?.takeIf { generation == null || it.generation == generation }
+                ?: return@synchronized null
             expirationJobs.remove(id)?.cancel()
             activePopups = activePopups.filterNot { it.id == id }
-            val current = notifications.firstOrNull { it.id == id }
-            if (current != null && current.transient) {
-                notifications = notifications.filterNot { it.id == id }
-                closedSignal = id to NotificationCloseReason.Dismissed.code
+            when {
+                current.transient -> {
+                    notifications = notifications.filterNot { it.id == id }
+                    NotificationEvent.Closed(current, NotificationCloseReason.Dismissed)
+                }
+                notifications.none { it.generation == current.generation } ->
+                    NotificationEvent.Discarded(current, NotificationDiscardCause.Evicted)
+                else -> null
             }
         }
-        closedSignal?.let { (closedId, code) ->
-            runCatching { onSignalClosed(closedId, code) }
-        }
+        event?.let(::publish)
     }
 
-    /** Removes a notification from both popups and history and emits `NotificationClosed`. */
     fun dismissNotification(
         id: UInt,
         reason: NotificationCloseReason = NotificationCloseReason.Dismissed,
-    ): Boolean {
-        val removed: Boolean
-        synchronized(lock) {
+    ): Boolean = dismissRevision(id, null, reason)
+
+    fun dismissNotification(
+        item: NotificationItem,
+        reason: NotificationCloseReason = NotificationCloseReason.Dismissed,
+    ): Boolean = dismissRevision(item.id, item.generation, reason)
+
+    private fun dismissRevision(id: UInt, generation: Long?, reason: NotificationCloseReason): Boolean {
+        val removed = synchronized(lock) {
+            val current = find(id)?.takeIf { generation == null || it.generation == generation }
+                ?: return@synchronized null
             expirationJobs.remove(id)?.cancel()
-            val wasInHistory = notifications.any { it.id == id }
-            val wasInPopups = activePopups.any { it.id == id }
-            removed = wasInHistory || wasInPopups
-            if (removed) {
-                notifications = notifications.filterNot { it.id == id }
-                activePopups = activePopups.filterNot { it.id == id }
-            }
-        }
-        if (removed) {
-            runCatching { onSignalClosed(id, reason.code) }
-        }
-        return removed
+            notifications = notifications.filterNot { it.id == id }
+            activePopups = activePopups.filterNot { it.id == id }
+            current
+        } ?: return false
+        publish(NotificationEvent.Closed(removed, reason))
+        return true
     }
 
-    /** Called by `org.freedesktop.Notifications.CloseNotification`. */
+    /** Legacy clients cannot close notifications owned by the portal. */
     fun closeFromDbus(id: UInt) {
-        dismissNotification(id, NotificationCloseReason.ClosedByCall)
+        val generation = synchronized(lock) { find(id)?.takeIf { it.origin == NotificationOrigin.Desktop }?.generation }
+            ?: return
+        dismissRevision(id, generation, NotificationCloseReason.ClosedByCall)
     }
 
-    /** Emits `ActionInvoked(id, actionKey)` and dismisses non-resident notifications. */
+    /** Legacy/SDK numeric-ID interactions do not confer access to a portal revision. */
     fun invokeAction(id: UInt, actionKey: String) {
-        var item: NotificationItem? = null
-        synchronized(lock) {
-            item = notifications.firstOrNull { it.id == id } ?: activePopups.firstOrNull { it.id == id }
-            if (item != null) {
-                expirationJobs.remove(id)?.cancel()
-                activePopups = activePopups.filterNot { it.id == id }
-                notifications = notifications.map {
-                    if (it.id == id) it.copy(read = true) else it
-                }
-            }
-        }
-        val target = item ?: return
-        runCatching { onSignalAction(id, actionKey) }
+        val item = synchronized(lock) { find(id)?.takeIf { it.origin == NotificationOrigin.Desktop } } ?: return
+        invokeAction(item, actionKey)
+    }
+
+    /** UI captures the actual revision, including for the reused `default` action key. */
+    fun invokeAction(item: NotificationItem, actionKey: String) {
+        var popupOnly = false
+        val target = synchronized(lock) {
+            val current = find(item.id)?.takeIf { it.generation == item.generation && it.origin == item.origin }
+                ?: return@synchronized null
+            if (current.actions.none { it.key == actionKey }) return@synchronized null
+            expirationJobs.remove(item.id)?.cancel()
+            activePopups = activePopups.filterNot { it.id == item.id }
+            popupOnly = notifications.none { it.generation == current.generation }
+            notifications = notifications.map { if (it.id == item.id) it.copy(read = true) else it }
+            current
+        } ?: return
+        publish(NotificationEvent.ActionInvoked(target, actionKey))
         if (!target.resident) {
-            dismissNotification(id, NotificationCloseReason.Dismissed)
+            if (popupOnly) publish(NotificationEvent.Closed(target, NotificationCloseReason.Dismissed))
+            else dismissRevision(target.id, target.generation, NotificationCloseReason.Dismissed)
+        } else if (popupOnly) {
+            publish(NotificationEvent.Discarded(target, NotificationDiscardCause.Evicted))
         }
     }
 
     fun clearAll() {
-        val ids: List<UInt>
-        synchronized(lock) {
-            ids = notifications.map { it.id }
+        val removed = synchronized(lock) {
+            val items = allItems()
             expirationJobs.values.forEach { it.cancel() }
             expirationJobs.clear()
             notifications = emptyList()
             activePopups = emptyList()
+            items
         }
-        ids.forEach { id ->
-            runCatching { onSignalClosed(id, NotificationCloseReason.Dismissed.code) }
-        }
+        removed.forEach { publish(NotificationEvent.Closed(it, NotificationCloseReason.Dismissed)) }
     }
 
     fun markAllRead() {
         synchronized(lock) {
-            if (notifications.any { !it.read }) {
-                notifications = notifications.map { if (it.read) it else it.copy(read = true) }
-            }
+            if (notifications.any { !it.read }) notifications = notifications.map { if (it.read) it else it.copy(read = true) }
         }
     }
 
-    private fun parseUrgency(variant: Variant?): NotificationUrgency {
-        if (variant == null || variant.isEmpty) return NotificationUrgency.Normal
-        val level: Int? = runCatching {
-            when {
-                variant.containsValueOfType<UByte>() -> variant.get<UByte>().toInt()
-                variant.containsValueOfType<Byte>() -> variant.get<Byte>().toInt()
-                variant.containsValueOfType<Int>() -> variant.get<Int>()
-                variant.containsValueOfType<UInt>() -> variant.get<UInt>().toInt()
-                variant.containsValueOfType<Short>() -> variant.get<Short>().toInt()
-                else -> null
-            }
-        }.getOrNull()
+    private fun parseUrgency(variant: Variant<*>?): NotificationUrgency {
+        val level = when (variant?.sig) {
+            "y" -> (variant.value as? Byte)?.toInt()?.and(0xff)?.toLong()
+            "n" -> (variant.value as? Short)?.toLong()
+            "i" -> (variant.value as? Int)?.toLong()
+            "u" -> (variant.value as? UInt32)?.toLong()
+            else -> null
+        }
         return when (level) {
-            0 -> NotificationUrgency.Low
-            2 -> NotificationUrgency.Critical
+            0L -> NotificationUrgency.Low
+            2L -> NotificationUrgency.Critical
             else -> NotificationUrgency.Normal
         }
     }
 
-    private fun parseStringHint(variant: Variant?): String? {
-        if (variant == null || variant.isEmpty) return null
-        return runCatching {
-            if (variant.containsValueOfType<String>()) variant.get<String>().takeIf { it.isNotBlank() } else null
-        }.getOrNull()
-    }
+    private fun parseStringHint(variant: Variant<*>?): String? =
+        if (variant?.sig == "s") (variant.value as? String)?.takeIf { it.isNotBlank() } else null
 
-    private fun parseBooleanHint(variant: Variant?): Boolean? {
-        if (variant == null || variant.isEmpty) return null
-        return runCatching {
-            when {
-                variant.containsValueOfType<Boolean>() -> variant.get<Boolean>()
-                variant.containsValueOfType<UByte>() -> variant.get<UByte>() != 0.toUByte()
-                variant.containsValueOfType<Byte>() -> variant.get<Byte>() != 0.toByte()
-                else -> null
-            }
-        }.getOrNull()
+    private fun parseBooleanHint(variant: Variant<*>?): Boolean? = when (variant?.sig) {
+        "b" -> variant.value as? Boolean
+        "y" -> (variant.value as? Byte)?.let { it != 0.toByte() }
+        else -> null
     }
 }

@@ -9,6 +9,9 @@ import kotlin.io.path.isRegularFile
 import kotlin.io.path.readLines
 import kotlin.io.path.relativeTo
 
+/** Display metadata for an installed application, independent of launcher visibility or Exec. */
+data class DesktopApplicationMetadata(val id: String, val name: String, val icon: String?)
+
 /**
  * Freedesktop Desktop Entry support (spec 1.5): parsing, localization,
  * visibility rules and Exec expansion. Only the `[Desktop Entry]` group is
@@ -151,6 +154,20 @@ object DesktopEntries {
         )
     }
 
+    /** A frontend-nominated handler may be NoDisplay or activate exclusively over D-Bus. */
+    fun toMetadata(
+        id: String,
+        group: Map<String, String>,
+        locales: List<String>,
+        isExecutable: (String) -> Boolean,
+    ): DesktopApplicationMetadata? {
+        if (group["Type"] != "Application" || group["Hidden"] == "true") return null
+        if (group["Exec"]?.let(::unescape).isNullOrBlank() && group["DBusActivatable"] != "true") return null
+        group["TryExec"]?.let(::unescape)?.takeIf { it.isNotBlank() }?.let { if (!isExecutable(it)) return null }
+        val name = localized(group, "Name", locales)?.takeIf { it.isNotBlank() } ?: return null
+        return DesktopApplicationMetadata(id, name, group["Icon"]?.let(::unescape)?.takeIf { it.isNotBlank() })
+    }
+
     /**
      * Splits an Exec value into arguments using the spec's quoting rules:
      * double quotes group, and inside them `\"`, `` \` ``, `\$` and `\\`
@@ -228,9 +245,18 @@ class DesktopAppScanner(
     private val desktops: List<String>,
 ) {
     private val locales = DesktopEntries.localeCandidates(DesktopEntries.messagesLocale(envOf(dirs)))
+    private class Index(val sources: Map<String, Path>) {
+        val metadata = java.util.concurrent.ConcurrentHashMap<String, MetadataResult>()
+    }
+
+    private data class MetadataResult(val value: DesktopApplicationMetadata?)
+
+    @Volatile
+    private var index = Index(emptyMap())
+
 
     fun scan(): List<DesktopApp> {
-        val seen = HashSet<String>()
+        val sources = LinkedHashMap<String, Path>()
         val apps = ArrayList<DesktopApp>()
         for (base in dirs.dataSearchPath) {
             val root = base.resolve("applications")
@@ -242,12 +268,37 @@ class DesktopAppScanner(
             }.getOrDefault(emptyList())
             for (file in files) {
                 val id = file.relativeTo(root).toString().replace('/', '-')
-                if (!seen.add(id)) continue
+                if (sources.putIfAbsent(id, file) != null) continue
                 val group = runCatching { DesktopEntries.parseGroup(file.readLines()) }.getOrNull() ?: continue
                 DesktopEntries.toApp(id, file, group, locales, desktops, ::isExecutable)?.let(apps::add)
             }
         }
+        index = Index(sources)
         return apps.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+
+    /**
+     * Looks up nominated IDs against the last scan's complete precedence index, including tombstones.
+     * Keys preserve the caller's spelling; values carry the actual desktop-file ID. Never reconstruct
+     * a path from hyphens: a literal `vendor-tool.desktop` and `vendor/tool.desktop` are ambiguous.
+     * This performs file IO and belongs on the repository's IO dispatcher.
+     */
+    fun lookupMetadata(ids: List<String>): Map<String, DesktopApplicationMetadata> {
+        val current = index
+        return buildMap {
+            for (requested in ids) {
+                val id = when {
+                    requested in current.sources -> requested
+                    !requested.endsWith(".desktop") && "$requested.desktop" in current.sources -> "$requested.desktop"
+                    else -> continue
+                }
+                val metadata = current.metadata.computeIfAbsent(id) {
+                    val group = runCatching { DesktopEntries.parseGroup(current.sources.getValue(id).readLines()) }.getOrNull()
+                    MetadataResult(group?.let { DesktopEntries.toMetadata(id, it, locales, ::isExecutable) })
+                }.value
+                if (metadata != null) put(requested, metadata)
+            }
+        }
     }
 
     /** TryExec: an absolute executable path or a name found executable on `PATH`. */

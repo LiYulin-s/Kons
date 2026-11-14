@@ -98,6 +98,7 @@ class ApplicationRepositoryTest {
             watchPaths = watchPaths(),
             loadPins = ::loadPins,
             savePins = ::savePins,
+            metadataLookup = real::lookupMetadata,
         )
     }
 
@@ -107,6 +108,72 @@ class ApplicationRepositoryTest {
             if (condition()) return
             check(System.nanoTime() < deadline) { "Timed out waiting for $label" }
             delay(20)
+        }
+    }
+
+    private suspend fun awaitMetadata(repo: ApplicationRepository, id: String, name: String?) {
+        withTimeout(15_000) {
+            while (repo.lookupMetadata(listOf(id))[id]?.name != name) delay(20)
+        }
+    }
+
+    @Test
+    fun targetedMetadataUsesSnapshotForLauncherAppsAndRetainsRequestedKeys() = runBlocking {
+        desktop(dataHome, "visible.desktop", "Name=Visible", "Exec=true", "Icon=visible")
+        desktop(dataHome, "no-display.desktop", "Name=No display", "Exec=true", "NoDisplay=true")
+        desktop(dataHome, "dbus.desktop", "Name=D-Bus only", "DBusActivatable=true")
+        val dirs = xdg()
+        val scanner = DesktopAppScanner(dirs, desktops = listOf("Kons"))
+        val targeted = ConcurrentLinkedQueue<List<String>>()
+        val scope = CoroutineScope(Dispatchers.Default + Job())
+        val repo = ApplicationRepository(
+            parentScope = scope,
+            scanner = scanner::scan,
+            defaultPins = { emptyList() },
+            iconLoaderFactory = { createAppIconLoader(IconThemeResolver(dirs)) },
+            watchPaths = watchPaths(),
+            metadataLookup = { ids -> targeted.add(ids); scanner.lookupMetadata(ids) },
+        )
+        try {
+            val result = repo.lookupMetadata(listOf("visible", "visible.desktop", "no-display", "dbus.desktop", "unknown"))
+            assertEquals(setOf("visible", "visible.desktop", "no-display", "dbus.desktop"), result.keys)
+            assertEquals(DesktopApplicationMetadata("visible.desktop", "Visible", "visible"), result["visible"])
+            assertEquals("No display", result["no-display"]?.name)
+            assertEquals("D-Bus only", result["dbus.desktop"]?.name)
+            assertEquals(listOf(listOf("no-display", "dbus.desktop", "unknown")), targeted.toList())
+            assertEquals(listOf("visible.desktop"), repo.snapshot.apps.map { it.id })
+        } finally {
+            repo.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun directoryRefreshInvalidatesNominatedMetadataIncludingHiddenTombstonesAndNestedIds() = runBlocking {
+        desktop(systemData, "handler.desktop", "Name=System handler", "DBusActivatable=true")
+        desktop(dataHome, "handler.desktop", "Name=Before", "DBusActivatable=true", "NoDisplay=true")
+        val scope = CoroutineScope(Dispatchers.Default + Job())
+        val repo = repository(scope)
+        try {
+            assertEquals("Before", repo.lookupMetadata(listOf("handler"))["handler"]?.name)
+            assertTrue(repo.snapshot.apps.isEmpty(), "targeted metadata must not add an empty-Exec launcher app")
+            assertTrue(repo.lookupMetadata(listOf("new-dir-literal-name")).isEmpty())
+
+            desktop(dataHome, "handler.desktop", "Name=After", "DBusActivatable=true", "NoDisplay=true")
+            awaitMetadata(repo, "handler", "After")
+            desktop(dataHome, "new-dir/literal-name.desktop", "Name=New nested", "DBusActivatable=true")
+            awaitMetadata(repo, "new-dir-literal-name", "New nested")
+            desktop(dataHome, "handler.desktop", "Hidden=true")
+            awaitMetadata(repo, "handler", null)
+            assertTrue(repo.lookupMetadata(listOf("handler.desktop")).isEmpty(), "a tombstone also masks exact-ID queries")
+            Files.delete(dataHome.resolve("applications/handler.desktop"))
+            awaitMetadata(repo, "handler", "System handler")
+            Files.delete(dataHome.resolve("applications/new-dir/literal-name.desktop"))
+            awaitMetadata(repo, "new-dir-literal-name", null)
+            assertTrue(repo.snapshot.apps.isEmpty())
+        } finally {
+            repo.close()
+            scope.cancel()
         }
     }
 

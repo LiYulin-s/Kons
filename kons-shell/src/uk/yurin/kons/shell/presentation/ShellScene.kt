@@ -6,15 +6,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import uk.yurin.kons.display.DisplayEffectsLayer
+import uk.yurin.kons.portal.settings.PortalAppearance
 import uk.yurin.kons.scope.LocalShellScope
 import uk.yurin.kons.scope.ShellScope
 import uk.yurin.kons.shell.appearance.KonsTheme
+import uk.yurin.kons.shell.appearance.LocalMonetSeed
 import uk.yurin.kons.shell.appearance.Wallpaper
 import uk.yurin.kons.shell.appearance.WallpaperContent
 import uk.yurin.kons.shell.chrome.ActiveDrawer
@@ -31,6 +41,8 @@ import uk.yurin.kons.shell.keybind.ShortcutCheatSheetModal
 import uk.yurin.kons.shell.launcher.Launcher
 import uk.yurin.kons.shell.notification.NotificationToastOverlay
 import uk.yurin.kons.shell.preview.ShellPreview
+import uk.yurin.kons.shell.portal.dialog.PortalDialogs
+import uk.yurin.kons.shell.portal.screencast.PortalSharingIndicator
 import uk.yurin.kons.shell.runtime.ShellActions
 import uk.yurin.kons.shell.runtime.ShellSession
 import uk.yurin.kons.shell.workspace.WorkspaceArea
@@ -45,13 +57,46 @@ internal fun ShellScene(
     scope: ShellScope,
 ) {
     val settings = session.settings.state
+    val portalPrompt by session.portal.dialogs.prompt.collectAsState()
+    val sharing by session.portal.sharing.collectAsState()
+    val overlayOwnsFocus = navigation.panelOpen || portalPrompt?.modal == true || session.portal.dialogState.ownsKeyboardFocus
     CompositionLocalProvider(LocalShellScope provides scope) {
         KonsTheme(Wallpaper, settings.wallpaperKind, settings) { onThemeColor ->
+            val seed = LocalMonetSeed.current.convert(ColorSpaces.Srgb)
+            val appearance = remember(settings.darkTheme, seed) {
+                PortalAppearance(settings.darkTheme, seed.red.toDouble(), seed.green.toDouble(), seed.blue.toDouble())
+            }
+            SideEffect { session.portal.appearance.value = appearance }
             BindNotificationShadeMotion(navigation)
-            Box(Modifier.fillMaxSize()) {
-                ShellWorkspace(preview, session, navigation, actions, keybinds, onThemeColor)
+            Box(Modifier.fillMaxSize().pointerInput(session.portal.dialogState) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        for (change in event.changes) {
+                            if (change.changedToDownIgnoreConsumed()) session.portal.dialogState.pointerPressed(change.position)
+                        }
+                    }
+                }
+            }) {
+                ShellWorkspace(preview, session, navigation, actions, keybinds, onThemeColor, overlayOwnsFocus)
                 ShellChromeLayer(session, navigation, actions, keybinds)
                 ShellFeedbackLayer(session, navigation, keybinds)
+                if (sharing.isNotEmpty()) {
+                    Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).zIndex(90f)) {
+                        PortalSharingIndicator(sharing, session.portal.backend::stopSharing)
+                    }
+                }
+                val applications = session.applications.snapshot
+                PortalDialogs(
+                    host = session.portal.dialogs,
+                    state = session.portal.dialogState,
+                    outputBounds = portalPrompt?.let { session.portal.outputBounds(it.identity.handle) },
+                    appName = { id -> (applications.byId[id] ?: applications.byId["$id.desktop"])?.name },
+                    appIcon = { id -> (applications.byId[id] ?: applications.byId["$id.desktop"])?.icon },
+                    iconLoader = applications.iconLoader,
+                    createActivationToken = session.portal.platform::createActivationToken,
+                    modifier = Modifier.zIndex(100f),
+                )
             }
         }
     }
@@ -65,6 +110,7 @@ private fun ShellWorkspace(
     actions: ShellActions,
     keybinds: ShellKeybinds,
     onThemeColor: (Color) -> Unit,
+    overlayOwnsFocus: Boolean,
 ) {
     val settings = session.settings.state
     val fullscreen = session.workspaceRender.fullscreenSlot != null
@@ -82,10 +128,10 @@ private fun ShellWorkspace(
         onPickApp = { instance, app -> session.launches.start(instance, app) },
         onOpenApplets = navigation::openAppletSettings,
         onDismissLaunch = { instance ->
-            session.focus.dismissLauncher(instance, session.windows, actions.focusManager, navigation.panelOpen)
+            session.focus.dismissLauncher(instance, session.windows, actions.focusManager, overlayOwnsFocus)
         },
         onMoveSlotToWorkspace = actions::moveSlotToWorkspace,
-        overlayOpen = navigation.panelOpen,
+        overlayOpen = overlayOwnsFocus,
         onPlacedWindows = { placed ->
             if (preview.openFirstWindowMenu) {
                 navigation.previewMenuWindow = navigation.previewMenuWindow?.takeIf { it in placed } ?: placed.firstOrNull()

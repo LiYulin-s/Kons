@@ -21,7 +21,7 @@ import uk.yurin.kons.scope.ShellScope
 import uk.yurin.kons.wallpaper.WallpaperSpec
 import uk.yurin.kons.window.WindowSlot
 import uk.yurin.kons.shell.appearance.Wallpaper
-import uk.yurin.kons.shell.appearance.WallpaperKind
+import uk.yurin.kons.shell.appearance.WallpaperPreferences
 import uk.yurin.kons.shell.chrome.ActiveDrawer
 import uk.yurin.kons.shell.launcher.Launcher
 import uk.yurin.kons.shell.launcher.LauncherState
@@ -210,7 +210,7 @@ internal class ShellKeybinds(
     store: PreferenceStore?,
     private val toggleShortcutSheet: () -> Unit = {},
     launcherSpec: LauncherSpec<LauncherState> = Launcher,
-    wallpaperSpec: WallpaperSpec<WallpaperKind> = Wallpaper,
+    wallpaperSpec: WallpaperSpec<WallpaperPreferences> = Wallpaper,
 ) {
     private val coreCommands = coreShellKeybinds { executeShellAction(it) }
     private val launcherCommands = launcherSpec.bindKeybinds(settings.launcherPreferences)
@@ -260,16 +260,19 @@ internal class ShellKeybinds(
     private var dispatcherScope: ShellScope? = null
     private var dispatcher: KeybindDispatcher? = null
 
-    fun handle(event: KeyEvent, scope: ShellScope): Boolean {
+    fun matchActionId(event: KeyEvent): String? =
+        host.matchActionId(event, enabledOwnerIds, activeLayoutBinding.kind.id)
+
+    fun dispatchMatched(actionId: String, scope: ShellScope): Boolean {
         val currentDispatcher = if (dispatcherScope === scope) {
             checkNotNull(dispatcher)
         } else {
-            KeybindDispatcher(host, scope) { handlers }.also {
+            KeybindDispatcher(scope) { handlers }.also {
                 dispatcherScope = scope
                 dispatcher = it
             }
         }
-        return currentDispatcher.handle(event, enabledOwnerIds, activeLayoutBinding.kind.id)
+        return currentDispatcher.dispatchMatched(actionId)
     }
 
     /** A suspended command must never drift into a different workspace or layout. */

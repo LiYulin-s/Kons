@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.lang.foreign.Arena
+import kotlinx.coroutines.Job
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skiko.SkikoRenderDelegate
 import uk.yurin.wlroots.ffm.allocateCString
@@ -123,5 +124,10 @@ class ComposeSceneHost(private val callbacks: ComposeHostCallbacks) : SkikoRende
             recomposer.close()
             arena.close()
         }
+    }
+
+    /** Disposed effects can still be returning from IO; keep their owner dispatcher alive. */
+    internal suspend fun awaitClosed() {
+        recomposer.compositionContext.effectCoroutineContext[Job]?.join()
     }
 }

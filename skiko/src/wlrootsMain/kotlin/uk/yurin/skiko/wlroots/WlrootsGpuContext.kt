@@ -119,8 +119,12 @@ internal class WlrootsGpuContext(val backend: WlrootsBackend) : AutoCloseable {
             try {
                 // wlroots' GLES2 passes use client-side vertex arrays. A VBO
                 // left bound by Skia turns those pointers into buffer offsets.
-                C.glBindBuffer(C.GL_ARRAY_BUFFER(), 0)
-                skiaValue?.resetGLAll()
+                if (backend.isRendererLost) {
+                    skiaValue?.abandon()
+                } else {
+                    C.glBindBuffer(C.GL_ARRAY_BUFFER(), 0)
+                    skiaValue?.resetGLAll()
+                }
                 if (!alreadyCurrent) {
                     val restoreDisplay = if (previousDisplay.isNullAddress()) display else previousDisplay
                     checkEgl(C.eglMakeCurrent(restoreDisplay, previousDraw, previousRead, previousContext), "eglMakeCurrent(restore)")
@@ -129,6 +133,62 @@ internal class WlrootsGpuContext(val backend: WlrootsBackend) : AutoCloseable {
                 if (primaryFailure != null) primaryFailure.addSuppressed(restoreFailure) else throw restoreFailure
             }
         }
+    }
+
+    /** Native resource cleanup also runs after Skia has been abandoned. */
+    fun <T> withNativeCurrent(block: () -> T): T {
+        backend.assertThread()
+        if (backend.isRendererLost) throw RendererLostException("The wlroots renderer is no longer usable")
+        val previousDisplay = C.eglGetCurrentDisplay()
+        val previousContext = C.eglGetCurrentContext()
+        if (previousDisplay.address() == display.address() && previousContext.address() == nativeContext.address()) {
+            return block()
+        }
+        val previousDraw = if (previousContext.isNullAddress()) MemorySegment.NULL else C.eglGetCurrentSurface(C.EGL_DRAW())
+        val previousRead = if (previousContext.isNullAddress()) MemorySegment.NULL else C.eglGetCurrentSurface(C.EGL_READ())
+        checkEgl(C.eglMakeCurrent(display, MemorySegment.NULL, MemorySegment.NULL, nativeContext), "eglMakeCurrent(native cleanup)")
+        var primaryFailure: Throwable? = null
+        try {
+            return block()
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
+        } finally {
+            try {
+                val restoreDisplay = if (previousDisplay.isNullAddress()) display else previousDisplay
+                checkEgl(
+                    C.eglMakeCurrent(restoreDisplay, previousDraw, previousRead, previousContext),
+                    "eglMakeCurrent(native cleanup restore)",
+                )
+            } catch (failure: Throwable) {
+                if (primaryFailure != null) primaryFailure.addSuppressed(failure) else throw failure
+            }
+        }
+    }
+
+    /** Ordinary capture errors fail that request; a lost GPU always stops the backend. */
+    fun checkGl(operation: String) {
+        backend.assertThread()
+        var firstError = C.GL_NO_ERROR()
+        var count = 0
+        while (count++ < 16) {
+            val error = C.glGetError()
+            if (error == C.GL_NO_ERROR()) break
+            if (error == C.GL_CONTEXT_LOST_KHR()) {
+                val failure = RendererLostException("$operation failed: GLES context lost")
+                backend.requestStop(failure)
+                throw failure
+            }
+            if (firstError == C.GL_NO_ERROR()) firstError = error
+        }
+        if (backend.isRendererLost) throw RendererLostException("$operation failed: wlroots renderer lost")
+        check(firstError == C.GL_NO_ERROR()) { "$operation failed: GL error 0x${firstError.toString(16)}" }
+    }
+
+    /** Abandon before closing Skia wrappers once native GPU objects are invalid. */
+    fun abandonIfLost() {
+        backend.assertThread()
+        if (backend.isRendererLost) skiaValue?.abandon()
     }
 
     fun checkEgl(result: Int, operation: String) {

@@ -1,5 +1,3 @@
-package uk.yurin.kons
-
 import androidx.compose.runtime.Composable
 import uk.yurin.kons.shell.KonsShell
 import uk.yurin.kons.shell.preview.ShellPreview

@@ -14,6 +14,7 @@ import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import uk.yurin.kons.runtime.CompositorRuntime
+import uk.yurin.kons.runtime.KeyBindingEvent
 import uk.yurin.kons.window.NativeWindow
 import uk.yurin.wlroots.ffm.SignalListener
 import uk.yurin.wlroots.ffm.allocateCString
@@ -24,19 +25,44 @@ import uk.yurin.wlroots.ffm.generated.wlr_keyboard.repeat_info
 import uk.yurin.wlroots.ffm.generated.wlr_keyboard_key_event
 import uk.yurin.wlroots.ffm.generated.wlr_keyboard_modifiers
 
-/**
- * Value copy of one native key event. [nativeEvent] in a Compose [KeyEvent]
- * must never point at the wlroots event struct: the struct is owned by the
- * native event loop and dies when the callback returns.
- */
-internal data class NativeKeyEventData(
-    val timeMillis: Int,
-    val evdevCode: Int,
-    val pressed: Boolean,
-    val updateState: Boolean,
-    val keysym: Int,
-    val codePoint: Int,
-)
+/** Physical input ownership is independent of client/Compose routing ownership. */
+internal class PhysicalInputState {
+    private val heldByDevice = HashMap<Long, MutableSet<Int>>()
+    private var heldCount = 0
+
+    val hasHeldInputs: Boolean get() = heldCount != 0
+
+    fun press(device: Long, code: Int): Boolean {
+        if (!heldByDevice.getOrPut(device) { HashSet() }.add(code)) return false
+        heldCount++
+        return true
+    }
+
+    fun release(device: Long, code: Int): Boolean {
+        if (heldByDevice[device]?.remove(code) != true) return false
+        heldCount--
+        return true
+    }
+
+    fun removeDevice(device: Long): Boolean {
+        val held = heldByDevice.remove(device) ?: return false
+        heldCount -= held.size
+        return held.isNotEmpty()
+    }
+
+    fun contains(code: Int): Boolean {
+        if (!hasHeldInputs) return false
+        for (held in heldByDevice.values) {
+            if (code in held) return true
+        }
+        return false
+    }
+
+    fun clear() {
+        heldByDevice.clear()
+        heldCount = 0
+    }
+}
 
 /**
  * Owns the seat keyboard protocol state: xkb keymap installation, modifier
@@ -76,6 +102,7 @@ internal class KeyboardAdapter(
     private val xkbContext: MemorySegment = C.xkb_context_new(XKB_CONTEXT_NO_FLAGS)
 
     private val keyboards = LinkedHashMap<Long, KeyboardDevice>()
+    private var nextDeviceId = 0L
 
     private var activeKeyboard: MemorySegment = MemorySegment.NULL
     private var repeatRate: Int = 25
@@ -93,8 +120,7 @@ internal class KeyboardAdapter(
     private val clientHeld = LinkedHashSet<Int>()
     private val composeHeld = HashSet<Int>()
     private val composeBypassed = HashSet<Int>()
-    /** Keys whose press a WM binding consumed; their releases are swallowed too. */
-    private val bindingHeld = HashSet<Int>()
+    private val physicalKeys = PhysicalInputState()
 
     private var focusSurface: MemorySegment = MemorySegment.NULL
 
@@ -114,6 +140,9 @@ internal class KeyboardAdapter(
 
     /** True when at least one keyboard is available to the seat. */
     val isAvailable: Boolean get() = keyboards.isNotEmpty()
+
+    /** Includes consumed bindings, Compose keys, native grabs and unclaimed keys. */
+    internal val hasPhysicalHeldKeys: Boolean get() = physicalKeys.hasHeldInputs
 
     /** Last observed Compose-facing modifier state. */
     fun pointerModifiers(): PointerKeyboardModifiers = modifiers
@@ -151,11 +180,16 @@ internal class KeyboardAdapter(
         val key = device.address()
         if (keyboards.containsKey(key)) return true
 
-        val keyboardDevice = KeyboardDevice(keyboard)
+        nextDeviceId = Math.incrementExact(nextDeviceId)
+        val keyboardDevice = KeyboardDevice(nextDeviceId, keyboard)
         keyboards[key] = keyboardDevice
         try {
             configureKeymap(keyboardDevice)
             attachKeyboardListeners(keyboardDevice)
+            for (index in 0L until wlr_keyboard.num_keycodes(keyboard)) {
+                physicalKeys.press(keyboardDevice.id, wlr_keyboard.keycodes(keyboard, index))
+            }
+            publishPhysicalKeys()
             activeKeyboard = keyboard
             C.wlr_seat_set_keyboard(seat, keyboard)
             C.wlr_keyboard_set_repeat_info(keyboard, repeatRate, repeatDelay)
@@ -173,6 +207,8 @@ internal class KeyboardAdapter(
         } catch (failure: Throwable) {
             keyboards.remove(key)
             keyboardDevice.close()
+            physicalKeys.removeDevice(keyboardDevice.id)
+            publishPhysicalKeys()
             throw failure
         }
         return true
@@ -185,27 +221,34 @@ internal class KeyboardAdapter(
      * listeners it owns.
      */
     fun detach(deviceAddress: Long) {
+        backend.assertThread()
         if (deviceAddress == 0L) return
         val removed = keyboards.remove(deviceAddress) ?: return
-        removed.close()
-        if (activeKeyboard.address() == removed.keyboard.address()) {
-            activeKeyboard = MemorySegment.NULL
-            val replacement = keyboards.values.firstOrNull()?.keyboard
-            if (replacement != null && !replacement.isNullAddress()) {
-                activeKeyboard = replacement
-                C.wlr_seat_set_keyboard(seat, replacement)
-            } else {
-                // wlroots also clears the seat keyboard from its own destroy
-                // listener; setting NULL here is idempotent.
-                C.wlr_seat_set_keyboard(seat, MemorySegment.NULL)
+        try {
+            runtime.keyBindings.removeDevice(removed.id)
+        } finally {
+            removed.close()
+            if (activeKeyboard.address() == removed.keyboard.address()) {
+                activeKeyboard = MemorySegment.NULL
+                val replacement = keyboards.values.firstOrNull()?.keyboard
+                if (replacement != null && !replacement.isNullAddress()) {
+                    activeKeyboard = replacement
+                    C.wlr_seat_set_keyboard(seat, replacement)
+                    updateModIndices(replacement)
+                } else {
+                    // wlroots also clears the seat keyboard from its own destroy
+                    // listener; setting NULL here is idempotent.
+                    C.wlr_seat_set_keyboard(seat, MemorySegment.NULL)
+                }
             }
-        }
-        if (keyboards.isEmpty()) {
-            clientHeld.clear()
-            composeHeld.clear()
-            composeBypassed.clear()
-            bindingHeld.clear()
-            publishModifiers(PointerKeyboardModifiers())
+            if (keyboards.isEmpty()) {
+                clientHeld.clear()
+                composeHeld.clear()
+                composeBypassed.clear()
+                publishModifiers(PointerKeyboardModifiers())
+            }
+            physicalKeys.removeDevice(removed.id)
+            publishPhysicalKeys()
         }
     }
 
@@ -274,25 +317,41 @@ internal class KeyboardAdapter(
         C.wlr_seat_keyboard_notify_modifiers(seat, modifiersPointer(keyboard))
     }
 
-    private fun handleKey(keyboard: MemorySegment, event: MemorySegment) {
+    private fun handleKey(device: KeyboardDevice, event: MemorySegment) {
         backend.assertThread()
-        if (closed || event.isNullAddress() || keyboard.isNullAddress()) return
+        if (closed || event.isNullAddress()) return
+        val evdevCode = wlr_keyboard_key_event.keycode(event)
+        val pressed = wlr_keyboard_key_event.state(event) == C.WL_KEYBOARD_KEY_STATE_PRESSED()
+        val newPress = pressed && physicalKeys.press(device.id, evdevCode)
+        if (newPress) publishPhysicalKeys()
+        try {
+            dispatchKey(device, event, evdevCode, pressed, newPress)
+        } finally {
+            // Keep the physical sequence reserved until its release has reached
+            // the original routing path, including synchronous native grab ends.
+            if (!pressed && physicalKeys.release(device.id, evdevCode)) publishPhysicalKeys()
+        }
+    }
+
+    private fun publishPhysicalKeys() {
+        runtime.portalModalInputGate.updateKeyboard(hasPhysicalHeldKeys)
+    }
+
+    private fun dispatchKey(device: KeyboardDevice, event: MemorySegment, evdevCode: Int, pressed: Boolean, newPress: Boolean) {
+        val keyboard = device.keyboard
         if (activeKeyboardAddress() != keyboard.address()) {
             activeKeyboard = keyboard
             C.wlr_seat_set_keyboard(seat, keyboard)
             updateModIndices(keyboard)
         }
         val time = wlr_keyboard_key_event.time_msec(event)
-        val evdevCode = wlr_keyboard_key_event.keycode(event)
-        val state = wlr_keyboard_key_event.state(event)
-        val pressed = state == C.WL_KEYBOARD_KEY_STATE_PRESSED()
-        val updateState = wlr_keyboard_key_event.update_state(event)
         val xkbState = wlr_keyboard.xkb_state(keyboard)
         val keycode = evdevCode + XKB_KEYCODE_OFFSET
         val keysym = if (!xkbState.isNullAddress()) C.xkb_state_key_get_one_sym(xkbState, keycode) else 0
         val codePoint = if (pressed && !xkbState.isNullAddress()) C.xkb_state_key_get_utf32(xkbState, keycode) else 0
 
         val key = mapKey(keyboard, keycode, keysym)
+        val physical = KeyBindingEvent(device.id, evdevCode, runtime.keyBindings.timestampMillis())
         val composeEvent = KeyEvent(
             key = key,
             type = if (pressed) KeyEventType.KeyDown else KeyEventType.KeyUp,
@@ -301,7 +360,7 @@ internal class KeyboardAdapter(
             isMetaPressed = modifiers.isMetaPressed,
             isAltPressed = modifiers.isAltPressed,
             isShiftPressed = modifiers.isShiftPressed,
-            nativeEvent = NativeKeyEventData(time, evdevCode, pressed, updateState, keysym, codePoint),
+            nativeEvent = physical,
         )
         // Compose receives every physical key first. The window's onKeyEvent
         // claims and consumes every actual client key when this window owns
@@ -309,15 +368,16 @@ internal class KeyboardAdapter(
         // steal arrows/Tab/Enter; the raw key is then forwarded once. Native
         // grabs bypass Compose entirely. Releases follow held-key ownership,
         // never a fresh claim.
-        val keyboardGrabbed = C.wlr_seat_keyboard_has_grab(seat)
-        val releaseBypassesCompose = composeBypassed.contains(evdevCode)
-        // WM bindings outrank Compose and clients; a native grab outranks them.
-        if (pressed && !keyboardGrabbed && !releaseBypassesCompose && runtime.keyBindings.dispatch(composeEvent)) {
-            bindingHeld.add(evdevCode)
+        // Held ownership is checked before even observing a new native grab.
+        if (runtime.keyBindings.dispatchHeld(composeEvent, physical)) {
             refreshModifiers()
             return
         }
-        if (!pressed && bindingHeld.remove(evdevCode)) {
+        val keyboardGrabbed = C.wlr_seat_keyboard_has_grab(seat)
+        val releaseBypassesCompose = composeBypassed.contains(evdevCode)
+        if (newPress && !keyboardGrabbed && !releaseBypassesCompose &&
+            runtime.keyBindings.dispatchPress(composeEvent, physical)
+        ) {
             refreshModifiers()
             return
         }
@@ -419,7 +479,7 @@ internal class KeyboardAdapter(
 
     private fun attachKeyboardListeners(device: KeyboardDevice) {
         val events = wlr_keyboard.events(device.keyboard)
-        device.listeners.add(listener(wlr_keyboard.events.key(events)) { handleKey(device.keyboard, it) })
+        device.listeners.add(listener(wlr_keyboard.events.key(events)) { handleKey(device, it) })
         device.listeners.add(listener(wlr_keyboard.events.modifiers(events)) { handleModifiers(device.keyboard) })
         device.listeners.add(listener(wlr_keyboard.events.keymap(events)) { handleKeymap(device.keyboard) })
         device.listeners.add(listener(wlr_keyboard.events.repeat_info(events)) { handleRepeatInfo(device.keyboard) })
@@ -501,6 +561,19 @@ internal class KeyboardAdapter(
         return if (pointer.isNullAddress()) emptyModifiers else pointer
     }
 
+    /** Current keyboard and effective layout only; absence never fabricates a default keymap. */
+    internal fun resolveKeysym(name: String): Key? {
+        backend.assertThread()
+        if (closed) return null
+        val keyboard = activeKeyboardOrNull() ?: return null
+        val keymap = wlr_keyboard.keymap(keyboard)
+        if (keymap.isNullAddress()) return null
+        val state = wlr_keyboard.xkb_state(keyboard)
+        val layout = if (state.isNullAddress()) 0
+        else C.xkb_state_serialize_layout(state, XKB_STATE_LAYOUT_EFFECTIVE)
+        return resolveKeymapKeysym(keymap, layout, name)
+    }
+
     private fun mapKey(keyboard: MemorySegment, keycode: Int, keysym: Int): Key {
         val keymap = wlr_keyboard.keymap(keyboard)
         if (!keymap.isNullAddress()) {
@@ -530,24 +603,31 @@ internal class KeyboardAdapter(
         if (closed) return
         backend.assertThread()
         closed = true
-        for (device in keyboards.values.toList()) device.close()
-        keyboards.clear()
-        clientHeld.clear()
-        composeHeld.clear()
-        composeBypassed.clear()
-        dispatching = false
-        pendingClaimWindow = null
-        pendingClaimExplicit = false
-        focusSurface = MemorySegment.NULL
-        activeKeyboard = MemorySegment.NULL
-        publishModifiers(PointerKeyboardModifiers())
-        if (!xkbContext.isNullAddress()) {
-            C.xkb_context_unref(xkbContext)
+        try {
+            runtime.keyBindings.close()
+        } finally {
+            for (device in keyboards.values.toList()) device.close()
+            keyboards.clear()
+            clientHeld.clear()
+            composeHeld.clear()
+            composeBypassed.clear()
+            dispatching = false
+            physicalKeys.clear()
+            publishPhysicalKeys()
+            pendingClaimWindow = null
+            pendingClaimExplicit = false
+            focusSurface = MemorySegment.NULL
+            activeKeyboard = MemorySegment.NULL
+            publishModifiers(PointerKeyboardModifiers())
+            if (!xkbContext.isNullAddress()) {
+                C.xkb_context_unref(xkbContext)
+            }
+            arena.close()
         }
-        arena.close()
     }
 
     private inner class KeyboardDevice(
+        val id: Long,
         val keyboard: MemorySegment,
     ) : AutoCloseable {
         val listeners = ArrayList<SignalListener>(4)
@@ -568,6 +648,31 @@ internal class KeyboardAdapter(
         const val XKB_KEYCODE_OFFSET = 8
         const val MAX_HELD_KEYS = 64
     }
+}
+
+/** Uses the same current-layout level-zero identity as native key dispatch, not evdev/US positions. */
+internal fun resolveKeymapKeysym(keymap: MemorySegment, layout: Int, name: String): Key? {
+    if (keymap.isNullAddress() || name.isEmpty() || '\u0000' in name) return null
+    Arena.ofConfined().use { arena ->
+        val requested = C.xkb_keysym_from_name(arena.allocateCString(name), 0)
+        if (requested == 0) return null
+        val symsOut = arena.allocate(ValueLayout.ADDRESS)
+        val minimum = C.xkb_keymap_min_keycode(keymap)
+        val maximum = C.xkb_keymap_max_keycode(keymap)
+        for (keycode in minimum..maximum) {
+            val count = C.xkb_keymap_key_get_syms_by_level(keymap, keycode, layout, 0, symsOut)
+            if (count <= 0) continue
+            val pointer = symsOut.get(ValueLayout.ADDRESS, 0)
+            if (pointer.isNullAddress()) continue
+            val symbols = pointer.reinterpret(count.toLong() * ValueLayout.JAVA_INT.byteSize())
+            for (index in 0 until count) {
+                if (symbols.getAtIndex(ValueLayout.JAVA_INT, index.toLong()) != requested) continue
+                val key = keyForKeysym(symbols.getAtIndex(ValueLayout.JAVA_INT, 0))
+                if (key != Key.Unknown) return key
+            }
+        }
+    }
+    return null
 }
 
 /** Shared AWT event source: `java.awt.event.KeyEvent` requires a non-null component. */

@@ -102,7 +102,9 @@ internal fun windowInputModifier(
             interceptOutOfBoundsChildEvents = true
             awaitPointerEventScope {
                 while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    // Shared siblings are flattened front-to-back; Final preserves that order
+                    // after Compose controls have had their Initial/Main chance to consume.
+                    val event = awaitPointerEvent(PointerEventPass.Final)
                     for (change in event.changes) {
                         if (runtime.input.claimPointer(
                             window, change.position, change.id.value, change.isConsumed,

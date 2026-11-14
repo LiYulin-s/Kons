@@ -1,11 +1,12 @@
 package uk.yurin.kons.notification
 
-import com.monkopedia.sdbus.Variant
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CompletableDeferred
+import org.freedesktop.dbus.types.UInt32
+import org.freedesktop.dbus.types.Variant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,8 +32,13 @@ class NotificationTest {
             val closed = mutableListOf<Pair<UInt, UInt>>()
             val actions = mutableListOf<Pair<UInt, String>>()
             val host = NotificationHost(scope = scope, defaultTimeoutMs = 1_000L) { 1234L }
-            host.onSignalClosed = { id, reason -> closed += id to reason }
-            host.onSignalAction = { id, key -> actions += id to key }
+            host.subscribe { event ->
+                when (event) {
+                    is NotificationEvent.Closed -> closed += event.item.id to event.reason.code
+                    is NotificationEvent.ActionInvoked -> actions += event.item.id to event.actionKey
+                    is NotificationEvent.Discarded -> Unit
+                }
+            }
 
             val id1 = host.notify(
                 appName = "Chat",
@@ -41,7 +47,7 @@ class NotificationTest {
                 summary = "<b>Alice</b>",
                 body = "Hello &amp; welcome<br/>Line 2",
                 actions = listOf("default", "Open", "reply", "Reply"),
-                hints = mapOf("urgency" to Variant(1.toUByte())),
+                hints = mapOf("urgency" to Variant(1.toByte())),
                 expireTimeout = -1,
             )
             assertEquals(1u, id1)
@@ -91,7 +97,7 @@ class NotificationTest {
                 summary = "Critical alert",
                 body = "Battery critical",
                 actions = listOf("ack", "Acknowledge"),
-                hints = mapOf("urgency" to Variant(2.toUByte())),
+                hints = mapOf("urgency" to Variant(2.toByte())),
                 expireTimeout = 0,
             )
             assertEquals(3u, id3)
@@ -119,8 +125,13 @@ class NotificationTest {
             val closed = mutableListOf<Pair<UInt, UInt>>()
             val invoked = mutableListOf<Pair<UInt, String>>()
             val host = NotificationHost(scope)
-            host.onSignalClosed = { id, reason -> closed += id to reason }
-            host.onSignalAction = { id, action -> invoked += id to action }
+            host.subscribe { event ->
+                when (event) {
+                    is NotificationEvent.Closed -> closed += event.item.id to event.reason.code
+                    is NotificationEvent.ActionInvoked -> invoked += event.item.id to event.actionKey
+                    is NotificationEvent.Discarded -> Unit
+                }
+            }
             val residentId = host.notify(
                 appName = "Calendar",
                 replacesId = 0u,
@@ -179,7 +190,7 @@ class NotificationTest {
                 summary = "Critical",
                 body = "",
                 actions = emptyList(),
-                hints = mapOf("urgency" to Variant(2.toUByte())),
+                hints = mapOf("urgency" to Variant(2.toByte())),
                 expireTimeout = 0,
             )
             SceneDispatcher.advanceTo(ZeroTimeoutFallbackMs - 1L)
@@ -189,6 +200,102 @@ class NotificationTest {
             assertEquals(2, host.notifications.size)
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun hintParsingRequiresMatchingDbusSignaturesAndValueTypes() {
+        val scope = CoroutineScope(SceneDispatcher + SupervisorJob())
+        try {
+            val host = NotificationHost(scope)
+            fun notify(hints: Map<String, Variant<*>>): NotificationItem {
+                val id = host.notify("", 0u, "", "Notice", "", emptyList(), hints)
+                return host.notifications.first { it.id == id }
+            }
+            val item = notify(
+                mapOf(
+                    "urgency" to Variant(2.toByte()),
+                    "desktop-entry" to Variant("org.example.Chat"),
+                    "category" to Variant("im.received"),
+                    "resident" to Variant(true),
+                    "transient" to Variant(1.toByte()),
+                ),
+            )
+            assertEquals(NotificationUrgency.Critical, item.urgency)
+            assertEquals("org.example.Chat", item.appName)
+            assertEquals("org.example.Chat", item.desktopEntry)
+            assertEquals("im.received", item.category)
+            assertTrue(item.resident)
+            assertTrue(item.transient)
+            val numericUrgencies = listOf<Pair<Variant<*>, NotificationUrgency>>(
+                Variant(UInt32(2L)) to NotificationUrgency.Critical,
+                Variant(2) to NotificationUrgency.Critical,
+                Variant(0.toShort()) to NotificationUrgency.Low,
+                Variant(UInt32(0xffff_ffffL)) to NotificationUrgency.Normal,
+                Variant(0xff.toByte()) to NotificationUrgency.Normal,
+            )
+            for ((hint, expected) in numericUrgencies) {
+                assertEquals(expected, notify(mapOf("urgency" to hint)).urgency)
+            }
+            val invalid = notify(
+                mapOf(
+                    "urgency" to Variant(2.toByte(), "u"),
+                    "category" to Variant("im.received", "o"),
+                    "desktop-entry" to Variant(true, "s"),
+                    "resident" to Variant(1, "b"),
+                    "transient" to Variant(true, "s"),
+                ),
+            )
+            assertEquals(NotificationUrgency.Normal, invalid.urgency)
+            assertEquals("System", invalid.appName)
+            assertEquals(null, invalid.category)
+            assertEquals(null, invalid.desktopEntry)
+            assertFalse(invalid.resident)
+            assertFalse(invalid.transient)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun lastPopupReferenceAfterHistoryEvictionAlwaysEndsItsRevision() {
+        for (mode in listOf("expire", "dismiss", "dnd", "action", "resident-action")) {
+            val scope = CoroutineScope(SceneDispatcher + SupervisorJob())
+            try {
+                val host = NotificationHost(scope, defaultTimeoutMs = 1_000L)
+                val events = mutableListOf<NotificationEvent>()
+                host.subscribe { events += it }
+                val id = host.notify("App", 0u, "", "Oldest", "", listOf("open", "Open"))
+                repeat(MaxNotificationHistory - 1) {
+                    host.notify("App", 0u, "", "History $it", "", emptyList())
+                }
+                host.notify(
+                    "App", id, "", "Updated oldest", "", listOf("open", "Open"),
+                    hints = mapOf("resident" to Variant(mode == "resident-action")),
+                )
+                val revision = host.activePopups.first()
+                host.notify("App", 0u, "", "History overflow", "", emptyList())
+                assertFalse(host.notifications.any { it.id == id })
+                assertTrue(host.activePopups.any { it.id == id })
+                events.clear()
+                when (mode) {
+                    "expire" -> SceneDispatcher.advanceTo(1_000L)
+                    "dismiss" -> host.dismissPopup(revision)
+                    "dnd" -> host.setDoNotDisturb(true)
+                    else -> host.invokeAction(revision, "open")
+                }
+                assertFalse(host.activePopups.any { it.id == id }, mode)
+                val terminal = events.filter {
+                    it.item.generation == revision.generation && it !is NotificationEvent.ActionInvoked
+                }.single()
+                if (mode == "action") {
+                    assertEquals(NotificationCloseReason.Dismissed, (terminal as NotificationEvent.Closed).reason)
+                } else {
+                    assertEquals(NotificationDiscardCause.Evicted, (terminal as NotificationEvent.Discarded).cause)
+                }
+            } finally {
+                scope.cancel()
+            }
         }
     }
 
@@ -255,23 +362,29 @@ class NotificationTest {
     }
 
     @Test
-    fun dbusServiceHandlesUnavailableSessionBusAndClosesCleanly() = runBlocking {
+    fun dbusServiceRecordsUnavailableBusFailureWithoutRetrying() = runBlocking {
         val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-        val attempted = CompletableDeferred<Unit>()
+        val attempts = AtomicInteger()
+        val unavailable = IllegalStateException("No session bus in unit test")
         val service = DbusNotificationService(
             host = NotificationHost(scope),
             scope = scope,
-            requestBusName = false,
             connectionFactory = {
-                attempted.complete(Unit)
-                error("No session bus in unit test")
+                attempts.incrementAndGet()
+                throw unavailable
             },
         )
         try {
-            service.start()
-            withTimeout(5_000L) { attempted.await() }
+            assertTrue(withTimeout(5_000L) { service.start() }.isFailure)
+            assertTrue(service.start().isFailure)
+            assertEquals(1, attempts.get())
+            service.close()
+            withTimeout(5_000L) { service.awaitClosed() }
+            assertTrue(service.start().isFailure, "a closed service cannot restart")
+            assertEquals(1, attempts.get())
         } finally {
             service.close()
+            withTimeout(5_000L) { service.awaitClosed() }
             scope.cancel()
         }
     }

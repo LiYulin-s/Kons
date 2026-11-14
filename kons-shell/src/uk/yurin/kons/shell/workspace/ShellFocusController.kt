@@ -33,8 +33,6 @@ internal class ShellFocusController(
             ?: wm.focusedSlot?.takeIf { isValidActiveSlot(it, windows) }
             ?: overlayReturnOwner?.takeIf { isValidActiveSlot(it, windows) }
         if (overlayOpen) {
-            overlayReturnOwner = null
-            lastOverlayOpen = false
             onCloseOverlays()
         }
         val id = coordinator.toggle() ?: return null
@@ -59,8 +57,6 @@ internal class ShellFocusController(
                 ?: overlayReturnOwner?.takeIf { isValidActiveSlot(it, windows) }
         }
         if (overlayOpen) {
-            overlayReturnOwner = null
-            lastOverlayOpen = false
             onCloseOverlays()
         }
         val id = coordinator.launchInActiveWorkspace(app) ?: return null
@@ -81,8 +77,10 @@ internal class ShellFocusController(
         if (overlayReturnOwner == slotId) overlayReturnOwner = savedReturn
         coordinator.dismiss(slotId)
         if (ownedFocus) {
-            focusManager?.clearFocus(force = true)
-            if (!overlayOpen) restoreActiveFocus(savedReturn, windows)
+            if (!overlayOpen) {
+                focusManager?.clearFocus(force = true)
+                restoreActiveFocus(savedReturn, windows)
+            }
         }
     }
 

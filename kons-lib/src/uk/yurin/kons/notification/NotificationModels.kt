@@ -1,7 +1,22 @@
 package uk.yurin.kons.notification
 
 import androidx.compose.runtime.Immutable
-import kotlinx.serialization.Serializable
+import androidx.compose.ui.graphics.ImageBitmap
+
+sealed interface NotificationOrigin {
+    data object Desktop : NotificationOrigin
+    data class Portal(val appId: String, val id: String) : NotificationOrigin
+}
+
+enum class NotificationDiscardCause { Replaced, Evicted }
+
+sealed interface NotificationEvent {
+    val item: NotificationItem
+
+    data class Closed(override val item: NotificationItem, val reason: NotificationCloseReason) : NotificationEvent
+    data class ActionInvoked(override val item: NotificationItem, val actionKey: String) : NotificationEvent
+    data class Discarded(override val item: NotificationItem, val cause: NotificationDiscardCause) : NotificationEvent
+}
 
 enum class NotificationUrgency {
     Low,
@@ -22,14 +37,6 @@ data class NotificationAction(
     val label: String,
 )
 
-@Serializable
-internal data class NotificationServerInformation(
-    val name: String = "Kons",
-    val vendor: String = "yurin",
-    val version: String = "1.0",
-    val specVersion: String = "1.2",
-)
-
 @Immutable
 data class NotificationItem(
     val id: UInt,
@@ -46,6 +53,10 @@ data class NotificationItem(
     val expireTimeoutMs: Int = -1,
     val timestampMillis: Long = 0L,
     val read: Boolean = false,
+    val iconImage: ImageBitmap? = null,
+    val origin: NotificationOrigin = NotificationOrigin.Desktop,
+    /** Identifies one revision, including when its numeric ID is reused by a replacement. */
+    val generation: Long = 0L,
 ) {
     val defaultAction: NotificationAction?
         get() = actions.firstOrNull { it.key == "default" }

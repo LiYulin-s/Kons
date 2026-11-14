@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
@@ -23,6 +24,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -270,10 +272,12 @@ private fun ChordToken(chord: KeyChord) {
 }
 
 @Composable
-private fun ChordEditor(
+internal fun ChordEditor(
     draft: List<KeyChord>,
     enabled: Boolean,
     onDraftChange: (List<KeyChord>) -> Unit,
+    emptyMessage: String = "No binding: this action is disabled.",
+    inlineKeyPicker: Boolean = false,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         draft.forEachIndexed { index, chord ->
@@ -285,6 +289,7 @@ private fun ChordEditor(
                 ChordRow(
                     chord = chord,
                     enabled = enabled,
+                    inlineKeyPicker = inlineKeyPicker,
                     onChange = { next -> onDraftChange(draft.toMutableList().also { it[index] = next }) },
                     onRemove = { onDraftChange(draft.filterIndexed { i, _ -> i != index }) },
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -306,7 +311,7 @@ private fun ChordEditor(
         }
         if (draft.isEmpty()) {
             Text(
-                "No binding: this action is disabled.",
+                emptyMessage,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -335,6 +340,7 @@ private fun ChordRow(
     onChange: (KeyChord) -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
+    inlineKeyPicker: Boolean = false,
 ) {
     FlowRow(
         modifier.fillMaxWidth(),
@@ -346,7 +352,7 @@ private fun ChordRow(
         ModifierChip("Alt", KeyModifiers.Alt, chord, enabled, onChange)
         ModifierChip("Super", KeyModifiers.Super, chord, enabled, onChange)
         ModifierChip("Shift", KeyModifiers.Shift, chord, enabled, onChange)
-        KeyPicker(chord.key, enabled) { onChange(chord.copy(key = it)) }
+        KeyPicker(chord.key, enabled, inlineKeyPicker) { onChange(chord.copy(key = it)) }
         TooltipIconButton(
             icon = Res.drawable.ic_close,
             label = "Remove binding",
@@ -398,13 +404,14 @@ private fun ModifierChip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeyPicker(selected: BindingKey, enabled: Boolean, onPick: (BindingKey) -> Unit) {
+private fun KeyPicker(selected: BindingKey, enabled: Boolean, inline: Boolean, onPick: (BindingKey) -> Unit) {
     var open by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) {
         if (!enabled) open = false
     }
-    androidx.compose.foundation.layout.Box {
+    Column(if (inline && open) Modifier.fillMaxWidth() else Modifier) {
         AssistChip(
             onClick = { open = true },
             enabled = enabled,
@@ -414,16 +421,30 @@ private fun KeyPicker(selected: BindingKey, enabled: Boolean, onPick: (BindingKe
                 stateDescription = if (open) "Expanded" else "Collapsed"
             },
         )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            BindingKey.entries.forEach { key ->
-                DropdownMenuItem(
-                    text = { Text(key.name) },
-                    onClick = {
-                        onPick(key)
-                        open = false
-                    },
-                    enabled = enabled,
-                )
+        if (inline) {
+            if (open) FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                BindingKey.entries.forEach { key ->
+                    FilterChip(
+                        selected = key == selected,
+                        onClick = { onPick(key); open = false },
+                        label = { Text(key.name) },
+                        enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+            }
+        } else {
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                BindingKey.entries.forEach { key ->
+                    DropdownMenuItem(
+                        text = { Text(key.name) },
+                        onClick = { onPick(key); open = false },
+                        enabled = enabled,
+                    )
+                }
             }
         }
     }

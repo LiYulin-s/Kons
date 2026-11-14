@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +47,7 @@ class ApplicationRepository(
     watchPaths: ApplicationWatchPaths,
     private val loadPins: (() -> List<String>?)? = null,
     private val savePins: ((List<String>) -> Unit)? = null,
+    private val metadataLookup: ((List<String>) -> Map<String, DesktopApplicationMetadata>)? = null,
 ) : AutoCloseable {
     private sealed interface Command {
         data object Wake : Command
@@ -53,6 +55,10 @@ class ApplicationRepository(
         data class Unpin(val id: String) : Command
         data class MovePinned(val id: String, val delta: Int) : Command
         data class WatchError(val message: String?) : Command
+        data class LookupMetadata(
+            val ids: List<String>,
+            val result: CompletableDeferred<Map<String, DesktopApplicationMetadata>>,
+        ) : Command
     }
 
     private val repositoryJob = SupervisorJob(parentScope.coroutineContext[Job])
@@ -108,6 +114,23 @@ class ApplicationRepository(
         }
     }
 
+    /**
+     * Resolves only nominated handlers, preserving requested IDs as map keys. Ordinary launcher
+     * entries use the shared snapshot; [metadataLookup] supplies NoDisplay/D-Bus-only metadata.
+     * The owner queue serializes lookup with directory refresh, and the targeted parser runs on IO.
+     */
+    suspend fun lookupMetadata(ids: List<String>): Map<String, DesktopApplicationMetadata> {
+        if (closed) throw CancellationException("Application repository is closed")
+        start()
+        val result = CompletableDeferred<Map<String, DesktopApplicationMetadata>>(repositoryJob)
+        try {
+            commands.send(Command.LookupMetadata(ids.distinct(), result))
+            return result.await()
+        } finally {
+            result.cancel()
+        }
+    }
+
     fun pin(id: String) {
         if (closed) return
         commands.trySend(Command.Pin(id))
@@ -157,7 +180,34 @@ class ApplicationRepository(
                 watchError = command.message?.let { "Application watching failed: $it" }
                 publish()
             }
+            is Command.LookupMetadata -> {
+                if (command.result.isActive) {
+                    try {
+                        command.result.complete(resolveMetadata(command.ids))
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (failure: Throwable) {
+                        command.result.completeExceptionally(failure)
+                    }
+                }
+            }
         }
+    }
+
+    private suspend fun resolveMetadata(ids: List<String>): Map<String, DesktopApplicationMetadata> {
+        val result = LinkedHashMap<String, DesktopApplicationMetadata>()
+        val missing = ArrayList<String>()
+        for (id in ids) {
+            val app = byId[id] ?: if (!id.endsWith(".desktop")) byId["$id.desktop"] else null
+            if (app == null) missing.add(id)
+            else result[id] = DesktopApplicationMetadata(app.id, app.name, app.icon)
+        }
+        val lookup = metadataLookup
+        if (missing.isNotEmpty() && lookup != null) {
+            val metadata = withContext(Dispatchers.IO) { lookup(missing) }
+            for (id in missing) metadata[id]?.let { result[id] = it }
+        }
+        return result
     }
 
     private suspend fun drainInvalidations() {

@@ -17,12 +17,14 @@ internal class ShellActions(
     val navigation: ShellNavigationState,
     val focusManager: FocusManager,
 ) {
+    val overlayOwnsFocus: Boolean get() = navigation.panelOpen || session.portal.ownsFocus
+
     fun launch(app: DesktopApp) {
         session.focus.launchApp(
             app = app,
             windows = session.windows,
             focusManager = focusManager,
-            overlayOpen = navigation.panelOpen,
+            overlayOpen = overlayOwnsFocus,
             onCloseOverlays = navigation::closePanels,
         )
     }
@@ -31,7 +33,7 @@ internal class ShellActions(
         session.focus.toggleLauncher(
             windows = session.windows,
             focusManager = focusManager,
-            overlayOpen = navigation.panelOpen,
+            overlayOpen = overlayOwnsFocus,
             onCloseOverlays = navigation::closePanels,
         )
     }
@@ -41,7 +43,7 @@ internal class ShellActions(
             is WorkspaceContent.Window -> session.windows.firstOrNull { it.id == content.windowId }?.requestClose()
             is WorkspaceContent.Applet -> session.wm.removeSlot(id)
             WorkspaceContent.Launcher -> session.focus.dismissLauncher(
-                id, session.windows, focusManager, navigation.panelOpen,
+                id, session.windows, focusManager, overlayOwnsFocus,
             )
             null -> Unit
         }

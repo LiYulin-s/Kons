@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Kons Sandbox Portal Verification
+Comment=Isolated Documents, screenshot and restricted PipeWire acceptance client
+Exec=portal-sandbox-client
+Terminal=false
+Categories=Development;
+NoDisplay=true

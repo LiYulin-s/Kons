@@ -42,14 +42,17 @@ fun KeybindSpec.toEntry(ownerId: String? = null, label: String = this.label): Ke
 )
 
 /**
- * Persisted per-action overrides over an explicit command catalog. Passing null
- * for [store] selects an in-memory host; it never opens another preference file.
+ * Persisted per-action overrides over a static command catalog, plus session-only
+ * external registrations. Passing null for [store] selects an in-memory host.
+ * All routing mutations, lease closure and suspending calls belong to the owner
+ * thread; persistence resumes on that same thread before changing host state.
  */
 @Stable
 class KeybindHost(
     entries: List<KeybindEntry>,
     private val store: PreferenceStore?,
 ) : Shortcuts {
+    /** The static settings catalog; external actions never appear here. */
     val entries: List<KeybindEntry> = entries.toList()
     private val json = Json { ignoreUnknownKeys = true }
     private val entryById: Map<String, KeybindEntry> = buildMap {
@@ -58,14 +61,12 @@ class KeybindHost(
             put(entry.id, entry)
         }
     }
-    private val defaultCompiled = compile(merged(emptyMap())).getOrThrow()
+    private val externalByOwner = LinkedHashMap<String, ExternalRegistration>()
 
     var actionOverrides: Map<String, List<KeyChord>> by mutableStateOf(emptyMap())
         private set
 
-    private var globalTable: KeyBindingTable<KeybindEntry> by mutableStateOf(defaultCompiled.globalTable)
-    private var layoutTables: Map<String, KeyBindingTable<KeybindEntry>> by mutableStateOf(defaultCompiled.layoutTables)
-
+    private var compiledTables: CompiledTables by mutableStateOf(compile(emptyMap()).getOrThrow())
     var ready: Boolean by mutableStateOf(false)
         private set
     var saving: Boolean by mutableStateOf(false)
@@ -74,8 +75,13 @@ class KeybindHost(
         private set
 
     /** Effective chords for [id]; an empty list means disabled or unknown. */
-    fun chords(id: String): List<KeyChord> =
-        actionOverrides[id] ?: entryById[id]?.defaultChords.orEmpty()
+    fun chords(id: String): List<KeyChord> {
+        entryById[id]?.let { return actionOverrides[id] ?: it.defaultChords }
+        for (registration in externalByOwner.values) {
+            registration.chords[id]?.let { return it }
+        }
+        return emptyList()
+    }
 
     override fun hint(actionId: String): String? = primaryHint(actionId)
 
@@ -88,35 +94,87 @@ class KeybindHost(
         enabledOwnerIds: Set<String>,
         activeLayoutId: String?,
     ): String? {
+        val compiled = compiledTables
         if (activeLayoutId != null) {
-            layoutTables[activeLayoutId]?.match(event)?.let { return it.id }
+            compiled.layoutTables[activeLayoutId]?.match(event)?.let { return it.id }
         }
-        val global = globalTable.match(event) ?: return null
-        if (global.ownerId != null && global.ownerId !in enabledOwnerIds) return null
+        val global = compiled.globalTable.match(event) ?: return null
+        if (
+            global.ownerId != null &&
+            global.id !in compiled.externalActionIds &&
+            global.ownerId !in enabledOwnerIds
+        ) return null
         return global.id
     }
 
     suspend fun hydrate() {
-        try {
+        val loaded = try {
             val raw = store?.raw(KeybindingsKey)
-            if (raw == null) {
-                actionOverrides = emptyMap()
-                applyCompiled(defaultCompiled)
-                message = null
-            } else {
-                val loaded = parse(raw)
-                actionOverrides = loaded.overrides
-                applyCompiled(loaded.compiled)
-                message = loaded.message
-            }
+            if (raw == null) defaultsWith(null) else parse(raw)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {
-            actionOverrides = emptyMap()
-            applyCompiled(defaultCompiled)
-            message = "Shortcuts could not be loaded; using defaults."
+            defaultsWith("Shortcuts could not be loaded; using defaults.")
         }
+        actionOverrides = loaded.overrides
+        compiledTables = loaded.compiled
+        message = loaded.message
         ready = true
+    }
+
+    /**
+     * Dry-runs a complete external catalog without reserving its IDs or chords.
+     * The same owner's live registration is excluded from conflict validation.
+     */
+    fun validateExternal(
+        ownerId: String,
+        entries: List<KeybindEntry>,
+        chords: Map<String, List<KeyChord>>,
+    ): Result<Unit> = runCatching {
+        val registration = externalRegistration(ownerId, entries, chords)
+        compile(actionOverrides, externalByOwner + (ownerId to registration)).getOrThrow()
+        Unit
+    }
+
+    /**
+     * Registers caller-owned, globally unique action IDs until the returned lease
+     * closes. Entries must be global, and [chords] must contain every catalog ID
+     * exactly once; an empty list disables that action. The owner is a registration
+     * identity, not an applet-enable flag, and is copied onto each entry.
+     */
+    fun registerExternal(
+        ownerId: String,
+        entries: List<KeybindEntry>,
+        chords: Map<String, List<KeyChord>>,
+    ): Result<AutoCloseable> = runCatching {
+        require(ownerId !in externalByOwner) { "External shortcut owner is already registered: $ownerId" }
+        val registration = externalRegistration(ownerId, entries, chords)
+        val compiled = compile(actionOverrides, externalByOwner + (ownerId to registration)).getOrThrow()
+        externalByOwner[ownerId] = registration
+        compiledTables = compiled
+        var closed = false
+        AutoCloseable {
+            if (!closed) {
+                closed = true
+                externalByOwner.remove(ownerId)
+                compiledTables = compile(actionOverrides).getOrThrow()
+            }
+        }
+    }
+
+    /** Atomically changes chords without changing the registered action catalog. */
+    fun replaceExternal(
+        ownerId: String,
+        chords: Map<String, List<KeyChord>>,
+    ): Result<Unit> = runCatching {
+        val registration = requireNotNull(externalByOwner[ownerId]) {
+            "External shortcut owner is not registered: $ownerId"
+        }
+        val snapshot = externalChords(registration.entries, chords)
+        val replacement = ExternalRegistration(registration.entries, snapshot)
+        val compiled = compile(actionOverrides, externalByOwner + (ownerId to replacement)).getOrThrow()
+        registration.chords = snapshot
+        compiledTables = compiled
     }
 
     suspend fun replace(id: String, chords: List<KeyChord>): Boolean {
@@ -134,22 +192,20 @@ class KeybindHost(
         return commit(emptyMap())
     }
 
-    private fun applyCompiled(compiled: CompiledTables) {
-        globalTable = compiled.globalTable
-        layoutTables = compiled.layoutTables
-    }
 
     /** Validate before publishing; rejected candidates never alter stored data. */
     private suspend fun commit(candidate: Map<String, List<KeyChord>>): Boolean {
-        val compiled = compile(merged(candidate)).getOrElse { failure ->
+        val compiled = compile(candidate).getOrElse { failure ->
             message = failure.message
             return false
         }
         saving = true
         try {
             actionOverrides = candidate
-            applyCompiled(compiled)
+            compiledTables = compiled
             message = null
+            // Publish only before suspension. External mutations during the write
+            // rebuild from these overrides and must not be overwritten on resume.
             store?.writeRaw(KeybindingsKey, encode(candidate))
             return true
         } catch (cancellation: CancellationException) {
@@ -163,57 +219,96 @@ class KeybindHost(
         }
     }
 
-    private fun merged(overrides: Map<String, List<KeyChord>>): Map<String, List<KeyChord>> =
-        entries.associate { entry -> entry.id to (overrides[entry.id] ?: entry.defaultChords) }
+    private class ExternalRegistration(
+        val entries: List<KeybindEntry>,
+        var chords: Map<String, List<KeyChord>>,
+    )
+
+    private fun externalRegistration(
+        ownerId: String,
+        entries: List<KeybindEntry>,
+        chords: Map<String, List<KeyChord>>,
+    ): ExternalRegistration {
+        require(ownerId.isNotBlank()) { "External shortcut owner must not be blank" }
+        val snapshot = entries.map { entry ->
+            require(entry.id.isNotBlank()) { "External shortcut action id must not be blank" }
+            require(entry.activation == KeybindActivation.GlobalWhenEnabled) {
+                "External shortcut actions must use global activation: ${entry.id}"
+            }
+            entry.copy(ownerId = ownerId, defaultChords = entry.defaultChords.toList())
+        }
+        return ExternalRegistration(snapshot, externalChords(snapshot, chords))
+    }
+
+    private fun externalChords(
+        entries: List<KeybindEntry>,
+        chords: Map<String, List<KeyChord>>,
+    ): Map<String, List<KeyChord>> {
+        val ids = HashSet<String>()
+        for (entry in entries) {
+            require(ids.add(entry.id)) { "Duplicate keybind action id: ${entry.id}" }
+        }
+        require(chords.keys == ids) { "External shortcut chords must contain exactly the registered action IDs" }
+        return chords.mapValues { (_, list) -> list.distinct() }
+    }
 
     private class CompiledTables(
         val globalTable: KeyBindingTable<KeybindEntry>,
         val layoutTables: Map<String, KeyBindingTable<KeybindEntry>>,
+        val externalActionIds: Set<String>,
     )
 
-    private fun compile(effective: Map<String, List<KeyChord>>): Result<CompiledTables> {
+    private fun compile(
+        overrides: Map<String, List<KeyChord>>,
+        external: Map<String, ExternalRegistration> = externalByOwner,
+    ): Result<CompiledTables> = runCatching {
         val globalChords = LinkedHashMap<KeyChord, KeybindEntry>()
         val layoutChordsByOwner = LinkedHashMap<String, LinkedHashMap<KeyChord, KeybindEntry>>()
-        for (entry in entries) {
-            if (entry.activation != KeybindActivation.GlobalWhenEnabled) continue
-            for (chord in effective[entry.id].orEmpty()) {
-                val owner = globalChords[chord]
-                if (owner != null && owner.id != entry.id) {
-                    return Result.failure(
-                        IllegalArgumentException("${chord.label()} is already bound to ${owner.label}"),
-                    )
+        val externalActionIds = HashSet<String>()
+
+        fun addChords(entry: KeybindEntry, chords: List<KeyChord>) {
+            val target = when (entry.activation) {
+                KeybindActivation.GlobalWhenEnabled -> globalChords
+                KeybindActivation.ActiveLayout -> {
+                    val ownerId = entry.ownerId ?: return
+                    layoutChordsByOwner.getOrPut(ownerId) { LinkedHashMap() }
                 }
-                globalChords[chord] = entry
+            }
+            for (chord in chords) {
+                val previous = target[chord]
+                require(previous == null || previous.id == entry.id) {
+                    "${chord.label()} is already bound to ${previous?.label}"
+                }
+                target[chord] = entry
             }
         }
 
-        // Different layouts may share chords; global and same-layout conflicts fail.
         for (entry in entries) {
-            if (entry.activation != KeybindActivation.ActiveLayout) continue
-            val ownerId = entry.ownerId ?: continue
-            val layoutMap = layoutChordsByOwner.getOrPut(ownerId) { LinkedHashMap() }
-            for (chord in effective[entry.id].orEmpty()) {
+            addChords(entry, overrides[entry.id] ?: entry.defaultChords)
+        }
+        for (registration in external.values) {
+            for (entry in registration.entries) {
+                require(entry.id !in entryById && externalActionIds.add(entry.id)) {
+                    "Duplicate keybind action id: ${entry.id}"
+                }
+                addChords(entry, registration.chords.getValue(entry.id))
+            }
+        }
+
+        // Different layouts may share chords; every global reservation conflicts
+        // with every layout, independently of the current activation context.
+        for (layoutChords in layoutChordsByOwner.values) {
+            for (chord in layoutChords.keys) {
                 val globalOwner = globalChords[chord]
-                if (globalOwner != null) {
-                    return Result.failure(
-                        IllegalArgumentException("${chord.label()} is already bound to ${globalOwner.label}"),
-                    )
+                require(globalOwner == null) {
+                    "${chord.label()} is already bound to ${globalOwner?.label}"
                 }
-                val sameLayoutOwner = layoutMap[chord]
-                if (sameLayoutOwner != null && sameLayoutOwner.id != entry.id) {
-                    return Result.failure(
-                        IllegalArgumentException("${chord.label()} is already bound to ${sameLayoutOwner.label}"),
-                    )
-                }
-                layoutMap[chord] = entry
             }
         }
-
-        return Result.success(
-            CompiledTables(
-                globalTable = KeyBindingTable(globalChords),
-                layoutTables = layoutChordsByOwner.mapValues { (_, map) -> KeyBindingTable(map) },
-            ),
+        CompiledTables(
+            globalTable = KeyBindingTable(globalChords),
+            layoutTables = layoutChordsByOwner.mapValues { (_, map) -> KeyBindingTable(map) },
+            externalActionIds = externalActionIds,
         )
     }
 
@@ -237,7 +332,7 @@ class KeybindHost(
                 parsed[id] = chords
             }
         }
-        val compiled = compile(merged(parsed)).getOrElse { failure ->
+        val compiled = compile(parsed).getOrElse { failure ->
             notes += "${failure.message}; all shortcuts use their defaults."
             return defaultsWith(notes.joinToString(" "))
         }
@@ -258,7 +353,19 @@ class KeybindHost(
         return chords.distinct()
     }
 
-    private fun defaultsWith(message: String): Loaded = Loaded(emptyMap(), defaultCompiled, message)
+    private fun defaultsWith(message: String?): Loaded {
+        val compiled = compile(emptyMap()).getOrElse {
+            return Loaded(
+                actionOverrides,
+                compiledTables,
+                listOfNotNull(
+                    message,
+                    "Current shortcuts were kept because defaults conflict with active external shortcuts.",
+                ).joinToString(" "),
+            )
+        }
+        return Loaded(emptyMap(), compiled, message)
+    }
 
     private fun encode(overrides: Map<String, List<KeyChord>>): String = buildJsonObject {
         for (entry in entries) {

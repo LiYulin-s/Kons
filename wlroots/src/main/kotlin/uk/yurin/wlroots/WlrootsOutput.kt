@@ -80,6 +80,30 @@ public class WlrootsOutput(
     private var initialized: Boolean = false
     private var disposed: Boolean = false
     private var layoutAdded: Boolean = false
+    private var softwareCursorLocks = 0
+
+    /**
+     * Keeps native software cursors available for embedded capture. Nested consumers share one
+     * native lock; every lease is harmless after output destruction and never dereferences it late.
+     */
+    fun lockSoftwareCursors(): AutoCloseable {
+        assertOwner()
+        check(!disposed && isAlive) { "Cannot lock cursors on a destroyed output" }
+        if (softwareCursorLocks == 0) WlrootsNative.wlr_output_lock_software_cursors(handle, true)
+        softwareCursorLocks++
+        var released = false
+        return AutoCloseable {
+            assertOwner()
+            if (!released) {
+                released = true
+                if (!disposed) {
+                    check(softwareCursorLocks > 0)
+                    softwareCursorLocks--
+                    if (softwareCursorLocks == 0) WlrootsNative.wlr_output_lock_software_cursors(handle, false)
+                }
+            }
+        }
+    }
 
     /**
      * Names the output, attaches listeners, initializes rendering and commits
@@ -194,6 +218,12 @@ public class WlrootsOutput(
 
     private fun disposeInternal(removeFromLayout: Boolean) {
         if (disposed) return
+        // disposeInternal also runs inside the native destroy signal, while the handle is valid.
+        // Later consumer closes only clear their lease bookkeeping.
+        if (softwareCursorLocks != 0) {
+            WlrootsNative.wlr_output_lock_software_cursors(handle, false)
+            softwareCursorLocks = 0
+        }
         disposed = true
         closeListeners()
         observation.update(observation.value.copy(enabled = false, isAlive = false))

@@ -65,7 +65,11 @@ internal fun popupConstraintBounds(
  * The union always covers the committed content geometry; the root surface
  * already includes the negative geometry offset in its position.
  */
-internal fun nativeSurfaceUnion(content: IntSize, surfaces: List<WindowSurface>): IntRect {
+internal fun nativeSurfaceUnion(
+    content: IntSize,
+    surfaces: List<WindowSurface>,
+    previous: IntRect? = null,
+): IntRect {
     var left = 0
     var top = 0
     var right = content.width
@@ -77,6 +81,9 @@ internal fun nativeSurfaceUnion(content: IntSize, surfaces: List<WindowSurface>)
         right = maxOf(right, surface.x + surface.size.width)
         bottom = maxOf(bottom, surface.y + surface.size.height)
     }
+    if (previous != null && previous.left == left && previous.top == top &&
+        previous.right == right && previous.bottom == bottom
+    ) return previous
     return IntRect(left, top, right, bottom)
 }
 

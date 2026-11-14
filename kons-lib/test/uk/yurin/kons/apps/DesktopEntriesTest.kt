@@ -5,6 +5,8 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -118,6 +120,103 @@ class DesktopEntriesTest {
         assertEquals(listOf("Konsole", "My Editor"), apps.map { it.name })
         assertEquals("kde-konsole.desktop", apps.first().id)
         assertEquals("editor --mine", apps.last().exec)
+    }
+
+    @Test
+    fun nominatedMetadataIncludesLocalizedNoDisplayAndDbusOnlyHandlersWithoutChangingLauncherFilters() {
+        val user = tmp.resolve("user")
+        entry(user, "visible.desktop", "Name=Visible", "Exec=visible", "Icon=visible-icon")
+        entry(user, "hidden-from-menu.desktop", "Name=Hidden from menu", "Exec=hidden", "NoDisplay=true")
+        entry(
+            user, "org.example.Handler.desktop", "Name=Handler", "Name[zh_CN]=处理\\s程序",
+            "Icon=handler\\sicon", "DBusActivatable=true", "NoDisplay=true",
+        )
+        entry(user, "broken.desktop", "Name=Not launchable")
+        entry(user, "missing.desktop", "Name=Missing", "DBusActivatable=true", "TryExec=missing")
+        entry(user, "tombstone.desktop", "Name=Deleted", "DBusActivatable=true", "Hidden=true")
+        val scanner = DesktopAppScanner(
+            XdgDirs(
+                mapOf(
+                    "HOME" to tmp.resolve("home").toString(), "XDG_DATA_HOME" to user.toString(),
+                    "XDG_DATA_DIRS" to tmp.resolve("system").toString(), "LC_ALL" to "zh_CN.UTF-8", "PATH" to "",
+                ),
+            ),
+            desktops = listOf("Kons"),
+        )
+
+        assertEquals(listOf("visible.desktop"), scanner.scan().map { it.id })
+        val metadata = scanner.lookupMetadata(
+            listOf("visible", "hidden-from-menu.desktop", "org.example.Handler", "broken.desktop", "missing.desktop", "tombstone.desktop"),
+        )
+        assertEquals(DesktopApplicationMetadata("visible.desktop", "Visible", "visible-icon"), metadata["visible"])
+        assertEquals("Hidden from menu", metadata["hidden-from-menu.desktop"]?.name)
+        assertEquals(
+            DesktopApplicationMetadata("org.example.Handler.desktop", "处理 程序", "handler icon"),
+            metadata["org.example.Handler"],
+        )
+        assertFalse("org.example.Handler.desktop" in metadata, "lookup keys must retain the requested spelling")
+        assertFalse("broken.desktop" in metadata)
+        assertFalse("missing.desktop" in metadata)
+        assertFalse("tombstone.desktop" in metadata)
+    }
+
+    @Test
+    fun nominatedMetadataUsesTheSameNestedHyphenAndHiddenPrecedenceIndexAsTheLauncher() {
+        val user = tmp.resolve("user")
+        val system = tmp.resolve("system")
+        entry(system, "nested-with-hyphen/tool-name.desktop", "Name=Nested", "DBusActivatable=true")
+        entry(system, "literal-hyphen.desktop", "Name=Literal", "Exec=literal")
+        entry(system, "vendor/tool.desktop", "Name=Nested collision", "Exec=nested")
+        entry(user, "vendor-tool.desktop", "Name=User literal", "Exec=user", "NoDisplay=true")
+        entry(system, "deleted.desktop", "Name=Lower", "Exec=lower")
+        entry(user, "deleted.desktop", "Hidden=true")
+        val scanner = DesktopAppScanner(
+            XdgDirs(
+                mapOf(
+                    "HOME" to tmp.resolve("home").toString(), "XDG_DATA_HOME" to user.toString(),
+                    "XDG_DATA_DIRS" to system.toString(), "PATH" to "",
+                ),
+            ),
+            desktops = listOf("Kons"),
+        )
+        assertEquals(listOf("literal-hyphen.desktop"), scanner.scan().map { it.id })
+        val metadata = scanner.lookupMetadata(
+            listOf("nested-with-hyphen-tool-name", "literal-hyphen.desktop", "vendor-tool", "deleted"),
+        )
+        assertEquals("Nested", metadata["nested-with-hyphen-tool-name"]?.name)
+        assertEquals("nested-with-hyphen-tool-name.desktop", metadata["nested-with-hyphen-tool-name"]?.id)
+        assertEquals("Literal", metadata["literal-hyphen.desktop"]?.name)
+        assertEquals("User literal", metadata["vendor-tool"]?.name)
+        assertFalse("deleted" in metadata, "a Hidden tombstone must mask a valid lower-precedence handler")
+    }
+
+    @Test
+    fun aNewScanInvalidatesTargetedMetadataAndMissingIdCaches() {
+        val user = tmp.resolve("user")
+        entry(user, "handler.desktop", "Name=Before", "DBusActivatable=true")
+        val scanner = DesktopAppScanner(
+            XdgDirs(
+                mapOf(
+                    "HOME" to tmp.resolve("home").toString(), "XDG_DATA_HOME" to user.toString(),
+                    "XDG_DATA_DIRS" to tmp.resolve("system").toString(), "PATH" to "",
+                ),
+            ),
+            desktops = listOf("Kons"),
+        )
+        scanner.scan()
+        assertEquals("Before", scanner.lookupMetadata(listOf("handler"))["handler"]?.name)
+        assertTrue(scanner.lookupMetadata(listOf("later")).isEmpty())
+        entry(user, "handler.desktop", "Name=After", "DBusActivatable=true")
+        entry(user, "later.desktop", "Name=Later", "DBusActivatable=true")
+        assertEquals("Before", scanner.lookupMetadata(listOf("handler"))["handler"]?.name)
+        assertTrue(scanner.lookupMetadata(listOf("later")).isEmpty())
+
+        scanner.scan()
+        assertEquals("After", scanner.lookupMetadata(listOf("handler"))["handler"]?.name)
+        assertEquals("Later", scanner.lookupMetadata(listOf("later"))["later"]?.name)
+        Files.delete(user.resolve("applications/handler.desktop"))
+        scanner.scan()
+        assertTrue(scanner.lookupMetadata(listOf("handler")).isEmpty())
     }
 
     @Test

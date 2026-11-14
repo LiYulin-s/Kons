@@ -50,6 +50,9 @@ Java_org_jetbrains_skiko_SystemThemeHelper_getCurrentSystemTheme(JNIEnv*, jobjec
         "org.freedesktop.portal.Settings",
         "Read"), dbus_message_unref);
     if (!request) return 2;
+    // The compositor owns frontend startup/readiness. Theme discovery may read
+    // an existing frontend, but must not activate one (and its desktop backends).
+    dbus_message_set_auto_start(request.get(), false);
     const char* category = "org.freedesktop.appearance";
     const char* key = "color-scheme";
     if (!dbus_message_append_args(request.get(),

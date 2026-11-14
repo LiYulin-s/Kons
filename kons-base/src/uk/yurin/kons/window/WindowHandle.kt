@@ -54,6 +54,7 @@ public interface WindowSurface {
     public val y: Int
     public val size: IntSize
     public val inputRegions: List<IntRect>
+    /** Native content revision, including committed state first observed after its commit event. */
     public val generation: Long
     public val isAlive: Boolean
     public val isMapped: Boolean

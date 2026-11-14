@@ -8,7 +8,7 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
-import uk.yurin.kons.shell.appearance.WallpaperKind
+import uk.yurin.kons.shell.appearance.WallpaperPreferences
 import uk.yurin.kons.shell.launcher.LauncherState
 
 /** Shell appearance settings. Persisted as one value; independent of applets. */
@@ -18,7 +18,7 @@ internal data class SettingsState(
     val darkTheme: Boolean = true,
     val dynamicColor: Boolean = true,
     @Serializable(with = PaletteStyleSerializer::class) val paletteStyle: PaletteStyle = PaletteStyle.TonalSpot,
-    @Serializable(with = WallpaperKindSerializer::class) val wallpaperKind: WallpaperKind = WallpaperKind.Aurora,
+    val wallpaperKind: WallpaperPreferences = WallpaperPreferences(),
     val reduceTransparency: Boolean = false,
     val launcher: LauncherState = LauncherState(),
 )
@@ -33,14 +33,3 @@ internal object PaletteStyleSerializer : KSerializer<PaletteStyle> {
         PaletteStyle.fromNameOrNull(decoder.decodeString()) ?: PaletteStyle.TonalSpot
 }
 
-/** Wallpaper presets by name; a preset removed in a future build falls back to Aurora. */
-internal object WallpaperKindSerializer : KSerializer<WallpaperKind> {
-    override val descriptor = PrimitiveSerialDescriptor("WallpaperKind", PrimitiveKind.STRING)
-
-    override fun serialize(encoder: Encoder, value: WallpaperKind) = encoder.encodeString(value.name)
-
-    override fun deserialize(decoder: Decoder): WallpaperKind {
-        val name = decoder.decodeString()
-        return WallpaperKind.entries.firstOrNull { it.name == name } ?: WallpaperKind.Aurora
-    }
-}

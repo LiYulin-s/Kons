@@ -71,6 +71,8 @@ public interface WlrootsEvents {
     fun newInput(device: WlrootsInputDevice) {}
     fun newToplevel(toplevel: WlrootsToplevel) {}
     fun newPopup(popup: MemorySegment) {}
+    /** A validated xdg-activation request; the host applies normal WM/placement focus policy. */
+    fun activationRequested(id: ToplevelId) {}
 }
 
 /**
@@ -126,6 +128,7 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     private var nextToplevelId = 1L
     private var nextInputId = 1L
     private var seatValue: WlrootsSeat? = null
+    private var desktopProtocols: XdgDesktopProtocols? = null
 
     private var socketNameValue: String? = null
     private var desktopBoundsValue: NativeRect = NativeRect.Empty
@@ -265,6 +268,15 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
                 check(!it.isNullAddress()) { "wlr_seat_create(display, \"seat0\") failed" }
             }
             seatValue = WlrootsSeat(this, seatPtr)
+            desktopProtocols = XdgDesktopProtocols(
+                backend = this,
+                findToplevel = { handle ->
+                    toplevelList[handle.address()]?.takeIf { it.state.value.isAlive }?.id
+                },
+                onActivationRequested = { id ->
+                    if (!closed.get() && !stopRequested) events.activationRequested(id)
+                },
+            )
 
             registerNativeListeners()
         } catch (error: Throwable) {
@@ -388,6 +400,33 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
         for (output in outputList) output.scheduleFrame()
     }
 
+    /**
+     * Resolves an xdg-foreign v2 export's raw handle to an existing stable id.
+     * Call on the owner thread, without the portal's `wayland:` prefix. Unknown,
+     * revoked and X11 handles have no mapping.
+     */
+    fun resolveForeignToplevel(handle: String): ToplevelId? {
+        assertThread()
+        if (closed.get() || stopRequested) return null
+        return desktopProtocols?.resolveForeignToplevel(handle)
+    }
+
+    /**
+     * Issues a single-use, 30-second xdg-activation token for a trusted local
+     * user action. The caller must invoke this from the explicit confirmation,
+     * notification action or shortcut activation, never merely on receipt of an
+     * application request. [appId] is only a launch hint, not authorization.
+     *
+     * Uses the real seat and its current display serial. There is no invented
+     * client source surface for compositor-owned UI, and no arbitrary token
+     * import. Call on the owner thread before deferring the user action.
+     */
+    fun createActivationToken(appId: String): String? {
+        assertThread()
+        if (closed.get() || stopRequested) return null
+        return desktopProtocols?.createActivationToken(appId)
+    }
+
     /** Throws unless called on the compositor/dispatcher owner thread. */
     fun assertThread() {
         dispatcherValue?.assertThread()
@@ -403,6 +442,8 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     private fun closeInternal() {
         stopRequested = true
         destroyClientsInternal()
+        desktopProtocols?.close()
+        desktopProtocols = null
         closeNativeListeners()
         for (toplevel in toplevelList.values.toList()) toplevel.dispose()
         toplevelList.clear()

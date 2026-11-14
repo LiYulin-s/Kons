@@ -23,6 +23,7 @@ import uk.yurin.kons.shell.appearance.LocalMonetSeed
 import uk.yurin.kons.shell.appearance.Wallpaper
 import uk.yurin.kons.shell.appearance.WallpaperContent
 import uk.yurin.kons.shell.appearance.WallpaperKind
+import uk.yurin.kons.shell.appearance.WallpaperPreferences
 import uk.yurin.kons.shell.settings.SettingsState
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 class ThemeTest {
@@ -160,9 +161,9 @@ class ThemeTest {
     }
 
     @Test
-    fun meshWallpapersProduceDistinctExtractedMonetSeeds() {
+    fun changingMeshWallpaperUpdatesTheEffectiveSeedAndAnimatedTheme() {
         var theme by mutableStateOf(SettingsState(darkTheme = true, dynamicColor = true))
-        var kind by mutableStateOf(WallpaperKind.Aurora)
+        var kind by mutableStateOf(WallpaperPreferences())
         var observedPrimary = Color.Unspecified
         var observedSeed = Color.Unspecified
         val scene = testShellScene(100, 100, TestShellScope(scope)) {
@@ -195,10 +196,11 @@ class ThemeTest {
             val auroraSeed = observedSeed
             val auroraPrimary = observedPrimary
 
-            kind = WallpaperKind.Ember
+            kind = WallpaperPreferences(WallpaperKind.Ember)
             frame()
             awaitCondition("Ember extraction") { observedSeed != auroraSeed }
             assertNotEquals(auroraSeed, observedSeed)
+            awaitCondition("Ember animated theme") { observedPrimary != auroraPrimary }
             assertNotEquals(auroraPrimary, observedPrimary)
 
             theme = theme.copy(dynamicColor = false)

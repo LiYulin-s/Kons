@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Kons
+Comment=Compose-based Wayland desktop
+Exec=kons-shell --session
+TryExec=kons-shell
+Type=Application

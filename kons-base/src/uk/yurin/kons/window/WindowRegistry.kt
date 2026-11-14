@@ -65,6 +65,11 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
 
     fun windowForSurface(surface: MemorySegment): NativeWindow? = surfaces[surface.address()]?.value?.window
 
+    fun window(id: WindowId): NativeWindow? {
+        runtime.backend.assertThread()
+        return windows[ToplevelId(id.value)]?.window
+    }
+
     fun newToplevel(toplevel: WlrootsToplevel) {
         runtime.backend.assertThread()
         if (closed || windows.containsKey(toplevel.id)) return
@@ -178,6 +183,7 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
                 window.surfaces.addAll(entry.collected)
             }
         }
+        runtime.captureWindowChanged(window.id)
     }
 
     private fun ensureSurface(entry: Entry, surface: MemorySegment): SurfaceRecord {
@@ -203,8 +209,7 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
     }
 
     fun sendFrameDone(output: WlrootsOutput, nanoTime: Long) {
-        timespec.tv_sec(whenValue, nanoTime / 1_000_000_000L)
-        timespec.tv_nsec(whenValue, nanoTime % 1_000_000_000L)
+        runtime.backend.assertThread()
         for (entry in windows.values) {
             val window = entry.window
             val p = window.presentation ?: continue
@@ -221,10 +226,25 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
             if (!windowBounds.intersects(output.state.value.bounds)) {
                 continue
             }
-            entry.lastFrameTime = nanoTime
-            for (surface in window.surfaces) {
-                if (surface.isAlive && surface.isMapped) C.wlr_surface_send_frame_done(surface.handle, whenValue)
-            }
+            sendFrameDone(entry, nanoTime)
+        }
+    }
+
+    /** Successful capture advances mapped clients even when no presentation/output currently sees them. */
+    fun sendCapturedFrameDone(id: WindowId, nanoTime: Long) {
+        runtime.backend.assertThread()
+        val entry = windows[ToplevelId(id.value)] ?: return
+        if (!entry.window.isAlive || !entry.window.isMapped) return
+        sendFrameDone(entry, nanoTime)
+    }
+
+    private fun sendFrameDone(entry: Entry, nanoTime: Long) {
+        if (entry.lastFrameTime == nanoTime) return
+        entry.lastFrameTime = nanoTime
+        timespec.tv_sec(whenValue, nanoTime / 1_000_000_000L)
+        timespec.tv_nsec(whenValue, nanoTime % 1_000_000_000L)
+        for (surface in entry.window.surfaces) {
+            if (surface.isAlive && surface.isMapped) C.wlr_surface_send_frame_done(surface.handle, whenValue)
         }
     }
 
@@ -291,6 +311,11 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
             val sizeChanged = size != value.size
             value.size = size
             value.isMapped = wlr_surface.mapped(value.handle)
+            // new_subsurface is emitted when the child enters the parent's
+            // current tree, after its synchronized first commit may have run.
+            // Seed that already-mapped state: a static child need not commit
+            // again, and all presentation/capture draws require a revision.
+            if (value.isMapped && value.generation == 0L) value.generation = 1L
             if (sizeChanged || !inputRegionInitialized ||
                 (wlr_surface_state.committed(current) and C.WLR_SURFACE_STATE_INPUT_REGION()) != 0
             ) {
@@ -326,6 +351,7 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
             surfaces.remove(value.handle.address())
             entry.records.remove(this)
             entry.window.surfaces.remove(value)
+            runtime.captureWindowChanged(entry.window.id)
             runtime.invalidate()
         }
     }
@@ -382,6 +408,7 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
                 }
             }
             if (state.isMapped != wasMapped) publishWindows()
+            runtime.captureWindowChanged(window.id)
             runtime.invalidate()
         }
 
@@ -401,6 +428,7 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
             popups.clear()
             records.toList().forEach { it.dispose() }
             window.surfaces.clear()
+            runtime.captureWindowChanged(window.id)
             runtime.invalidate()
         }
     }
