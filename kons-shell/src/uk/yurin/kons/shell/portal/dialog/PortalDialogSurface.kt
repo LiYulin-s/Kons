@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uk.yurin.kons.apps.AppIconLoader
+import uk.yurin.kons.shell.inputmethod.InputMethodOwner
+import uk.yurin.kons.shell.inputmethod.imePresentation
 import uk.yurin.kons.shell.launcher.AppIconFallback
 
 /** Bounded in-scene surface shared by portal pages; neither scrim nor focus loss cancels a request. */
@@ -119,6 +121,7 @@ internal fun PortalDialogSurface(
                 tonalElevation = 8.dp,
                 shadowElevation = 12.dp,
                 modifier = Modifier
+                    .imePresentation(InputMethodOwner.Portal(identity))
                     .testTag("portal-dialog-surface")
                     .semantics { this.paneTitle = paneTitle; isTraversalGroup = true }
                     .onGloballyPositioned { state.positioned(identity, it.boundsInRoot()) }

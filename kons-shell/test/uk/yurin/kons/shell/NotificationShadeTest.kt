@@ -117,9 +117,10 @@ class NotificationShadeTest {
                             if (it) navigation.openDrawer(ActiveDrawer.Top) else navigation.closeDrawer(ActiveDrawer.Top)
                         },
                         onLauncher = {},
+                        selectedApplet = navigation.selectedTopbarApplet,
+                        onSelectApplet = navigation::selectTopbarApplet,
                         notifications = notifications,
                         onOpenNotifications = navigation::openNotifications,
-                        onOpenShortcuts = navigation::openShortcuts,
                         notificationDragModifier = notificationShadeDragModifier(state, !drag.isActive),
                     )
                     NotificationShade(
@@ -455,7 +456,7 @@ class NotificationShadeTest {
             scene.frame()
             navigation.openAppletSettings()
             scene.stage(ShadeStage.Controls)
-            scene.await("settings route focused") { scene.text("Applets & Placement") != null }
+            scene.await("settings route focused") { scene.text("Applets") != null }
             assertEquals(1, host.unreadCount)
             scene.escape()
             scene.await("settings home") { navigation.settingsBackStack.last() == SettingsRoute.Home }
@@ -560,7 +561,7 @@ class NotificationShadeTest {
                 }
                 navigation.openAppletSettings()
                 scene.stage(ShadeStage.Controls)
-                scene.await("settings content") { scene.text("Brightness enabled") != null }
+                scene.await("settings content") { scene.description("Brightness enabled") != null }
                 scene.settleVisuals()
                 scene.render(time * 1_000_000).use { image ->
                     image.encodeToData()!!.use { data ->
@@ -626,6 +627,9 @@ class NotificationShadeTest {
             closeDrawers = navigation::closePanels,
             onCloseSlot = {},
             onMoveSlotToWorkspace = wm::moveSlotToWorkspace,
+            toggleInputMethod = {},
+            nextInputMethod = {},
+            toggleOnScreenKeyboard = {},
             applets = applets,
             settings = SettingsHost(null),
             store = null,
@@ -711,9 +715,9 @@ class NotificationShadeTest {
             assertEquals(ActiveDrawer.Right, navigation.activeDrawer)
             consumeNative = false
             scene.frame()
-            scene.click(assertNotNull(scene.tag("topbar-shortcuts-button")))
+            scene.click(assertNotNull(scene.tag("topbar-applet-${BrightnessApplet.id}")))
             scene.stage(ShadeStage.Closed)
-            assertTrue(navigation.shortcutSheetOpen, "the scrim must leave topbar switching available")
+            assertEquals(BrightnessApplet, navigation.selectedTopbarApplet, "the scrim must leave topbar switching available")
             navigation.closePanels()
             scene.settleVisuals()
             scene.pointer(PointerEventType.Press, Offset(700f, 300f), true)

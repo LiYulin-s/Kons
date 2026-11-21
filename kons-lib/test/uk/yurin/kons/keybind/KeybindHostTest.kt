@@ -38,9 +38,12 @@ import uk.yurin.kons.display.DisplayEffectsHost
 import uk.yurin.kons.notification.NotificationHost
 import uk.yurin.kons.notification.NotificationsAdapter
 import uk.yurin.kons.scope.Applications
+import uk.yurin.kons.scope.InputMethods
 import uk.yurin.kons.scope.ShellChrome
 import uk.yurin.kons.scope.ShellScope
+import uk.yurin.kons.scope.MediaControls
 import uk.yurin.kons.scope.Shortcuts
+import uk.yurin.kons.scope.SystemControls
 import uk.yurin.kons.scope.WindowManagement
 
 @OptIn(InternalComposeUiApi::class)
@@ -59,6 +62,9 @@ class KeybindHostTest {
         override val displayEffects = DisplayEffectsHost()
         override val chrome: ShellChrome get() = error("Host commands do not use shell chrome")
         override val shortcuts: Shortcuts get() = error("Host commands do not query hints")
+        override val inputMethod: InputMethods get() = error("Host commands do not use input methods")
+        override val media: MediaControls get() = error("Host commands do not use media")
+        override val system: SystemControls get() = error("Host commands do not use system")
     }
     private val dispatcher = KeybindDispatcher(commandScope) { handlers }
 

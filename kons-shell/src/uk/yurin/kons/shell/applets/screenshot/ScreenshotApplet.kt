@@ -1,6 +1,7 @@
 package uk.yurin.kons.shell.applets.screenshot
 
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import uk.yurin.kons.applet.AppletSpec
 import uk.yurin.kons.applet.AppletTileSpan
@@ -17,26 +18,33 @@ internal val ScreenshotApplet: AppletSpec<ScreenshotPreferences> = applet(
     defaultPreferences = { ScreenshotPreferences() },
     id = "uk.yurin.kons.shell.ScreenshotState",
 ) {
+    popoverSize(width = 320.dp, height = 340.dp, wrapHeight = true)
+
     compact { _, modifier ->
         ShellIcon(Res.drawable.ic_photo_camera, null, modifier)
     }
 
-    tile(span = AppletTileSpan.Half) { preferences, modifier, onExpand ->
-        val capture = screenCapture
-        QuickControlTile(
-            label = if (capture.isCapturing) "Capturing…" else "Capture screen",
-            icon = { ShellIcon(Res.drawable.ic_photo_camera, null) },
-            onClick = {
-                coroutineScope.launch {
-                    capture.capture(notify = preferences.value.notifyOnCapture)
-                }
-            },
-            modifier = modifier.testTag("capture-screen-tile"),
-            enabled = !capture.isCapturing,
-            emphasized = true,
-            onExpand = onExpand,
-            expandLabel = "Expand Screenshot",
-        )
+    compactLabel { "" }
+
+    grid { preferences ->
+        item(key = "capture", span = AppletTileSpan.Half) { modifier ->
+            val capture = screenCapture
+            QuickControlTile(
+                label = if (capture.isCapturing) "Capturing…" else "Capture screen",
+                icon = { ShellIcon(Res.drawable.ic_photo_camera, null) },
+                onClick = {
+                    coroutineScope.launch {
+                        capture.capture(notify = preferences.value.notifyOnCapture)
+                    }
+                },
+                modifier = modifier.testTag("capture-screen-tile"),
+                enabled = !capture.isCapturing,
+                emphasized = true,
+                expanded = expanded,
+                onExpand = ::toggleExpanded,
+                expandLabel = "Expand Screenshot",
+            )
+        }
     }
 
     full { preferences, modifier ->

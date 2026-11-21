@@ -29,8 +29,7 @@ The separate `wlroots` module owns protocols/lifecycles; `skiko` owns rendering.
 Run from the repository root with JDK 25 selected:
 
 ```sh
-# If an installed JDK 25 is unavailable:
-export JAVA_HOME="$(./tools/bootstrap-jdk.sh)"
+export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
 
 ./gradlew build
 # Routine tests: prevent inherited environment variables enabling native scenarios.
@@ -64,7 +63,7 @@ Unset native opt-ins for focused tests too. No CLI lint/formatter task is config
 
 ## Runtime/Tooling Preferences
 
-- Target Linux x86_64, JDK 25 and wlroots 0.21. Use the checked-in Gradle wrapper and version catalog. Gradle toolchain auto-download is disabled; the bootstrap script owns the pinned JDK download.
+- Target Linux x86_64, JDK 25 and wlroots 0.21. Use the checked-in Gradle wrapper and version catalog. Gradle toolchain auto-download is disabled; select a local JDK 25 via `JAVA_HOME`.
 - Native builds require C/C++, CMake, Ninja, pkg-config, curl and the development libraries listed in README, including EGL/GLES, Wayland, X11 and dbus-1. Headless rendering still needs real EGL/GLES; X11 is a link dependency, not an AWT backend.
 - Preserve root Compose/Skiko substitutions and ABI alignment. Do not add upstream Skiko/AWT runtimes or use `publishToMavenLocal`. Compose still brings local Skiko/wlroots transitively into API dependency resolution; do not claim its resolved graph is native-free.
 - jextract provisioning belongs to its Gradle plugin. Change `wlroots/src/main/c/wlroots.h` and `jextract.args`, not generated Java; installed runtime libraries must match the generation headers.

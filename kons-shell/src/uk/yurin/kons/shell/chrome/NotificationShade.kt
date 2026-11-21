@@ -40,10 +40,13 @@ import uk.yurin.kons.applet.AppletPlacementConfig
 import uk.yurin.kons.keybind.KeybindHost
 import uk.yurin.kons.notification.NotificationHost
 import uk.yurin.kons.applet.AppletSpec
+import uk.yurin.kons.shell.inputmethod.InputMethodOwner
+import uk.yurin.kons.shell.inputmethod.imePresentation
 import uk.yurin.kons.shell.interaction.shellInputGate
 import uk.yurin.kons.shell.settings.SettingsPanel
 import uk.yurin.kons.shell.settings.SettingsRoute
 import uk.yurin.kons.shell.settings.SettingsState
+import uk.yurin.kons.shell.ui.shellFocusTrap
 import uk.yurin.kons.shell.workspace.AppletPlacement
 import uk.yurin.kons.shell.workspace.SlotId
 
@@ -147,11 +150,16 @@ internal fun NotificationShade(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = colors.surfaceContainerLow.copy(alpha = if (reduceTransparency) 1f else 0.94f),
                 contentColor = colors.onSurface,
-                modifier = if (surfacePlaced && state.isVisible) {
-                    Modifier.testTag("notification-shade-surface")
-                } else {
-                    Modifier.clearAndSetSemantics {}
-                },
+                modifier = Modifier
+                    .imePresentation(InputMethodOwner.NotificationShade)
+                    .shellFocusTrap(enabled = interactive)
+                    .then(
+                        if (surfacePlaced && state.isVisible) {
+                            Modifier.testTag("notification-shade-surface")
+                        } else {
+                            Modifier.clearAndSetSemantics {}
+                        },
+                    ),
             ) {
                 Column(Modifier.fillMaxSize()) {
                     SettingsPanel(
@@ -187,9 +195,9 @@ internal fun NotificationShade(
                         Modifier
                             .fillMaxWidth()
                             .layout { measurable, constraints ->
-                                // Keep the normal handle, but never consume the body on tiny outputs.
+                                // Keep a compact handle, without consuming body space on tiny outputs.
                                 val gripHeight = minOf(
-                                    48.dp.roundToPx(),
+                                    32.dp.roundToPx(),
                                     if (constraints.hasBoundedHeight) constraints.maxHeight / 4 else Int.MAX_VALUE,
                                 )
                                 val grip = measurable.measure(

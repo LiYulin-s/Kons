@@ -182,7 +182,7 @@ class SlotAppearanceTest {
         val center: Offset get() = Offset(viewportX + x + width / 2f, viewportY + y + height / 2f)
     }
 
-    private fun scene(fixture: Fixture) = ImageComposeScene(800, 500) {
+    private fun scene(fixture: Fixture) = testInputMethodScene(800, 500) {
         val realGraphics = LocalGraphicsContext.current
         val graphics = remember(realGraphics) { CountingGraphicsContext(realGraphics) }
         fixture.graphics = graphics

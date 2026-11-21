@@ -1,8 +1,8 @@
 /*
  * Real Wayland client for the compositor's native portal-parent/activation tests.
  * Generate client-header + private-code for installed xdg-shell,
- * xdg-foreign-unstable-v2 and xdg-activation-v1 XMLs, then link this file and
- * those protocol C files with pkg-config --cflags --libs wayland-client.
+ * xdg-foreign-unstable-v2, xdg-activation-v1 and text-input-unstable-v3 XMLs,
+ * then link these files with pkg-config --cflags --libs wayland-client xkbcommon.
  *
  * stdout: HANDLE <handle>, INPUT <serial>, TOKEN <mode> <token>, READY <app-id>,
  * ACTIVATED_ENV <token>, SUBSURFACE -24 24 48 32, POPUP <x> <y> <width> <height>,
@@ -17,6 +17,19 @@
  * Nothing synthesizes a client input serial: valid/no-source require an actual
  * seat enter/key/button event delivered by the compositor first.
  * Optional --no-stdin keeps a frontend-launched GUI alive with /dev/null stdin.
+ * --text-input opts into two independent real v3 editors (object 0=A, 1=B).
+ * IM records are JSON after the "IM " prefix; all offsets are UTF-8 bytes.
+ * im-enable <object> deliberately does not disable the other object, allowing
+ * conflicting-enable assertions. im-switch <object> disables before enabling.
+ * im-disable/im-destroy/im-create/im-state <object> control/query its lifecycle.
+ * im-surrounding <object> <cursor> <anchor> <UTF-8 hex or -> initializes actual
+ * editor contents/selection; im-selection <object> <cursor> <anchor> moves it.
+ * im-cursor <object> <x> <y> <width> <height> and
+ * im-content <object> <hints> <purpose> send the corresponding v1 state.
+ * im-surrounding-none/im-cursor-none <object> test unsupported optional state.
+ * IM mode applies real raw xkb keyboard input as well as v3 edit transactions;
+ * it never generates candidate text or interprets a key as an IM commit.
+ * DONE remains a display roundtrip barrier, not an asynchronous IM completion.
  * XDG_ACTIVATION_TOKEN is removed from the environment and consumed once, after
  * the initial buffer has been mapped; ACTIVATED_ENV records its roundtrip.
  */
@@ -24,6 +37,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <poll.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,9 +46,12 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
 #include "xdg-shell-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
 
 #define UNUSED __attribute__((unused))
 #define WIDTH 160
@@ -44,6 +61,9 @@
 #define CHILD_HEIGHT 32
 #define CURSOR_WIDTH 12
 #define CURSOR_HEIGHT 8
+#define IM_OBJECT_COUNT 2
+#define IM_TEXT_CAPACITY 65536
+#define IM_SURROUNDING_LIMIT 4000
 
 struct client;
 
@@ -64,6 +84,50 @@ enum cursor_mode {
     CURSOR_HIDDEN,
 };
 
+struct editor {
+    char value[IM_TEXT_CAPACITY];
+    size_t length;
+    size_t cursor;
+    size_t anchor;
+    char preedit[IM_TEXT_CAPACITY];
+    int32_t preedit_cursor_begin;
+    int32_t preedit_cursor_end;
+    bool surrounding_supported;
+    bool cursor_supported;
+    int32_t rect_x;
+    int32_t rect_y;
+    int32_t rect_width;
+    int32_t rect_height;
+    uint32_t hints;
+    uint32_t purpose;
+    uint64_t revision;
+};
+
+struct text_input {
+    struct client *client;
+    struct zwp_text_input_v3 *handle;
+    unsigned index;
+    struct wl_surface *surface;
+    bool enabled;
+    bool state_dirty;
+    bool surrounding_sent;
+    bool cursor_sent;
+    uint32_t commits;
+    uint32_t change_cause;
+    struct editor editor;
+    struct {
+        char preedit[IM_TEXT_CAPACITY];
+        char commit[IM_TEXT_CAPACITY];
+        int32_t cursor_begin;
+        int32_t cursor_end;
+        uint32_t before;
+        uint32_t after;
+        bool has_preedit;
+        bool has_commit;
+        bool has_delete;
+    } pending;
+};
+
 struct client {
     struct wl_display *display;
     struct wl_registry *registry;
@@ -73,6 +137,14 @@ struct client {
     struct wl_seat *seat;
     struct wl_keyboard *keyboard;
     struct wl_pointer *pointer;
+    struct wl_surface *keyboard_focus;
+    bool text_input_mode;
+    struct zwp_text_input_manager_v3 *text_input_manager;
+    struct text_input text_inputs[IM_OBJECT_COUNT];
+    struct text_input *raw_editor;
+    struct xkb_context *xkb_context;
+    struct xkb_keymap *xkb_keymap;
+    struct xkb_state *xkb_state;
     struct xdg_wm_base *wm;
     struct zxdg_exporter_v2 *exporter;
     struct xdg_activation_v1 *activation;
@@ -128,6 +200,412 @@ static void fail(const char *message) {
     exit(1);
 }
 
+static bool utf8_valid(const char *text, size_t length) {
+    for (size_t i = 0; i < length;) {
+        unsigned char first = (unsigned char)text[i++];
+        if (first < 0x80) {
+            if (first == 0) return false;
+            continue;
+        }
+        unsigned continuation;
+        uint32_t scalar;
+        uint32_t minimum;
+        if (first >= 0xc2 && first <= 0xdf) {
+            continuation = 1; scalar = first & 0x1f; minimum = 0x80;
+        } else if (first >= 0xe0 && first <= 0xef) {
+            continuation = 2; scalar = first & 0x0f; minimum = 0x800;
+        } else if (first >= 0xf0 && first <= 0xf4) {
+            continuation = 3; scalar = first & 0x07; minimum = 0x10000;
+        } else {
+            return false;
+        }
+        if (continuation > length - i) return false;
+        for (unsigned j = 0; j < continuation; ++j) {
+            unsigned char next = (unsigned char)text[i++];
+            if ((next & 0xc0) != 0x80) return false;
+            scalar = (scalar << 6) | (next & 0x3f);
+        }
+        if (scalar < minimum || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) return false;
+    }
+    return true;
+}
+
+static bool utf8_boundary(const char *text, size_t length, size_t offset) {
+    return offset <= length && (offset == length || ((unsigned char)text[offset] & 0xc0) != 0x80);
+}
+
+static size_t previous_scalar(const char *text, size_t offset) {
+    if (offset == 0) return 0;
+    do { --offset; } while (((unsigned char)text[offset] & 0xc0) == 0x80);
+    return offset;
+}
+
+static size_t next_scalar(const char *text, size_t length, size_t offset) {
+    if (offset == length) return length;
+    do { ++offset; } while (offset < length && ((unsigned char)text[offset] & 0xc0) == 0x80);
+    return offset;
+}
+
+static void copy_im_text(char *destination, const char *text) {
+    if (!text) text = "";
+    size_t length = strlen(text);
+    if (length >= IM_TEXT_CAPACITY || !utf8_valid(text, length)) fail("invalid UTF-8 or oversized text-input event");
+    memcpy(destination, text, length + 1);
+}
+
+static void json_string_part(const char *text, size_t length) {
+    for (size_t i = 0; i < length; ++i) {
+        unsigned char byte = (unsigned char)text[i];
+        if (byte == '"' || byte == '\\') {
+            putchar('\\'); putchar(byte);
+        } else if (byte < 0x20) {
+            printf("\\u%04x", (unsigned)byte);
+        } else {
+            putchar(byte);
+        }
+    }
+}
+
+static void json_string(const char *text) {
+    putchar('"');
+    json_string_part(text, strlen(text));
+    putchar('"');
+}
+
+static void im_log_header(const struct text_input *input, const char *event) {
+    printf("IM {\"event\":\"%s\",\"object\":%u,\"editor\":\"%c\"", event, input->index, 'A' + (int)input->index);
+}
+
+static void im_log_state(const struct text_input *input, const char *reason) {
+    const struct editor *editor = &input->editor;
+    size_t preedit_length = strlen(editor->preedit);
+    int64_t display_cursor = editor->cursor;
+    int64_t display_anchor = editor->anchor;
+    if (preedit_length) {
+        display_cursor = editor->preedit_cursor_begin < 0 ? -1 : (int64_t)editor->cursor + editor->preedit_cursor_begin;
+        display_anchor = editor->preedit_cursor_end < 0 ? -1 : (int64_t)editor->cursor + editor->preedit_cursor_end;
+    }
+    im_log_header(input, "state");
+    printf(",\"reason\":\"%s\",\"value\":", reason);
+    json_string(editor->value);
+    printf(",\"text\":\"");
+    json_string_part(editor->value, editor->cursor);
+    json_string_part(editor->preedit, preedit_length);
+    json_string_part(editor->value + editor->cursor, editor->length - editor->cursor);
+    printf("\",\"cursorBytes\":%zu,\"anchorBytes\":%zu,\"displayCursorBytes\":%" PRId64
+        ",\"displayAnchorBytes\":%" PRId64 ",\"preedit\":",
+        editor->cursor, editor->anchor, display_cursor, display_anchor);
+    json_string(editor->preedit);
+    printf(",\"preeditCursorBeginBytes\":%" PRId32 ",\"preeditCursorEndBytes\":%" PRId32
+        ",\"revision\":%" PRIu64 ",\"commits\":%" PRIu32 ",\"enabled\":%s,\"entered\":%s"
+        ",\"surroundingSupported\":%s,\"cursorSupported\":%s",
+        editor->preedit_cursor_begin, editor->preedit_cursor_end, editor->revision, input->commits,
+        input->enabled ? "true" : "false", input->surface ? "true" : "false",
+        editor->surrounding_supported ? "true" : "false", editor->cursor_supported ? "true" : "false");
+    printf(",\"hints\":%" PRIu32 ",\"purpose\":%" PRIu32
+        ",\"cursorRect\":{\"x\":%" PRId32 ",\"y\":%" PRId32 ",\"width\":%" PRId32 ",\"height\":%" PRId32 "}}\n",
+        editor->hints, editor->purpose, editor->rect_x, editor->rect_y, editor->rect_width, editor->rect_height);
+}
+
+static void im_clear_pending(struct text_input *input) {
+    input->pending.preedit[0] = '\0';
+    input->pending.commit[0] = '\0';
+    input->pending.cursor_begin = 0;
+    input->pending.cursor_end = 0;
+    input->pending.before = 0;
+    input->pending.after = 0;
+    input->pending.has_preedit = false;
+    input->pending.has_commit = false;
+    input->pending.has_delete = false;
+}
+
+static void im_clear_preedit(struct text_input *input) {
+    input->editor.preedit[0] = '\0';
+    input->editor.preedit_cursor_begin = 0;
+    input->editor.preedit_cursor_end = 0;
+    im_clear_pending(input);
+}
+
+static void im_replace(struct text_input *input, size_t start, size_t end, const char *text) {
+    struct editor *editor = &input->editor;
+    size_t inserted = strlen(text);
+    if (start > end || !utf8_boundary(editor->value, editor->length, start) ||
+            !utf8_boundary(editor->value, editor->length, end) ||
+            inserted >= IM_TEXT_CAPACITY - (editor->length - (end - start))) {
+        fail("text-input edit exceeds editor or splits UTF-8");
+    }
+    if (start == end && inserted == 0) return;
+    memmove(editor->value + start + inserted, editor->value + end, editor->length - end + 1);
+    memcpy(editor->value + start, text, inserted);
+    editor->length = editor->length - (end - start) + inserted;
+    editor->cursor = start + inserted;
+    editor->anchor = editor->cursor;
+    ++editor->revision;
+    input->state_dirty = true;
+}
+
+static void im_replace_selection(struct text_input *input, const char *text) {
+    size_t start = input->editor.cursor < input->editor.anchor ? input->editor.cursor : input->editor.anchor;
+    size_t end = input->editor.cursor > input->editor.anchor ? input->editor.cursor : input->editor.anchor;
+    im_replace(input, start, end, text);
+}
+
+static bool im_surrounding_window(const struct editor *editor, size_t *start, size_t *end) {
+    if (!editor->surrounding_supported) return false;
+    size_t low = editor->cursor < editor->anchor ? editor->cursor : editor->anchor;
+    size_t high = editor->cursor > editor->anchor ? editor->cursor : editor->anchor;
+    if (high - low > IM_SURROUNDING_LIMIT) return false;
+    size_t before = (IM_SURROUNDING_LIMIT - (high - low)) / 2;
+    *start = low > before ? low - before : 0;
+    while (!utf8_boundary(editor->value, editor->length, *start)) ++*start;
+    *end = editor->length - *start > IM_SURROUNDING_LIMIT ? *start + IM_SURROUNDING_LIMIT : editor->length;
+    while (!utf8_boundary(editor->value, editor->length, *end)) --*end;
+    return true;
+}
+
+static void im_commit_state(struct text_input *input, bool enable) {
+    struct editor *editor = &input->editor;
+    size_t start = 0, end = 0;
+    bool surrounding = im_surrounding_window(editor, &start, &end);
+    bool reset = enable || (input->enabled &&
+        (surrounding != input->surrounding_sent || editor->cursor_supported != input->cursor_sent));
+    if (reset) {
+        im_clear_preedit(input);
+        zwp_text_input_v3_enable(input->handle);
+        im_log_header(input, "enable"); puts("}");
+        input->enabled = true;
+        if (!input->client->raw_editor || input->client->raw_editor == input) input->client->raw_editor = input;
+    }
+    if (surrounding) {
+        char text[IM_SURROUNDING_LIMIT + 1];
+        memcpy(text, editor->value + start, end - start);
+        text[end - start] = '\0';
+        zwp_text_input_v3_set_surrounding_text(input->handle, text, editor->cursor - start, editor->anchor - start);
+    }
+    zwp_text_input_v3_set_text_change_cause(input->handle, input->change_cause);
+    zwp_text_input_v3_set_content_type(input->handle, editor->hints, editor->purpose);
+    if (editor->cursor_supported) {
+        zwp_text_input_v3_set_cursor_rectangle(input->handle, editor->rect_x, editor->rect_y,
+            editor->rect_width, editor->rect_height);
+    }
+    input->surrounding_sent = surrounding;
+    input->cursor_sent = editor->cursor_supported;
+    zwp_text_input_v3_commit(input->handle);
+    ++input->commits;
+    im_log_header(input, "client-commit");
+    printf(",\"serial\":%" PRIu32 ",\"cause\":%" PRIu32 ",\"surrounding\":",
+        input->commits, input->change_cause);
+    if (surrounding) {
+        putchar('"'); json_string_part(editor->value + start, end - start); putchar('"');
+        printf(",\"cursorBytes\":%zu,\"anchorBytes\":%zu,\"windowStartBytes\":%zu",
+            editor->cursor - start, editor->anchor - start, start);
+    } else {
+        printf("null");
+    }
+    puts("}");
+    input->state_dirty = false;
+    input->change_cause = ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_INPUT_METHOD;
+}
+
+static void im_disable(struct text_input *input) {
+    zwp_text_input_v3_disable(input->handle);
+    zwp_text_input_v3_commit(input->handle);
+    ++input->commits;
+    input->enabled = false;
+    if (input->client->raw_editor == input) input->client->raw_editor = NULL;
+    im_clear_preedit(input);
+    im_log_header(input, "disable");
+    printf(",\"serial\":%" PRIu32 "}\n", input->commits);
+}
+
+static void text_input_enter(void *data, struct zwp_text_input_v3 *handle UNUSED, struct wl_surface *surface) {
+    struct text_input *input = data;
+    input->surface = surface;
+    im_log_header(input, "enter");
+    printf(",\"surface\":\"%s\"}\n", surface == input->client->surface ? "root" :
+        surface == input->client->popup_surface ? "popup" : "other");
+}
+
+static void text_input_leave(void *data, struct zwp_text_input_v3 *handle UNUSED, struct wl_surface *surface UNUSED) {
+    struct text_input *input = data;
+    input->surface = NULL;
+    input->enabled = false;
+    if (input->client->raw_editor == input) input->client->raw_editor = NULL;
+    im_clear_preedit(input);
+    im_log_header(input, "leave"); puts("}");
+    im_log_state(input, "leave");
+}
+
+static void text_input_preedit(void *data, struct zwp_text_input_v3 *handle UNUSED,
+        const char *text, int32_t cursor_begin, int32_t cursor_end) {
+    struct text_input *input = data;
+    copy_im_text(input->pending.preedit, text);
+    size_t length = strlen(input->pending.preedit);
+    bool hidden = cursor_begin == -1 && cursor_end == -1;
+    if (!hidden && (cursor_begin < 0 || cursor_end < 0 ||
+            !utf8_boundary(input->pending.preedit, length, cursor_begin) ||
+            !utf8_boundary(input->pending.preedit, length, cursor_end))) fail("preedit cursor splits UTF-8 or exceeds text");
+    input->pending.cursor_begin = cursor_begin;
+    input->pending.cursor_end = cursor_end;
+    input->pending.has_preedit = true;
+    im_log_header(input, "preedit");
+    printf(",\"text\":"); json_string(input->pending.preedit);
+    printf(",\"cursorBeginBytes\":%" PRId32 ",\"cursorEndBytes\":%" PRId32 "}\n", cursor_begin, cursor_end);
+}
+
+static void text_input_commit(void *data, struct zwp_text_input_v3 *handle UNUSED, const char *text) {
+    struct text_input *input = data;
+    copy_im_text(input->pending.commit, text);
+    input->pending.has_commit = true;
+    im_log_header(input, "commit");
+    printf(",\"text\":"); json_string(input->pending.commit); puts("}");
+}
+
+static void text_input_delete(void *data, struct zwp_text_input_v3 *handle UNUSED, uint32_t before, uint32_t after) {
+    struct text_input *input = data;
+    input->pending.before = before;
+    input->pending.after = after;
+    input->pending.has_delete = true;
+    im_log_header(input, "delete");
+    printf(",\"beforeBytes\":%" PRIu32 ",\"afterBytes\":%" PRIu32 "}\n", before, after);
+}
+
+static void text_input_done(void *data, struct zwp_text_input_v3 *handle UNUSED, uint32_t serial) {
+    struct text_input *input = data;
+    struct editor *editor = &input->editor;
+    editor->preedit[0] = '\0';
+    editor->preedit_cursor_begin = 0;
+    editor->preedit_cursor_end = 0;
+    if (input->pending.has_delete) {
+        size_t low = editor->cursor < editor->anchor ? editor->cursor : editor->anchor;
+        size_t high = editor->cursor > editor->anchor ? editor->cursor : editor->anchor;
+        size_t before = input->pending.before, after = input->pending.after;
+        if (before > low || after > editor->length - high ||
+                !utf8_boundary(editor->value, editor->length, low - before) ||
+                !utf8_boundary(editor->value, editor->length, high + after)) fail("invalid text-input surrounding deletion");
+        size_t cursor = editor->cursor, anchor = editor->anchor;
+        if (after) im_replace(input, high, high + after, "");
+        if (before) im_replace(input, low - before, low, "");
+        editor->cursor = cursor - before;
+        editor->anchor = anchor - before;
+    }
+    if (input->pending.has_commit) im_replace_selection(input, input->pending.commit);
+    if (input->pending.has_preedit) {
+        if (editor->cursor != editor->anchor) im_replace_selection(input, "");
+        copy_im_text(editor->preedit, input->pending.preedit);
+        editor->preedit_cursor_begin = input->pending.cursor_begin;
+        editor->preedit_cursor_end = input->pending.cursor_end;
+    }
+    im_log_header(input, "done");
+    printf(",\"serial\":%" PRIu32 ",\"expectedSerial\":%" PRIu32
+        ",\"serialMatches\":%s,\"hadPreedit\":%s,\"hadCommit\":%s,\"hadDelete\":%s}\n",
+        serial, input->commits, serial == input->commits ? "true" : "false",
+        input->pending.has_preedit ? "true" : "false", input->pending.has_commit ? "true" : "false",
+        input->pending.has_delete ? "true" : "false");
+    im_clear_pending(input);
+    im_log_state(input, "done");
+    if (serial == input->commits && input->state_dirty && input->enabled && input->surface) {
+        im_commit_state(input, false);
+    }
+}
+
+static const struct zwp_text_input_v3_listener text_input_listener = {
+    .enter = text_input_enter,
+    .leave = text_input_leave,
+    .preedit_string = text_input_preedit,
+    .commit_string = text_input_commit,
+    .delete_surrounding_text = text_input_delete,
+    .done = text_input_done,
+};
+
+static void im_create(struct text_input *input) {
+    input->handle = zwp_text_input_manager_v3_get_text_input(input->client->text_input_manager, input->client->seat);
+    if (!input->handle) fail("cannot create text-input-v3 object");
+    input->commits = 0;
+    zwp_text_input_v3_add_listener(input->handle, &text_input_listener, input);
+    im_log_header(input, "create"); puts("}");
+}
+
+static void im_destroy(struct text_input *input) {
+    if (!input->handle) return;
+    zwp_text_input_v3_destroy(input->handle);
+    input->handle = NULL;
+    input->surface = NULL;
+    input->enabled = false;
+    if (input->client->raw_editor == input) input->client->raw_editor = NULL;
+    im_clear_preedit(input);
+    im_log_header(input, "destroy"); puts("}");
+}
+
+static void im_raw_key(struct client *client, uint32_t key, uint32_t state) {
+    struct text_input *input = client->raw_editor;
+    if (!input || !client->xkb_state || !input->surface || input->surface != client->keyboard_focus) return;
+    if (key > UINT32_MAX - 8) fail("raw keycode exceeds XKB range");
+    xkb_keysym_t symbol = xkb_state_key_get_one_sym(client->xkb_state, key + 8);
+    bool pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+    uint64_t revision = input->editor.revision;
+    struct editor *editor = &input->editor;
+    bool shift = xkb_state_mod_name_is_active(client->xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
+    bool control = xkb_state_mod_name_is_active(client->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
+    bool alt = xkb_state_mod_name_is_active(client->xkb_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0;
+    bool logo = xkb_state_mod_name_is_active(client->xkb_state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0;
+    if (pressed && control && !alt && !logo && (symbol == XKB_KEY_a || symbol == XKB_KEY_A)) {
+        im_clear_preedit(input);
+        editor->cursor = editor->length;
+        editor->anchor = 0;
+        ++editor->revision;
+        input->state_dirty = true;
+    } else if (pressed && !control && !alt && !logo) {
+        if (symbol == XKB_KEY_BackSpace || symbol == XKB_KEY_Delete || symbol == XKB_KEY_KP_Delete) {
+            im_clear_preedit(input);
+            if (editor->cursor != editor->anchor) {
+                im_replace_selection(input, "");
+            } else if (symbol == XKB_KEY_BackSpace && editor->cursor) {
+                im_replace(input, previous_scalar(editor->value, editor->cursor), editor->cursor, "");
+            } else if (symbol != XKB_KEY_BackSpace && editor->cursor < editor->length) {
+                im_replace(input, editor->cursor, next_scalar(editor->value, editor->length, editor->cursor), "");
+            }
+        } else if (symbol == XKB_KEY_Left || symbol == XKB_KEY_Right || symbol == XKB_KEY_Home || symbol == XKB_KEY_End ||
+                symbol == XKB_KEY_KP_Left || symbol == XKB_KEY_KP_Right || symbol == XKB_KEY_KP_Home || symbol == XKB_KEY_KP_End) {
+            im_clear_preedit(input);
+            size_t cursor = editor->cursor;
+            if (symbol == XKB_KEY_Home || symbol == XKB_KEY_KP_Home) cursor = 0;
+            else if (symbol == XKB_KEY_End || symbol == XKB_KEY_KP_End) cursor = editor->length;
+            else if (symbol == XKB_KEY_Left || symbol == XKB_KEY_KP_Left) {
+                cursor = !shift && cursor > editor->anchor ? editor->anchor : previous_scalar(editor->value, cursor);
+            } else {
+                cursor = !shift && cursor < editor->anchor ? editor->anchor : next_scalar(editor->value, editor->length, cursor);
+            }
+            if (editor->cursor != cursor || (!shift && editor->anchor != cursor)) {
+                editor->cursor = cursor;
+                if (!shift) editor->anchor = cursor;
+                ++editor->revision;
+                input->state_dirty = true;
+            }
+        } else {
+            char text[128];
+            int length = xkb_state_key_get_utf8(client->xkb_state, key + 8, text, sizeof(text));
+            if (length >= (int)sizeof(text)) fail("raw XKB text exceeds buffer");
+            if (symbol == XKB_KEY_Return || symbol == XKB_KEY_KP_Enter) {
+                text[0] = '\n'; text[1] = '\0'; length = 1;
+            }
+            if (length > 0 && ((unsigned char)text[0] >= 0x20 || text[0] == '\n' || text[0] == '\t')) {
+                if (!utf8_valid(text, length)) fail("XKB produced invalid UTF-8");
+                im_clear_preedit(input);
+                im_replace_selection(input, text);
+            }
+        }
+    }
+    im_log_header(input, "raw-key");
+    printf(",\"evdevCode\":%" PRIu32 ",\"keysym\":%" PRIu32 ",\"pressed\":%s,\"applied\":%s}\n",
+        key, symbol, pressed ? "true" : "false", revision != editor->revision ? "true" : "false");
+    if (revision != editor->revision) {
+        input->change_cause = ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER;
+        im_log_state(input, "raw");
+        if (input->enabled) im_commit_state(input, false);
+    }
+}
+
 static void input_serial(struct client *client, uint32_t serial) {
     client->serial = serial;
     client->has_serial = true;
@@ -142,28 +620,59 @@ static void forget_pointer_surface(struct client *client, struct wl_surface *sur
     }
 }
 
-static void keyboard_keymap(void *data UNUSED, struct wl_keyboard *keyboard UNUSED,
-        uint32_t format UNUSED, int32_t fd, uint32_t size UNUSED) {
+static void keyboard_keymap(void *data, struct wl_keyboard *keyboard UNUSED,
+        uint32_t format, int32_t fd, uint32_t size) {
+    struct client *client = data;
+    if (!client->text_input_mode) {
+        close(fd);
+        return;
+    }
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
+        close(fd);
+        fail("text-input fixture requires a real XKB keymap");
+    }
+    char *text = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
+    if (text == MAP_FAILED) fail("cannot map keyboard keymap");
+    if (text[size - 1] != '\0') fail("keyboard keymap is not terminated");
+    struct xkb_keymap *keymap = xkb_keymap_new_from_buffer(client->xkb_context, text, size - 1,
+        XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    munmap(text, size);
+    if (!keymap) fail("cannot parse real keyboard keymap");
+    struct xkb_state *state = xkb_state_new(keymap);
+    if (!state) fail("cannot create keyboard XKB state");
+    xkb_state_unref(client->xkb_state);
+    xkb_keymap_unref(client->xkb_keymap);
+    client->xkb_keymap = keymap;
+    client->xkb_state = state;
 }
 
 static void keyboard_enter(void *data, struct wl_keyboard *keyboard UNUSED,
-        uint32_t serial, struct wl_surface *surface UNUSED, struct wl_array *keys UNUSED) {
-    input_serial(data, serial);
+        uint32_t serial, struct wl_surface *surface, struct wl_array *keys UNUSED) {
+    struct client *client = data;
+    client->keyboard_focus = surface;
+    input_serial(client, serial);
 }
 
-static void keyboard_leave(void *data UNUSED, struct wl_keyboard *keyboard UNUSED,
-        uint32_t serial UNUSED, struct wl_surface *surface UNUSED) {}
+static void keyboard_leave(void *data, struct wl_keyboard *keyboard UNUSED,
+        uint32_t serial UNUSED, struct wl_surface *surface) {
+    struct client *client = data;
+    if (client->keyboard_focus == surface) client->keyboard_focus = NULL;
+}
 
 static void keyboard_key(void *data, struct wl_keyboard *keyboard UNUSED,
         uint32_t serial, uint32_t time UNUSED, uint32_t key, uint32_t state) {
     input_serial(data, serial);
     printf("KEY %u %u\n", key, state);
+    if (((struct client *)data)->text_input_mode) im_raw_key(data, key, state);
 }
 
-static void keyboard_modifiers(void *data UNUSED, struct wl_keyboard *keyboard UNUSED,
-        uint32_t serial UNUSED, uint32_t depressed UNUSED, uint32_t latched UNUSED,
-        uint32_t locked UNUSED, uint32_t group UNUSED) {}
+static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard UNUSED,
+        uint32_t serial UNUSED, uint32_t depressed, uint32_t latched,
+        uint32_t locked, uint32_t group) {
+    struct client *client = data;
+    if (client->xkb_state) xkb_state_update_mask(client->xkb_state, depressed, latched, locked, 0, 0, group);
+}
 
 static void keyboard_repeat(void *data UNUSED, struct wl_keyboard *keyboard UNUSED,
         int32_t rate UNUSED, int32_t delay UNUSED) {}
@@ -234,6 +743,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabil
     } else if (!(capabilities & WL_SEAT_CAPABILITY_KEYBOARD) && client->keyboard) {
         wl_keyboard_release(client->keyboard);
         client->keyboard = NULL;
+        client->keyboard_focus = NULL;
     }
     if ((capabilities & WL_SEAT_CAPABILITY_POINTER) && !client->pointer) {
         client->pointer = wl_seat_get_pointer(seat);
@@ -275,6 +785,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
         client->exporter = wl_registry_bind(registry, name, &zxdg_exporter_v2_interface, 1);
     } else if (!strcmp(interface, xdg_activation_v1_interface.name)) {
         client->activation = wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1);
+    } else if (client->text_input_mode && !strcmp(interface, zwp_text_input_manager_v3_interface.name)) {
+        client->text_input_manager = wl_registry_bind(registry, name, &zwp_text_input_manager_v3_interface, 1);
     }
 }
 
@@ -674,11 +1186,162 @@ static bool set_cursor(struct client *client, const char *mode) {
     return true;
 }
 
+static const char *im_skip_spaces(const char *text) {
+    while (*text == ' ' || *text == '\t') ++text;
+    return text;
+}
+
+static bool im_parse_u32(const char **arguments, uint32_t *value) {
+    const char *text = im_skip_spaces(*arguments);
+    if (*text < '0' || *text > '9') return false;
+    char *end;
+    errno = 0;
+    unsigned long parsed = strtoul(text, &end, 10);
+    if (errno || parsed > UINT32_MAX || (*end && *end != ' ' && *end != '\t')) return false;
+    *value = parsed;
+    *arguments = im_skip_spaces(end);
+    return true;
+}
+
+static bool im_parse_i32(const char **arguments, int32_t *value) {
+    const char *text = im_skip_spaces(*arguments);
+    if ((*text < '0' || *text > '9') && !(*text == '-' && text[1] >= '0' && text[1] <= '9')) return false;
+    char *end;
+    errno = 0;
+    long parsed = strtol(text, &end, 10);
+    if (errno || parsed < INT32_MIN || parsed > INT32_MAX || (*end && *end != ' ' && *end != '\t')) return false;
+    *value = parsed;
+    *arguments = im_skip_spaces(end);
+    return true;
+}
+
+static int im_hex_digit(char byte) {
+    if (byte >= '0' && byte <= '9') return byte - '0';
+    if (byte >= 'a' && byte <= 'f') return byte - 'a' + 10;
+    if (byte >= 'A' && byte <= 'F') return byte - 'A' + 10;
+    return -1;
+}
+
+static bool im_set_surrounding(struct text_input *input, const char *arguments) {
+    uint32_t cursor, anchor;
+    if (!im_parse_u32(&arguments, &cursor) || !im_parse_u32(&arguments, &anchor)) return false;
+    char text[IM_TEXT_CAPACITY];
+    size_t hex_length = strlen(arguments);
+    size_t length = !strcmp(arguments, "-") ? 0 : hex_length / 2;
+    if (length >= sizeof(text) || (length && hex_length % 2) || (!length && strcmp(arguments, "-"))) return false;
+    for (size_t i = 0; i < length; ++i) {
+        int high = im_hex_digit(arguments[i * 2]), low = im_hex_digit(arguments[i * 2 + 1]);
+        if (high < 0 || low < 0) return false;
+        text[i] = (high << 4) | low;
+    }
+    text[length] = '\0';
+    if (!utf8_valid(text, length) || !utf8_boundary(text, length, cursor) || !utf8_boundary(text, length, anchor)) return false;
+    struct editor *editor = &input->editor;
+    memcpy(editor->value, text, length + 1);
+    editor->length = length;
+    editor->cursor = cursor;
+    editor->anchor = anchor;
+    editor->surrounding_supported = true;
+    ++editor->revision;
+    im_clear_preedit(input);
+    input->state_dirty = true;
+    input->change_cause = ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER;
+    return true;
+}
+
+static bool im_command(struct client *client, const char *line, struct text_input **report) {
+    if (!client->text_input_mode) return false;
+    const char *space = strchr(line, ' ');
+    if (!space || space - line >= 32) return false;
+    char operation[32];
+    memcpy(operation, line, space - line);
+    operation[space - line] = '\0';
+    const char *arguments = im_skip_spaces(space);
+    uint32_t index;
+    if (!im_parse_u32(&arguments, &index) || index >= IM_OBJECT_COUNT) return false;
+    struct text_input *input = &client->text_inputs[index];
+    struct editor *editor = &input->editor;
+    *report = input;
+    if (!strcmp(operation, "im-state")) return !*arguments;
+    if (!strcmp(operation, "im-create")) {
+        if (*arguments || input->handle) return false;
+        im_create(input);
+        return true;
+    }
+    if (!input->handle) return false;
+    if (!strcmp(operation, "im-enable") || !strcmp(operation, "im-switch")) {
+        if (*arguments || !input->surface) return false;
+        if (!strcmp(operation, "im-switch")) {
+            for (unsigned i = 0; i < IM_OBJECT_COUNT; ++i) {
+                struct text_input *other = &client->text_inputs[i];
+                if (other->handle && other->enabled) im_disable(other);
+            }
+        }
+        im_commit_state(input, true);
+        return true;
+    }
+    if (!strcmp(operation, "im-disable")) {
+        if (*arguments) return false;
+        im_disable(input);
+        return true;
+    }
+    if (!strcmp(operation, "im-destroy")) {
+        if (*arguments) return false;
+        im_destroy(input);
+        return true;
+    }
+    bool reset = false;
+    if (!strcmp(operation, "im-surrounding")) {
+        if (!im_set_surrounding(input, arguments)) return false;
+    } else if (!strcmp(operation, "im-selection")) {
+        uint32_t cursor, anchor;
+        if (!im_parse_u32(&arguments, &cursor) || !im_parse_u32(&arguments, &anchor) || *arguments ||
+                !utf8_boundary(editor->value, editor->length, cursor) ||
+                !utf8_boundary(editor->value, editor->length, anchor)) return false;
+        im_clear_preedit(input);
+        editor->cursor = cursor;
+        editor->anchor = anchor;
+        ++editor->revision;
+        input->state_dirty = true;
+        input->change_cause = ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER;
+    } else if (!strcmp(operation, "im-cursor")) {
+        int32_t x, y, width, height;
+        if (!im_parse_i32(&arguments, &x) || !im_parse_i32(&arguments, &y) ||
+                !im_parse_i32(&arguments, &width) || !im_parse_i32(&arguments, &height) ||
+                *arguments || width < 0 || height < 0) return false;
+        editor->rect_x = x;
+        editor->rect_y = y;
+        editor->rect_width = width;
+        editor->rect_height = height;
+        editor->cursor_supported = true;
+        input->state_dirty = true;
+    } else if (!strcmp(operation, "im-content")) {
+        uint32_t hints, purpose;
+        if (!im_parse_u32(&arguments, &hints) || !im_parse_u32(&arguments, &purpose) ||
+                *arguments || hints > 0x3ff || purpose > ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_TERMINAL) return false;
+        editor->hints = hints;
+        editor->purpose = purpose;
+        input->state_dirty = true;
+        reset = true;
+    } else if (!strcmp(operation, "im-surrounding-none") || !strcmp(operation, "im-cursor-none")) {
+        if (*arguments) return false;
+        if (!strcmp(operation, "im-surrounding-none")) editor->surrounding_supported = false;
+        else editor->cursor_supported = false;
+        input->state_dirty = true;
+        reset = true;
+    } else {
+        return false;
+    }
+    if (input->enabled && input->surface) im_commit_state(input, reset);
+    return true;
+}
+
 static void command(struct client *client, const char *line) {
     bool valid = true;
     bool report_subsurface = false;
     bool report_frames = false;
     const char *report_cursor = NULL;
+    struct text_input *report_input = NULL;
     if (!strcmp(line, "quit")) {
         client->running = false;
     } else if (!strcmp(line, "export") && client->surface) {
@@ -750,6 +1413,8 @@ static void command(struct client *client, const char *line) {
     } else if (!strncmp(line, "cursor ", 7)) {
         valid = set_cursor(client, line + 7);
         if (valid) report_cursor = line + 7;
+    } else if (!strncmp(line, "im-", 3)) {
+        valid = im_command(client, line, &report_input);
     } else if (strcmp(line, "sync")) {
         valid = false;
     }
@@ -772,6 +1437,8 @@ static void command(struct client *client, const char *line) {
         return;
     }
     if (wl_display_roundtrip(client->display) < 0) fail("command roundtrip failed");
+    if (client->text_input_mode && wl_display_roundtrip(client->display) < 0) fail("text-input acknowledgement roundtrip failed");
+    if (report_input) im_log_state(report_input, !strncmp(line, "im-state ", 9) ? "query" : "command");
     if (report_subsurface) printf("SUBSURFACE -24 24 48 32\n");
     if (report_frames) printf("FRAMES %" PRIu64 "\n", client->frame_count);
     if (report_cursor) printf("CURSOR %s\n", report_cursor);
@@ -782,15 +1449,18 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     const char *app_id = "uk.yurin.kons.PortalNativeFixture";
     bool no_stdin = false;
+    bool text_input_mode = false;
     bool have_app_id = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--no-stdin")) {
             no_stdin = true;
+        } else if (!strcmp(argv[i], "--text-input")) {
+            text_input_mode = true;
         } else if (!have_app_id && argv[i][0] != '-') {
             app_id = argv[i];
             have_app_id = true;
         } else {
-            fail("usage: xdg-desktop-client [app-id] [--no-stdin]");
+            fail("usage: xdg-desktop-client [app-id] [--no-stdin] [--text-input]");
         }
     }
     const char *inherited_token = getenv("XDG_ACTIVATION_TOKEN");
@@ -800,10 +1470,15 @@ int main(int argc, char **argv) {
     unsetenv("DESKTOP_STARTUP_ID");
     struct client client = {
         .app_id = app_id,
+        .text_input_mode = text_input_mode,
         .running = true,
         .want_mapped = true,
         .color = 0xff3765a8,
     };
+    if (text_input_mode) {
+        client.xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+        if (!client.xkb_context) fail("cannot create XKB context");
+    }
     client.display = wl_display_connect(NULL);
     if (!client.display) fail("cannot connect to WAYLAND_DISPLAY");
     client.registry = wl_display_get_registry(client.display);
@@ -813,6 +1488,21 @@ int main(int argc, char **argv) {
     }
     if (!client.compositor || !client.shm || !client.seat || !client.wm || !client.exporter || !client.activation) {
         fail("required compositor/shm/seat/xdg-shell/foreign-v2/activation-v1 global missing");
+    }
+    if (text_input_mode) {
+        if (!client.text_input_manager) fail("required text-input-v3 manager global missing");
+        for (unsigned i = 0; i < IM_OBJECT_COUNT; ++i) {
+            struct text_input *input = &client.text_inputs[i];
+            input->client = &client;
+            input->index = i;
+            input->editor.surrounding_supported = true;
+            input->editor.cursor_supported = true;
+            input->editor.rect_x = 16;
+            input->editor.rect_y = 20 + (int32_t)i * 36;
+            input->editor.rect_width = 1;
+            input->editor.rect_height = 20;
+            im_create(input);
+        }
     }
     client.surface = wl_compositor_create_surface(client.compositor);
     client.xdg_surface = xdg_wm_base_get_xdg_surface(client.wm, client.surface);
@@ -836,7 +1526,7 @@ int main(int argc, char **argv) {
     }
     printf("READY %s\n", client.app_id);
 
-    char line[1024];
+    char line[IM_TEXT_CAPACITY * 2 + 128];
     size_t used = 0;
     while (client.running) {
         while (wl_display_prepare_read(client.display) != 0) {
@@ -878,7 +1568,7 @@ int main(int argc, char **argv) {
                     command(&client, line);
                     used = 0;
                 } else {
-                    if (used + 1 >= sizeof(line)) fail("command too long");
+                    if (used + 1 >= (text_input_mode ? sizeof(line) : 1024)) fail("command too long");
                     line[used++] = input[i];
                 }
             }
@@ -886,10 +1576,20 @@ int main(int argc, char **argv) {
     }
 
     if (client.pending_token) xdg_activation_token_v1_destroy(client.pending_token);
+    if (text_input_mode) {
+        for (unsigned i = 0; i < IM_OBJECT_COUNT; ++i) {
+            im_log_state(&client.text_inputs[i], "final");
+            im_destroy(&client.text_inputs[i]);
+        }
+    }
     destroy_surface(&client);
     destroy_buffers(client.buffers, BUFFER_COUNT);
     if (client.keyboard) wl_keyboard_release(client.keyboard);
     if (client.pointer) wl_pointer_release(client.pointer);
+    if (client.text_input_manager) zwp_text_input_manager_v3_destroy(client.text_input_manager);
+    xkb_state_unref(client.xkb_state);
+    xkb_keymap_unref(client.xkb_keymap);
+    xkb_context_unref(client.xkb_context);
     wl_seat_release(client.seat);
     xdg_activation_v1_destroy(client.activation);
     zxdg_exporter_v2_destroy(client.exporter);

@@ -14,6 +14,23 @@ import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import uk.yurin.kons.runtime.CompositorRuntime
+import uk.yurin.kons.inputmethod.TargetInputMethodOperation
+import uk.yurin.kons.inputmethod.InputKeySource
+import uk.yurin.kons.inputmethod.InputMethodEvent
+import uk.yurin.kons.inputmethod.InputMethodResult
+import uk.yurin.kons.inputmethod.InputMethodValue
+import uk.yurin.kons.inputmethod.InputTargetToken
+import uk.yurin.kons.inputmethod.KeyState
+import uk.yurin.kons.inputmethod.KeyRepeatPolicy
+import uk.yurin.kons.inputmethod.repeatKey
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import androidx.compose.ui.input.pointer.isCapsLockOn
+import androidx.compose.ui.input.pointer.isNumLockOn
+import androidx.compose.ui.input.pointer.isAltGraphPressed
+import androidx.compose.ui.input.pointer.isScrollLockOn
 import uk.yurin.kons.runtime.KeyBindingEvent
 import uk.yurin.kons.window.NativeWindow
 import uk.yurin.wlroots.ffm.SignalListener
@@ -58,6 +75,8 @@ internal class PhysicalInputState {
         return false
     }
 
+    fun contains(device: Long, code: Int): Boolean = heldByDevice[device]?.contains(code) == true
+
     fun clear() {
         heldByDevice.clear()
         heldCount = 0
@@ -68,13 +87,10 @@ internal class PhysicalInputState {
  * Owns the seat keyboard protocol state: xkb keymap installation, modifier
  * interpretation, held-key tracking and keyboard focus enter/leave.
  *
- * WM key bindings ([CompositorRuntime.keyBindings]) see every press first and
- * own the matching release when they consume it. Compose receives every other
- * physical key next. Only a key Compose does not
- * consume is forwarded to the focused native client. Held keys are tracked per
- * lifecycle so a release never goes to a client that never received the
- * matching press, while a focus transfer between clients keeps the release
- * ownership declared by the new client's enter event.
+ * Consumed leases keep their tails. New presses observe native-grab priority,
+ * then shell bindings, then the asynchronous input method. Only its ordered
+ * unconsumed continuation reaches Compose/native routing. No borrowed native
+ * event survives the upcall; pending delivery and physical held state are separate.
  */
 @OptIn(InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
 internal class KeyboardAdapter(
@@ -100,9 +116,20 @@ internal class KeyboardAdapter(
     private val heldKeycodes = arena.allocate(ValueLayout.JAVA_INT, MAX_HELD_KEYS.toLong())
 
     private val xkbContext: MemorySegment = C.xkb_context_new(XKB_CONTEXT_NO_FLAGS)
+    private val synthetic: SyntheticKeyboard
 
     private val keyboards = LinkedHashMap<Long, KeyboardDevice>()
     private var nextDeviceId = 0L
+    private val devicesById = HashMap<Long, KeyboardDevice>()
+    private val inputLeases = HashMap<Long, MutableMap<Int, InputLease>>()
+    private val nativeHeldByDevice = HashMap<Long, MutableSet<Int>>()
+    private val repeatScope = CoroutineScope(backend.dispatcher + SupervisorJob())
+    private val deliveredModifiers = arena.allocate(wlr_keyboard_modifiers.layout())
+    private var lastDeliveredModifiers: ModifierSnapshot? = null
+    private var routeGeneration = 0L
+    private var nextSequence = 0L
+    private var nextForwardSequence = Long.MAX_VALUE
+    private val forwardedHeld = HashMap<Int, Long>()
 
     private var activeKeyboard: MemorySegment = MemorySegment.NULL
     private var repeatRate: Int = 25
@@ -118,8 +145,6 @@ internal class KeyboardAdapter(
     private var altGrIndex = -1
 
     private val clientHeld = LinkedHashSet<Int>()
-    private val composeHeld = HashSet<Int>()
-    private val composeBypassed = HashSet<Int>()
     private val physicalKeys = PhysicalInputState()
 
     private var focusSurface: MemorySegment = MemorySegment.NULL
@@ -136,10 +161,14 @@ internal class KeyboardAdapter(
             arena.close()
             throw IllegalStateException("xkb_context_new() failed")
         }
+        synthetic = SyntheticKeyboard(backend, xkbContext)
+        activeKeyboard = synthetic.handle
+        C.wlr_seat_set_keyboard(seat, activeKeyboard)
+        updateModIndices(activeKeyboard)
     }
 
-    /** True when at least one keyboard is available to the seat. */
-    val isAvailable: Boolean get() = keyboards.isNotEmpty()
+    /** The compositor-owned keyboard also serves clients on touch-only seats. */
+    val isAvailable: Boolean get() = !closed
 
     /** Includes consumed bindings, Compose keys, native grabs and unclaimed keys. */
     internal val hasPhysicalHeldKeys: Boolean get() = physicalKeys.hasHeldInputs
@@ -183,6 +212,7 @@ internal class KeyboardAdapter(
         nextDeviceId = Math.incrementExact(nextDeviceId)
         val keyboardDevice = KeyboardDevice(nextDeviceId, keyboard)
         keyboards[key] = keyboardDevice
+        devicesById[keyboardDevice.id] = keyboardDevice
         try {
             configureKeymap(keyboardDevice)
             attachKeyboardListeners(keyboardDevice)
@@ -206,6 +236,7 @@ internal class KeyboardAdapter(
             }
         } catch (failure: Throwable) {
             keyboards.remove(key)
+            devicesById.remove(keyboardDevice.id)
             keyboardDevice.close()
             physicalKeys.removeDevice(keyboardDevice.id)
             publishPhysicalKeys()
@@ -224,6 +255,10 @@ internal class KeyboardAdapter(
         backend.assertThread()
         if (deviceAddress == 0L) return
         val removed = keyboards.remove(deviceAddress) ?: return
+        devicesById.remove(removed.id)
+        inputLeases.remove(removed.id)?.values?.forEach { it.valid = false; it.repeatJob?.cancel() }
+        releaseNativeDevice(removed.id)
+        runtime.inputMethod.invalidateRoutes()
         try {
             runtime.keyBindings.removeDevice(removed.id)
         } finally {
@@ -236,15 +271,13 @@ internal class KeyboardAdapter(
                     C.wlr_seat_set_keyboard(seat, replacement)
                     updateModIndices(replacement)
                 } else {
-                    // wlroots also clears the seat keyboard from its own destroy
-                    // listener; setting NULL here is idempotent.
-                    C.wlr_seat_set_keyboard(seat, MemorySegment.NULL)
+                    activeKeyboard = synthetic.handle
+                    C.wlr_seat_set_keyboard(seat, activeKeyboard)
+                    updateModIndices(activeKeyboard)
                 }
             }
             if (keyboards.isEmpty()) {
                 clientHeld.clear()
-                composeHeld.clear()
-                composeBypassed.clear()
                 publishModifiers(PointerKeyboardModifiers())
             }
             physicalKeys.removeDevice(removed.id)
@@ -272,6 +305,7 @@ internal class KeyboardAdapter(
             return
         }
 
+        invalidateInputMethodRoutes()
         val previousWasClient = !focusSurface.isNullAddress()
         focusSurface = target
 
@@ -280,6 +314,7 @@ internal class KeyboardAdapter(
             // These keys are no longer owned by a native client. Their releases
             // must not leak into a later client enter.
             clientHeld.clear()
+            nativeHeldByDevice.clear()
             refreshModifiers()
             return
         }
@@ -289,6 +324,7 @@ internal class KeyboardAdapter(
             // Do not fabricate held state for a client that never received a
             // key-down while it was focused.
             clientHeld.clear()
+            nativeHeldByDevice.clear()
         }
         val count = heldCount()
         C.wlr_seat_keyboard_notify_enter(
@@ -308,13 +344,42 @@ internal class KeyboardAdapter(
      */
     fun forgetClientHeldKeys() {
         clientHeld.clear()
+        nativeHeldByDevice.clear()
     }
 
-    /** Re-sends the current modifier state to the focused native client. */
-    private fun notifyModifiers() {
-        if (focusSurface.isNullAddress()) return
-        val keyboard = activeKeyboardOrNull() ?: return
-        C.wlr_seat_keyboard_notify_modifiers(seat, modifiersPointer(keyboard))
+    internal fun sendVirtualKey(key: TargetInputMethodOperation.Key): Boolean {
+        backend.assertThread()
+        if (closed || focusSurface.isNullAddress()) return false
+        return synthetic.send(key, activeKeyboardOrNull())
+    }
+
+    internal fun virtualRepeatPolicy(symbol: Int): KeyRepeatPolicy {
+        val keyboard = activeKeyboardOrNull() ?: synthetic.handle
+        val info = wlr_keyboard.repeat_info(keyboard)
+        return KeyRepeatPolicy(repeat_info.rate(info), repeat_info.delay(info), synthetic.repeats(symbol))
+    }
+
+    internal fun invalidateInputMethodRoutes() {
+        routeGeneration = Math.incrementExact(routeGeneration)
+        synthetic.cancel()
+        forwardedHeld.clear()
+        lastDeliveredModifiers = null
+        for (device in inputLeases.values) for (lease in device.values) {
+            lease.repeatJob?.cancel()
+            lease.valid = false
+        }
+    }
+
+    internal fun forwardInputMethodKey(target: InputTargetToken, event: InputMethodEvent.ForwardKey) {
+        if (closed || runtime.inputMethod.uiState.value.target != target) return
+        val symbol = event.keysym.toInt()
+        val sequence = if (event.pressed) forwardedHeld.getOrPut(symbol) { --nextForwardSequence }
+            else forwardedHeld.remove(symbol) ?: return
+        val key = TargetInputMethodOperation.Key(
+            InputKeySource.Osk, sequence, 0, event.evdevCode ?: 0, event.keysym,
+            C.xkb_keysym_to_utf32(symbol), event.states, event.pressed, false, event.timeMillis,
+        )
+        if (!focusSurface.isNullAddress()) sendVirtualKey(key) else runtime.inputMethod.fallbackKey(key)
     }
 
     private fun handleKey(device: KeyboardDevice, event: MemorySegment) {
@@ -339,101 +404,260 @@ internal class KeyboardAdapter(
 
     private fun dispatchKey(device: KeyboardDevice, event: MemorySegment, evdevCode: Int, pressed: Boolean, newPress: Boolean) {
         val keyboard = device.keyboard
-        if (activeKeyboardAddress() != keyboard.address()) {
-            activeKeyboard = keyboard
-            C.wlr_seat_set_keyboard(seat, keyboard)
-            updateModIndices(keyboard)
-        }
+        selectKeyboard(keyboard)
         val time = wlr_keyboard_key_event.time_msec(event)
         val xkbState = wlr_keyboard.xkb_state(keyboard)
         val keycode = evdevCode + XKB_KEYCODE_OFFSET
         val keysym = if (!xkbState.isNullAddress()) C.xkb_state_key_get_one_sym(xkbState, keycode) else 0
         val codePoint = if (pressed && !xkbState.isNullAddress()) C.xkb_state_key_get_utf32(xkbState, keycode) else 0
-
-        val key = mapKey(keyboard, keycode, keysym)
+        refreshModifiers()
         val physical = KeyBindingEvent(device.id, evdevCode, runtime.keyBindings.timestampMillis())
-        val composeEvent = KeyEvent(
-            key = key,
-            type = if (pressed) KeyEventType.KeyDown else KeyEventType.KeyUp,
-            codePoint = utf16CodePoint(codePoint),
-            isCtrlPressed = modifiers.isCtrlPressed,
-            isMetaPressed = modifiers.isMetaPressed,
-            isAltPressed = modifiers.isAltPressed,
-            isShiftPressed = modifiers.isShiftPressed,
-            nativeEvent = physical,
+        val keymap = wlr_keyboard.keymap(keyboard)
+        val info = wlr_keyboard.repeat_info(keyboard)
+        if (newPress && keysym !in XKB_KEY_Shift_L..XKB_KEY_Hyper_R &&
+            keysym != XKB_KEY_Num_Lock && keysym != XKB_KEY_Scroll_Lock &&
+            keysym != XKB_KEY_ISO_Level3_Shift && keysym != 0xfe11 && keysym != 0xff7e) {
+            runtime.inputMethod.physicalKeyActivated()
+        }
+        val snapshot = KeySnapshot(
+            device.id, evdevCode, time, keysym, codePoint, mapKey(keyboard, keycode, keysym),
+            modifiers, sampleModifiers(keyboard), physical, pressed, pressed && !newPress,
+            routeGeneration, runtime.inputMethod.uiState.value.target,
+            !keymap.isNullAddress() && C.xkb_keymap_key_repeats(keymap, keycode) != 0,
+            repeat_info.rate(info), repeat_info.delay(info),
         )
-        // Compose receives every physical key first. The window's onKeyEvent
-        // claims and consumes every actual client key when this window owns
-        // native keyboard focus, so Compose's default focus traversal cannot
-        // steal arrows/Tab/Enter; the raw key is then forwarded once. Native
-        // grabs bypass Compose entirely. Releases follow held-key ownership,
-        // never a fresh claim.
-        // Held ownership is checked before even observing a new native grab.
-        if (runtime.keyBindings.dispatchHeld(composeEvent, physical)) {
-            refreshModifiers()
+        val existing = inputLeases[device.id]?.get(evdevCode)?.takeUnless { newPress && it.released }
+        if (existing != null) {
+            if (!pressed) { existing.released = true; existing.repeatJob?.cancel() }
+            routeHeld(snapshot, existing)
             return
         }
-        val keyboardGrabbed = C.wlr_seat_keyboard_has_grab(seat)
-        val releaseBypassesCompose = composeBypassed.contains(evdevCode)
-        if (newPress && !keyboardGrabbed && !releaseBypassesCompose &&
-            runtime.keyBindings.dispatchPress(composeEvent, physical)
-        ) {
-            refreshModifiers()
+        val composeEvent = snapshot.composeEvent()
+        if (runtime.keyBindings.dispatchHeld(composeEvent, physical)) return
+        val grabbed = C.wlr_seat_keyboard_has_grab(seat)
+        if (newPress && !grabbed && runtime.keyBindings.dispatchPress(composeEvent, physical)) return
+        if (!newPress) return
+        nextSequence = Math.incrementExact(nextSequence)
+        val lease = InputLease(nextSequence, snapshot)
+        inputLeases.getOrPut(device.id) { HashMap() }[evdevCode] = lease
+        if (grabbed) {
+            lease.decision = Decision.Native
+            nativePress(snapshot)
             return
         }
-        var consumed = false
-        var claimed = false
-        var explicit = false
-        if (!keyboardGrabbed && !releaseBypassesCompose) {
+        lease.engineOwned = true
+        if (!runtime.inputMethod.offerKey(snapshot.inputKey(lease.sequence),
+                eligible = { lease.valid && routeMatches(lease.press) },
+            ) { result -> engineCompleted(snapshot, lease, result) }) {
+            lease.engineOwned = false
+            resumeUnconsumed(snapshot, lease)
+            startRepeat(lease)
+        }
+    }
+
+    private fun routeHeld(snapshot: KeySnapshot, lease: InputLease) {
+        if (!lease.valid || !routeMatches(lease.press)) {
+            if (!snapshot.pressed) {
+                if (lease.decision == Decision.Native) nativeRelease(snapshot)
+                finishLease(lease)
+            }
+            return
+        }
+        if (lease.engineOwned) {
+            if (runtime.inputMethod.offerKey(snapshot.inputKey(lease.sequence),
+                    eligible = { lease.valid && routeMatches(lease.press) &&
+                        (!snapshot.repeat || lease.decision != Decision.Native) },
+                ) { result -> engineCompleted(snapshot, lease, result) }) return
+            // Lost helper results are never replayed. A delivered native press
+            // still owns its release, including a focus-enter transfer.
+            if (!snapshot.pressed) {
+                if (lease.decision == Decision.Native) nativeRelease(snapshot)
+                finishLease(lease)
+            }
+            return
+        }
+        runtime.inputMethod.ordered {
+            if (!snapshot.pressed && lease.decision == Decision.Native) nativeRelease(snapshot)
+            else if (lease.valid && routeMatches(lease.press)) resumeUnconsumed(snapshot, lease)
+            if (!snapshot.pressed) finishLease(lease)
+        }
+    }
+
+    private fun engineCompleted(snapshot: KeySnapshot, lease: InputLease, result: InputMethodResult) {
+        if (closed) return
+        val acknowledgement = (result as? InputMethodResult.Success)?.value as? InputMethodValue.Key
+        if (!snapshot.pressed) {
+            if (lease.decision == Decision.Native) nativeRelease(snapshot)
+            else if (acknowledgement != null && lease.valid && routeMatches(lease.press) && lease.decision == Decision.Compose) {
+                sendToCompose(snapshot.composeEvent())
+            }
+            finishLease(lease)
+            return
+        }
+        if (acknowledgement == null || !lease.valid || !routeMatches(lease.press)) {
+            if (lease.decision == Decision.Pending) lease.decision = Decision.Dropped
+            return
+        }
+        if (snapshot.repeat) {
+            if (!acknowledgement.consumed) {
+                if (lease.decision == Decision.Compose) resumeUnconsumed(snapshot, lease)
+                else if (lease.decision == Decision.Engine) resumeEngineRepeat(snapshot)
+            }
+            return
+        }
+        if (acknowledgement.consumed) lease.decision = Decision.Engine
+        else resumeUnconsumed(snapshot, lease)
+        startRepeat(lease)
+    }
+
+    private fun resumeEngineRepeat(snapshot: KeySnapshot) {
+        if (!routeMatches(snapshot)) return
+        if (!focusSurface.isNullAddress()) {
+            val key = snapshot.inputKey(--nextForwardSequence).copy(source = InputKeySource.Osk, repeat = false)
+            if (runtime.inputMethod.fallbackKey(key) && routeMatches(snapshot)) {
+                runtime.inputMethod.fallbackKey(key.copy(pressed = false))
+            }
+        } else {
+            sendToCompose(snapshot.composeEvent())
+            if (!routeMatches(snapshot)) return
+            if (!snapshot.modifiers.isCtrlPressed && !snapshot.modifiers.isAltPressed && !snapshot.modifiers.isMetaPressed) {
+                runtime.inputMethod.fallbackKey(snapshot.inputKey(--nextForwardSequence))
+            }
+            if (routeMatches(snapshot)) sendToCompose(snapshot.copy(pressed = false, repeat = false).composeEvent())
+        }
+    }
+
+    /** Continuation only: never re-enters bindings, native grabs, or the IM. */
+    private fun resumeUnconsumed(snapshot: KeySnapshot, lease: InputLease) {
+        if (!routeMatches(lease.press) || !lease.valid) return
+        val device = devicesById[snapshot.deviceId] ?: return
+        selectKeyboard(device.keyboard)
+        if (!snapshot.pressed) {
+            if (lease.decision == Decision.Native) nativeRelease(snapshot)
+            else if (lease.decision == Decision.Compose) sendToCompose(snapshot.composeEvent())
+            return
+        }
+        if (lease.decision == Decision.Native) {
+            if (!snapshot.repeat) nativePress(snapshot)
+            return
+        }
+        var consumed: Boolean
+        val claimed: Boolean
+        val explicit: Boolean
+        pendingClaimWindow = null
+        pendingClaimExplicit = false
+        dispatching = true
+        try {
+            consumed = sendToCompose(snapshot.composeEvent())
+        } finally {
+            dispatching = false
+            claimed = pendingClaimWindow != null
+            explicit = pendingClaimExplicit
             pendingClaimWindow = null
             pendingClaimExplicit = false
-            dispatching = true
-            try {
-                consumed = sendToCompose(composeEvent)
-            } finally {
-                dispatching = false
-                claimed = pendingClaimWindow != null
-                explicit = pendingClaimExplicit
-                pendingClaimWindow = null
-                pendingClaimExplicit = false
-            }
         }
-        // Compose desktop text fields only accept AWT KEY_TYPED events as text.
-        // A printable press that no native window claimed is offered as typed
-        // text too, the way AWT follows KEY_PRESSED with KEY_TYPED.
-        if (pressed && !keyboardGrabbed && !releaseBypassesCompose && !claimed &&
-            !modifiers.isCtrlPressed && !modifiers.isMetaPressed && !modifiers.isAltPressed
-        ) {
-            for (typed in composeTypedEvents(codePoint)) {
-                if (sendToCompose(typed)) consumed = true
-            }
+        if (!lease.valid || !routeMatches(lease.press)) return
+        if (!claimed && !snapshot.modifiers.isCtrlPressed && !snapshot.modifiers.isMetaPressed &&
+            !snapshot.modifiers.isAltPressed && snapshot.codePoint > 0) {
+            if (runtime.inputMethod.fallbackKey(snapshot.inputKey(lease.sequence))) consumed = true
         }
+        if (claimed && !focusSurface.isNullAddress() && (!consumed || explicit)) {
+            if (!snapshot.repeat) nativePress(snapshot)
+            lease.decision = Decision.Native
+        } else if (consumed) {
+            lease.decision = Decision.Compose
+        } else if (lease.decision == Decision.Pending) lease.decision = Decision.Dropped
+    }
 
-        if (pressed) {
-            if (keyboardGrabbed) {
-                // A native grab owns the keyboard; Compose must not see or
-                // filter any of its keys.
-                C.wlr_seat_keyboard_notify_key(seat, time, evdevCode, C.WL_KEYBOARD_KEY_STATE_PRESSED())
-                clientHeld.add(evdevCode)
-            } else if (claimed && !focusSurface.isNullAddress() && (!consumed || explicit)) {
-                C.wlr_seat_keyboard_notify_key(seat, time, evdevCode, C.WL_KEYBOARD_KEY_STATE_PRESSED())
-                clientHeld.add(evdevCode)
-                if (explicit) composeBypassed.add(evdevCode)
-            } else if (consumed) {
-                composeHeld.add(evdevCode)
-            }
-            // An unclaimed, unconsumed key belongs to no layer and is
-            // deliberately dropped instead of falling back to native focus.
-        } else {
-            composeHeld.remove(evdevCode)
-            if (clientHeld.remove(evdevCode)) {
-                // The active grab/focus decides where this release goes; the
-                // key was announced as held by the current client's enter.
-                C.wlr_seat_keyboard_notify_key(seat, time, evdevCode, C.WL_KEYBOARD_KEY_STATE_RELEASED())
-            }
-            composeBypassed.remove(evdevCode)
+    private fun startRepeat(lease: InputLease) {
+        val press = lease.press
+        if (lease.repeatJob != null || lease.released || !press.repeatable || press.rate <= 0 ||
+            lease.decision != Decision.Engine && lease.decision != Decision.Compose) return
+        lease.repeatJob = repeatKey(
+            repeatScope, KeyRepeatPolicy(press.rate, press.delayMillis, press.repeatable),
+            active = { !closed && lease.valid && !lease.released && routeMatches(press) &&
+                physicalKeys.contains(press.deviceId, press.evdevCode) },
+            tick = {
+                val device = devicesById[press.deviceId] ?: return@repeatKey
+                selectKeyboard(device.keyboard)
+                refreshModifiers()
+                val xkb = wlr_keyboard.xkb_state(device.keyboard)
+                val code = press.evdevCode + XKB_KEYCODE_OFFSET
+                val repeated = press.copy(
+                    time = (System.nanoTime() / 1_000_000).toInt(),
+                    physical = press.physical.copy(timestampMillis = runtime.keyBindings.timestampMillis()),
+                    keysym = if (xkb.isNullAddress()) 0 else C.xkb_state_key_get_one_sym(xkb, code),
+                    codePoint = if (xkb.isNullAddress()) 0 else C.xkb_state_key_get_utf32(xkb, code),
+                    modifiers = modifiers,
+                    nativeModifiers = sampleModifiers(device.keyboard),
+                    repeat = true,
+                )
+                routeHeld(repeated, lease)
+            },
+        )
+    }
+
+    private fun finishLease(lease: InputLease) {
+        lease.repeatJob?.cancel()
+        val keys = inputLeases[lease.press.deviceId] ?: return
+        if (keys[lease.press.evdevCode] === lease) keys.remove(lease.press.evdevCode)
+        if (keys.isEmpty()) inputLeases.remove(lease.press.deviceId)
+    }
+
+    private fun routeMatches(snapshot: KeySnapshot): Boolean = snapshot.route == routeGeneration &&
+        snapshot.target == runtime.inputMethod.uiState.value.target && devicesById.containsKey(snapshot.deviceId)
+
+    private fun selectKeyboard(keyboard: MemorySegment) {
+        if (activeKeyboardAddress() == keyboard.address()) return
+        activeKeyboard = keyboard
+        C.wlr_seat_set_keyboard(seat, keyboard)
+        updateModIndices(keyboard)
+        lastDeliveredModifiers = null
+    }
+
+    private fun nativePress(snapshot: KeySnapshot) {
+        nativeHeldByDevice.getOrPut(snapshot.deviceId) { HashSet() }.add(snapshot.evdevCode)
+        deliverModifiers(snapshot.nativeModifiers)
+        if (clientHeld.add(snapshot.evdevCode)) {
+            C.wlr_seat_keyboard_notify_key(seat, snapshot.time, snapshot.evdevCode, C.WL_KEYBOARD_KEY_STATE_PRESSED())
         }
-        refreshModifiers()
+    }
+
+    private fun nativeRelease(snapshot: KeySnapshot) {
+        val held = nativeHeldByDevice[snapshot.deviceId]
+        held?.remove(snapshot.evdevCode)
+        if (held?.isEmpty() == true) nativeHeldByDevice.remove(snapshot.deviceId)
+        if (nativeHeldByDevice.values.any { snapshot.evdevCode in it }) return
+        if (clientHeld.remove(snapshot.evdevCode)) {
+            devicesById[snapshot.deviceId]?.let { selectKeyboard(it.keyboard) }
+            deliverModifiers(snapshot.nativeModifiers)
+            C.wlr_seat_keyboard_notify_key(seat, snapshot.time, snapshot.evdevCode, C.WL_KEYBOARD_KEY_STATE_RELEASED())
+        }
+    }
+
+    private fun releaseNativeDevice(deviceId: Long) {
+        val codes = nativeHeldByDevice.remove(deviceId) ?: return
+        for (code in codes) {
+            if (nativeHeldByDevice.values.none { code in it } && clientHeld.remove(code)) {
+                C.wlr_seat_keyboard_notify_key(seat, (System.nanoTime() / 1_000_000).toInt(), code, C.WL_KEYBOARD_KEY_STATE_RELEASED())
+            }
+        }
+    }
+
+    private fun sampleModifiers(keyboard: MemorySegment): ModifierSnapshot {
+        val value = modifiersPointer(keyboard)
+        return ModifierSnapshot(wlr_keyboard_modifiers.depressed(value), wlr_keyboard_modifiers.latched(value),
+            wlr_keyboard_modifiers.locked(value), wlr_keyboard_modifiers.group(value))
+    }
+
+    private fun deliverModifiers(value: ModifierSnapshot) {
+        if (focusSurface.isNullAddress() || lastDeliveredModifiers == value) return
+        wlr_keyboard_modifiers.depressed(deliveredModifiers, value.depressed)
+        wlr_keyboard_modifiers.latched(deliveredModifiers, value.latched)
+        wlr_keyboard_modifiers.locked(deliveredModifiers, value.locked)
+        wlr_keyboard_modifiers.group(deliveredModifiers, value.group)
+        C.wlr_seat_keyboard_notify_modifiers(seat, deliveredModifiers)
+        lastDeliveredModifiers = value
     }
 
     private fun handleModifiers(keyboard: MemorySegment) {
@@ -441,7 +665,9 @@ internal class KeyboardAdapter(
         if (closed || keyboard.isNullAddress()) return
         refreshModifiers()
         if (!focusSurface.isNullAddress() && activeKeyboardAddress() == keyboard.address()) {
-            notifyModifiers()
+            val snapshot = sampleModifiers(keyboard)
+            val route = routeGeneration
+            runtime.inputMethod.ordered { if (route == routeGeneration) deliverModifiers(snapshot) }
         }
     }
 
@@ -450,6 +676,7 @@ internal class KeyboardAdapter(
         if (closed || keyboard.isNullAddress()) return
         updateModIndices(keyboard)
         refreshModifiers()
+        runtime.inputMethod.invalidateRoutes()
     }
 
     private fun handleRepeatInfo(keyboard: MemorySegment) {
@@ -592,13 +819,6 @@ internal class KeyboardAdapter(
         return keyForKeysym(keysym)
     }
 
-    /** Converts a UTF-32 code point into the single UTF-16 unit Compose stores. */
-    private fun utf16CodePoint(codePoint: Int): Int {
-        if (codePoint <= 0) return 0
-        if (codePoint <= 0xFFFF) return codePoint
-        return Character.highSurrogate(codePoint).code
-    }
-
     override fun close() {
         if (closed) return
         backend.assertThread()
@@ -609,8 +829,10 @@ internal class KeyboardAdapter(
             for (device in keyboards.values.toList()) device.close()
             keyboards.clear()
             clientHeld.clear()
-            composeHeld.clear()
-            composeBypassed.clear()
+            nativeHeldByDevice.clear()
+            inputLeases.clear()
+            devicesById.clear()
+            repeatScope.cancel()
             dispatching = false
             physicalKeys.clear()
             publishPhysicalKeys()
@@ -619,6 +841,7 @@ internal class KeyboardAdapter(
             focusSurface = MemorySegment.NULL
             activeKeyboard = MemorySegment.NULL
             publishModifiers(PointerKeyboardModifiers())
+            synthetic.close()
             if (!xkbContext.isNullAddress()) {
                 C.xkb_context_unref(xkbContext)
             }
@@ -635,6 +858,66 @@ internal class KeyboardAdapter(
         override fun close() {
             listeners.forEach { it.close() }
             listeners.clear()
+        }
+    }
+
+    private enum class Decision { Pending, Engine, Compose, Native, Dropped }
+
+    private class InputLease(val sequence: Long, val press: KeySnapshot) {
+        var decision = Decision.Pending
+        var engineOwned = false
+        var valid = true
+        var released = false
+        var repeatJob: Job? = null
+    }
+
+    private data class ModifierSnapshot(val depressed: Int, val latched: Int, val locked: Int, val group: Int)
+
+    /** Values only; no event, surface, device, or XKB pointer crosses an await. */
+    private data class KeySnapshot(
+        val deviceId: Long,
+        val evdevCode: Int,
+        val time: Int,
+        val keysym: Int,
+        val codePoint: Int,
+        val key: Key,
+        val modifiers: PointerKeyboardModifiers,
+        val nativeModifiers: ModifierSnapshot,
+        val physical: KeyBindingEvent,
+        val pressed: Boolean,
+        val repeat: Boolean,
+        val route: Long,
+        val target: InputTargetToken?,
+        val repeatable: Boolean,
+        val rate: Int,
+        val delayMillis: Int,
+    ) {
+        private val event = KeyEvent(
+            key = key,
+            type = if (pressed) KeyEventType.KeyDown else KeyEventType.KeyUp,
+            codePoint = if (codePoint > 0xffff) Character.highSurrogate(codePoint).code else codePoint.coerceAtLeast(0),
+            isCtrlPressed = modifiers.isCtrlPressed,
+            isMetaPressed = modifiers.isMetaPressed,
+            isAltPressed = modifiers.isAltPressed,
+            isShiftPressed = modifiers.isShiftPressed,
+            nativeEvent = physical,
+        )
+
+        fun composeEvent(): KeyEvent = event
+
+        fun inputKey(sequence: Long): TargetInputMethodOperation.Key {
+            var states = 0u
+            if (modifiers.isShiftPressed) states = states or KeyState.Shift.state
+            if (modifiers.isCtrlPressed) states = states or KeyState.Ctrl.state
+            if (modifiers.isAltPressed) states = states or KeyState.Alt.state
+            if (modifiers.isMetaPressed) states = states or KeyState.Super.state
+            if (modifiers.isCapsLockOn) states = states or KeyState.CapsLock.state
+            if (modifiers.isNumLockOn) states = states or KeyState.NumLock.state
+            if (modifiers.isScrollLockOn) states = states or KeyState.Hyper.state
+            if (modifiers.isAltGraphPressed) states = states or KeyState.Mod5.state
+            if (repeat) states = states or KeyState.Repeat.state
+            return TargetInputMethodOperation.Key(InputKeySource.Physical, sequence, deviceId, evdevCode,
+                keysym.toUInt().toLong(), codePoint, states.toLong(), pressed, repeat, time.toUInt().toLong())
         }
     }
 
@@ -673,33 +956,6 @@ internal fun resolveKeymapKeysym(keymap: MemorySegment, layout: Int, name: Strin
         }
     }
     return null
-}
-
-/** Shared AWT event source: `java.awt.event.KeyEvent` requires a non-null component. */
-private val TypedEventSource by lazy { java.awt.Canvas() }
-
-/**
- * AWT `KEY_TYPED` events Compose desktop treats as text input for one Unicode
- * code point (two for a supplementary character); none for control characters.
- */
-@OptIn(InternalComposeUiApi::class)
-internal fun composeTypedEvents(codePoint: Int): List<KeyEvent> {
-    if (codePoint <= 0 || !Character.isValidCodePoint(codePoint) || Character.isISOControl(codePoint)) return emptyList()
-    return Character.toChars(codePoint).map { char ->
-        KeyEvent(
-            key = Key.Unknown,
-            type = KeyEventType.Unknown,
-            codePoint = char.code,
-            nativeEvent = java.awt.event.KeyEvent(
-                TypedEventSource,
-                java.awt.event.KeyEvent.KEY_TYPED,
-                0L,
-                0,
-                java.awt.event.KeyEvent.VK_UNDEFINED,
-                char,
-            ),
-        )
-    }
 }
 
 // ---- xkbcommon keysym values used for Compose key identity ----
@@ -793,6 +1049,7 @@ private const val XKB_KEY_XF86AudioRaiseVolume = 0x1008ff13
 private const val XKB_KEY_XF86AudioLowerVolume = 0x1008ff11
 private const val XKB_KEY_XF86AudioMute = 0x1008ff12
 private const val XKB_KEY_XF86AudioPlay = 0x1008ff14
+private const val XKB_KEY_XF86AudioPause = 0x1008ff31
 private const val XKB_KEY_XF86AudioStop = 0x1008ff15
 private const val XKB_KEY_XF86AudioPrev = 0x1008ff16
 private const val XKB_KEY_XF86AudioNext = 0x1008ff17
@@ -899,7 +1156,7 @@ private fun keyForKeysym(keysym: Int): Key {
         XKB_KEY_XF86AudioRaiseVolume -> Key.VolumeUp
         XKB_KEY_XF86AudioLowerVolume -> Key.VolumeDown
         XKB_KEY_XF86AudioMute -> Key.VolumeMute
-        XKB_KEY_XF86AudioPlay -> Key.MediaPlay
+        XKB_KEY_XF86AudioPlay, XKB_KEY_XF86AudioPause -> Key.MediaPlay
         XKB_KEY_XF86AudioStop -> Key.MediaStop
         XKB_KEY_XF86AudioPrev -> Key.MediaPrevious
         XKB_KEY_XF86AudioNext -> Key.MediaNext

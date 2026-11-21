@@ -1,0 +1,40 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Sources of the verbatim third-party documents in this directory
+
+fcitx5-debian-copyright
+  https://metadata.ftp-master.debian.org/changelogs//main/f/fcitx5/fcitx5_5.1.23-1_copyright
+  SHA-256 d0ca506387da3816a3a322206180c3d55638c7cff07a5851c4e9e42e200b95ee
+  Specifically identifies src/modules/spell/en_dict* as Copyright 2012 CSSlayer,
+  LGPL-2-or-later, with the original archive available at download.fcitx-im.org.
+  The locked en_dict-20121020.tar.gz contains only en_dict.txt, no license file.
+
+chinese-addons-debian-copyright
+  https://metadata.ftp-master.debian.org/changelogs//main/f/fcitx5-chinese-addons/fcitx5-chinese-addons_5.1.15-1_copyright
+  Retains the complete packaging copyright declaration, including LGPL, BSD and
+  Debian packaging CC0 notices; no original copyright text has been rewritten.
+  The pinned upstream README.md also expressly declares the package LGPL-2.1+.
+  The locked py_stroke/py_table archives contain only their corresponding .mb
+  files, with no separate notices. The package declarations, rather than a
+  guessed license copied from the Fcitx core repository, are retained as evidence.
+
+LGPL-2.0-or-later.txt
+  https://www.gnu.org/licenses/old-licenses/lgpl-2.0.txt
+  Complete GNU Library General Public License, version 2. Third-party declarations
+  granting a later-version option retain that option; this file does not add one.
+
+OpenCC-Apache-2.0.txt
+  https://raw.githubusercontent.com/BYVoid/OpenCC/ver.1.4.1/LICENSE
+  SHA-256 b534e465949558eec2597b04f5092b5e161236a68dfbfd04d547592ac3964308
+OpenCC-AUTHORS
+  https://raw.githubusercontent.com/BYVoid/OpenCC/81223ed87ae53283ef518e2deac34b7971f8a39e/AUTHORS
+  The ver.1.4.1 annotated tag resolves to commit
+  81223ed87ae53283ef518e2deac34b7971f8a39e. System package version and the exact
+  profiles/data actually redistributed are recorded per build in
+  share/kons/fcitx5/system-dependencies.json. The system OpenCC library and its
+  plugins are not copied into the private runtime.
+
+All upstream Fcitx/LibIME/Chinese-addon/KenLM license files, the explicit LibIME
+REUSE.toml data declarations, Unicode notices, and KenLM's embedded BSD/MIT source
+notices are copied separately from their exact pinned trees by StageRuntime.
+The unchanged Android slice license and Skiko LICENSE/NOTICE are also staged.
+These attribution records do not replace or relicense the original documents.

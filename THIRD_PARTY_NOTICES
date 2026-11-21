@@ -1,0 +1,140 @@
+Kons third-party source notices
+==============================
+
+Kons original code is GPL-3.0-or-later; see LICENSE. Third-party files retain
+their own copyright and license notices. The notices below do not replace them.
+
+Skiko
+-----
+The existing skiko subtree retains Apache-2.0 licensing in skiko/LICENSE and
+its attribution in skiko/NOTICE. Neither file is modified by the input-method port.
+
+Fcitx5 for Android source slice
+------------------------------
+Repository: https://github.com/fcitx5-android/fcitx5-android
+Commit: eb5b50216e70484a009933d9519db76005f1faf3
+License: LGPL-2.1-or-later, as identified in the selected source file headers.
+Copyright: Fcitx5 for Android Contributors; original years remain in each file.
+License text: fcitx5/src/main/cpp/vendor/fcitx5-android/LICENSE
+Source retrieval:
+  git clone https://github.com/fcitx5-android/fcitx5-android.git
+  git checkout --detach eb5b50216e70484a009933d9519db76005f1faf3
+
+Native files retain their upstream paths below
+fcitx5/src/main/cpp/vendor/fcitx5-android/:
+  app/src/main/cpp/androidfrontend/androidfrontend.cpp
+  app/src/main/cpp/androidfrontend/androidfrontend.h
+  app/src/main/cpp/androidfrontend/androidfrontend_public.h
+  app/src/main/cpp/androidfrontend/CMakeLists.txt
+  app/src/main/cpp/androidfrontend/androidfrontend.conf.in.in
+  app/src/main/cpp/androidkeyboard/androidkeyboard.cpp
+  app/src/main/cpp/androidkeyboard/androidkeyboard.h
+  app/src/main/cpp/androidkeyboard/CMakeLists.txt
+  app/src/main/cpp/androidkeyboard/androidkeyboard.conf.in.in
+  app/src/main/cpp/helper-types.h
+
+fcitx5/src/main/cpp/FcitxController.{h,cpp} directly extract the startup,
+input-method inventory/selection, RawConfig configuration, candidate and status
+action functions from app/src/main/cpp/native-lib.cpp. Kons modifications dated
+2026-11-14 remove JNI, Android loader and Java-driven loop pumping, and use the
+native shared-library loader and event-loop lifecycle. Android inputcontextcache.h
+is deliberately excluded: desktop editing sessions require explicit ownership,
+not UID-based LRU eviction.
+
+Kotlin files in fcitx5/src/uk/yurin/kons/inputmethod/fcitx/ are ported from:
+  app/src/main/java/org/fcitx/fcitx5/android/core/CandidateWord.kt
+  app/src/main/java/org/fcitx/fcitx5/android/core/FormattedText.kt
+  app/src/main/java/org/fcitx/fcitx5/android/core/KeySym.kt
+  app/src/main/java/org/fcitx/fcitx5/android/core/KeyState.kt
+  app/src/main/java/org/fcitx/fcitx5/android/core/CapabilityFlag.kt
+  app/src/main/java/org/fcitx/fcitx5/android/core/Types.kt
+  app/src/main/java/org/fcitx/fcitx5/android/core/FcitxEvent.kt
+  app/src/main/java/org/fcitx/fcitx5/android/utils/config/ConfigParser.kt
+  app/src/main/java/org/fcitx/fcitx5/android/utils/config/ConfigType.kt
+  app/src/main/java/org/fcitx/fcitx5/android/utils/config/ConfigDescriptor.kt
+Kons adaptations remove Parcelable, Android editor/key/span/resource objects and
+ordinal event transport. Configuration parsing uses Kotlin Result instead of Arrow.
+The RawConfig portion of core/Types.kt remains inside the Fcitx adapter at
+fcitx5/src/uk/yurin/kons/inputmethod/fcitx/RawConfig.kt; it retains the same LGPL
+license and preserves native trees for the ported descriptor parser, not the
+general editor/applet API. The pure KeySym.kt, CapabilityFlag.kt and KeyState.kt types live in
+ime/src/uk/yurin/kons/inputmethod without duplicate definitions.
+
+Kotlin files in ime/src/uk/yurin/kons/inputmethod/keyboard/ are ported from:
+  app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyDef.kt
+  app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyAction.kt
+  app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyDefPreset.kt
+  app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/TextKeyboard.kt
+  app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/NumberKeyboard.kt
+  app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerData.kt
+  app/src/main/java/org/fcitx/fcitx5/android/input/popup/PopupPreset.kt
+  codegen/src/main/java/org/fcitx/fcitx5/android/codegen/GenScancodeMapping.kt
+  app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyActionListener.kt
+  app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerWindow.kt
+Kons adaptations replace Android views/resources with semantic layout/action
+models. Picker strings remain whole Unicode strings, including emoji sequences.
+
+Distributors must accompany binaries with the applicable license texts and make
+corresponding source (including Kons modifications and build scripts) available
+under the respective licenses. An upstream repository link alone does not supply
+the corresponding source of a modified binary.
+
+Native Fcitx dependency closure
+-------------------------------
+fcitx/fcitx5 5.1.22: 1e00551899f9d0fa5418d899f468b6e421401adf
+fcitx/libime 1.1.16: ecd23795ff7ea63a55a1b88fc4767946b999e102
+fcitx/fcitx5-chinese-addons 5.1.14: 19f06898581419d3e4d37492f33a14e841e2680e
+These retain their LGPL-2.1-or-later source notices and original license texts.
+The private patches preserve user configuration and restrict runtime resource
+lookup; their complete modified source is included in the corresponding-source
+archive generated by :fcitx5:sourceDist.
+
+LibIME's pinned kpu/kenlm submodule is
+4cb443e60b7bf2c0ddf3c745378f76cb59e254e5. Its original LGPL, BSD and MIT notices,
+including embedded utility-file notices, are retained separately in the runtime.
+Unicode/data-specific declarations remain with their respective original files.
+Exact source URLs, submodule identities, data archive URLs and checksums are in
+fcitx5/sources.lock.json; distribution/source instructions are in fcitx5/SOURCE.
+
+The Android vendor slice also retains app/src/main/cpp/po/ catalogs and their
+original translation notices, compiled into the fcitx5-android gettext domain.
+
+English spell data en_dict-20121020.tar.gz contains en_dict.txt without a license
+file. Its separate Copyright 2012 CSSlayer, LGPL-2.0-or-later declaration is
+retained in fcitx5/licenses/fcitx5-debian-copyright; see fcitx5/licenses/SOURCES
+for the exact provenance, rather than inferring a data license from core code.
+
+OpenCC profiles and referenced dictionaries come from the same selected system
+OpenCC data prefix, under its Apache-2.0 license. Original OpenCC LICENSE/AUTHORS
+are retained. Each staged runtime records the actual dependency version and data
+files in share/kons/fcitx5/system-dependencies.json. The OpenCC shared library
+remains a system dependency; no arbitrary OpenCC plugins are bundled.
+
+Metrolist source slice (lyrics parsing, online providers, and synced UI)
+-----------------------------------------------------------------------
+Repository: https://github.com/MetrolistGroup/Metrolist
+Commit: 3bc55d657fe1770bf857c9d4d79d1c35af42b40c
+License: GPL-3.0 (GPL-3.0-only / GPL-3.0-or-later as declared in upstream headers)
+Copyright: Metrolist Project Contributors; original years and headers remain in each file.
+Embedded MIT UI notices: several ported UI files (`LyricsView.kt`, `LyricsScrollAnimation.kt`,
+`Lines.kt`, `Apple.kt`) retain upstream YouLyPlus MIT attribution comments.
+
+Ported and trimmed files live in `kons-lib/src/uk/yurin/kons/lyrics/`:
+- `model/LyricsModels.kt` (trimmed from `model/Lyrics.kt` and `model/Models.kt`)
+- `provider/{BetterLyricsProvider,KuGouLyricsProvider,LrcLibLyricsProvider,LrcredLyricsProvider,LrcTiming,LyricsClient,LyricsProviderSearch,LyricsUtils,MlxBuilder,MlxJsonParser,MlxParser,PaxsenixLyricsProvider,XmlParser}.kt`
+- `ui/{IntervalIndicator,Lines,LyricsDeadlinePosition,LyricsListIndexing,LyricsLoadingPlaceholder,LyricsRetiming,LyricsScrollAnimation,LyricsSmoothPosition,LyricsSupport,LyricsView}.kt`
+- `ui/words/{Apple,Braccato,Expressive,LyricsAnimationFrames,LyricsAnimationStyle,LyricsAnimationTiming,LyricsGlyphMaskCache,Simple,WordAnimationUtils}.kt`
+
+Kons adaptations remove YouTube Music/Room/Android platform dependencies, replace
+`atomicfu` locks with JVM `synchronized`, replace `LocalLifecycleOwner` and wavy progress
+widgets with standard desktop Compose / Material 3 components, add strict player
+whitelist gating (`LyricsWhitelist.kt`), and add XDG file caching with per-track timing
+offsets (`LyricsCacheStore.kt`).
+
+Ktor Client & Material Symbols
+------------------------------
+- Ktor Client 3.6.1 (`io.ktor:ktor-client-core`, `ktor-client-cio`, `ktor-client-mock`):
+  Apache-2.0, pulled dynamically via Gradle; not vendored as source.
+- Material Symbols Rounded (24px) vector drawables under
+  `kons-shell/composeResources/drawable/ic_*.xml`: Apache-2.0, sanitized by removing
+  `android:tint` and replacing `@android:color/white` with explicit `#FF000000`.

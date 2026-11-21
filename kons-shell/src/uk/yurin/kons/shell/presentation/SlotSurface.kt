@@ -13,8 +13,9 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
-import uk.yurin.kons.shell.interaction.shellInputGate
+import uk.yurin.kons.shell.inputmethod.imePresentation
 import uk.yurin.kons.shell.workspace.SlotId
+import uk.yurin.kons.shell.interaction.shellInputGate
 import uk.yurin.kons.shell.workspace.WorkspaceId
 
 /** The one container for a slot; content identity is opaque to its presentation. */
@@ -39,6 +40,7 @@ internal fun SlotSurface(
             .shellInputGate(visible)
             .animatePlacement(enabled = animatePositions, resetKey = workspaceId)
             .slotAppearance(appearance, id, workspaceId, visible)
+            .imePresentation(id)
             .then(modifier),
         overlay = overlay,
     ) {

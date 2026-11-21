@@ -51,6 +51,7 @@ import uk.yurin.kons.shell.appearance.WallpaperPreferencesSerializer
 import uk.yurin.kons.shell.applets.BuiltInApplets
 import uk.yurin.kons.shell.applets.brightness.BrightnessApplet
 import uk.yurin.kons.shell.chrome.ActiveDrawer
+import uk.yurin.kons.shell.keybind.ShellAction
 import uk.yurin.kons.shell.keybind.ShellKeybinds
 import uk.yurin.kons.shell.launcher.Launcher
 import uk.yurin.kons.shell.launcher.LauncherState
@@ -97,6 +98,7 @@ class KeybindTest {
         var launcherRaised = false
         var focused: WindowId? = null
         var shortcutSheetOpen = false
+        val imActions = mutableListOf<ShellAction>()
         val slots = ids.map { id -> windowSlot(handle(id)) }
         val applets = AppletHost(registeredApplets, null)
         val settings = SettingsHost(null)
@@ -124,6 +126,9 @@ class KeybindTest {
                     wm.moveSlotToWorkspace(id, target)
                 }
             },
+            toggleInputMethod = { imActions += ShellAction.ToggleInputMethod },
+            nextInputMethod = { imActions += ShellAction.NextInputMethod },
+            toggleOnScreenKeyboard = { imActions += ShellAction.ToggleOnScreenKeyboard },
             toggleShortcutSheet = { shortcutSheetOpen = !shortcutSheetOpen },
             applets = applets,
             settings = settings,
@@ -607,6 +612,30 @@ class KeybindTest {
         val matched = host.matchActionId(KeyEvent(Key.F12, KeyEventType.KeyDown), emptySet(), null)
         assertEquals("missing.handler", matched)
         assertFalse(dispatcher.dispatchMatched(checkNotNull(matched)))
+    }
+
+    @Test
+    fun inputMethodActionsUseCtrlSpaceDefaultsAndDispatchToTheImHost() {
+        val world = World(emptyList())
+        val entries = world.binds.host.entries.filter { it.group == "Input methods" }
+        assertEquals(
+            setOf("input-method.toggle", "input-method.next", "input-method.osk.toggle"),
+            entries.map { it.id }.toSet(),
+        )
+        assertTrue(world.binds.host.chords("input-method.osk.toggle").isEmpty())
+        assertTrue(world.press(Key.Spacebar, ctrl = true))
+        assertTrue(world.press(Key.Spacebar, ctrl = true, shift = true))
+        assertEquals(
+            listOf(ShellAction.ToggleInputMethod, ShellAction.NextInputMethod),
+            world.imActions,
+        )
+        // Mod+Space still owns the launcher and the OSK toggle ships unbound.
+        assertTrue(world.press(Key.Spacebar, meta = true))
+        assertTrue(world.launcherRaised)
+        assertEquals(
+            listOf(ShellAction.ToggleInputMethod, ShellAction.NextInputMethod),
+            world.imActions,
+        )
     }
 
     @Test

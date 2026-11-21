@@ -33,6 +33,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -42,6 +43,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -60,8 +64,11 @@ import uk.yurin.kons.window.WindowSlot
 import uk.yurin.kons.shell.interaction.ShellDragPayload
 import uk.yurin.kons.shell.interaction.ShellDragState
 import uk.yurin.kons.shell.interaction.onPressDragOrClick
+import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
+import uk.yurin.kons.shell.ui.keyboardScrollable
+import uk.yurin.kons.shell.ui.shellFocusHighlight
 import uk.yurin.kons.shell.window.WindowThumbnail
 import uk.yurin.kons.shell.workspace.SlotId
 import uk.yurin.kons.shell.workspace.WindowManagerState
@@ -98,28 +105,70 @@ internal fun LeftDrawer(
     modifier: Modifier = Modifier,
 ) {
     var keyboardTargetWindowId by remember { mutableStateOf<WindowId?>(null) }
+    var focusedGalleryId by remember { mutableStateOf<String?>(null) }
+    val galleryKinds = applets.enabledApplets
     val rowFocusRequesters = remember { mutableStateMapOf<WindowId, FocusRequester>() }
     val rowBringIntoView = remember { mutableStateMapOf<WindowId, BringIntoViewRequester>() }
+    val galleryFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
+    val galleryBringIntoView = remember { mutableStateMapOf<String, BringIntoViewRequester>() }
     val emptyFocusRequester = remember { FocusRequester() }
+    val drawerScroll = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
 
     fun defaultTarget(): WindowId? =
         (windows.firstOrNull { wm.slotId(it.id) == wm.focusedSlot } ?: windows.firstOrNull())?.id
 
     LaunchedEffect(open) {
-        if (open) keyboardTargetWindowId = defaultTarget()
+        if (open) {
+            focusedGalleryId = null
+            keyboardTargetWindowId = defaultTarget()
+        }
     }
     LaunchedEffect(windows) {
         val current = keyboardTargetWindowId
         if (current != null && windows.any { it.id == current }) return@LaunchedEffect
         keyboardTargetWindowId = defaultTarget()
     }
+    LaunchedEffect(galleryKinds, focusedGalleryId) {
+        val current = focusedGalleryId ?: return@LaunchedEffect
+        if (galleryKinds.none { it.id == current }) focusedGalleryId = null
+    }
 
-    fun moveSelection(delta: Int) {
-        if (windows.isEmpty()) return
+    fun moveSelection(delta: Int): Boolean {
+        val galleryId = focusedGalleryId
+        if (galleryId != null) {
+            val idx = galleryKinds.indexOfFirst { it.id == galleryId }
+            if (idx < 0) {
+                focusedGalleryId = null
+                return false
+            }
+            val next = idx + delta
+            when {
+                next in galleryKinds.indices -> focusedGalleryId = galleryKinds[next].id
+                delta > 0 -> {
+                    focusedGalleryId = null
+                    keyboardTargetWindowId = windows.firstOrNull()?.id
+                }
+            }
+            return true
+        }
+        if (windows.isEmpty()) {
+            if (delta < 0 && galleryKinds.isNotEmpty()) {
+                focusedGalleryId = galleryKinds.last().id
+                return true
+            }
+            return false
+        }
         val current = windows.indexOfFirst { it.id == keyboardTargetWindowId }
             .let { if (it < 0) 0 else it }
-        val target = (current + delta).coerceIn(0, windows.lastIndex)
+        val next = current + delta
+        if (next < 0 && galleryKinds.isNotEmpty()) {
+            focusedGalleryId = galleryKinds.last().id
+            return true
+        }
+        val target = next.coerceIn(0, windows.lastIndex)
         keyboardTargetWindowId = windows[target].id
+        return true
     }
 
     MorphingLeftDrawer(
@@ -133,16 +182,23 @@ internal fun LeftDrawer(
         modifier = modifier,
         preservePointerInput = drag.isActive,
     ) { interactive ->
-        LaunchedEffect(interactive, keyboardTargetWindowId) {
+        LaunchedEffect(interactive, focusedGalleryId, keyboardTargetWindowId) {
             if (!interactive) return@LaunchedEffect
+            val galleryTarget = focusedGalleryId
+            if (galleryTarget != null) {
+                withFrameNanos { }
+                galleryFocusRequesters[galleryTarget]?.let { runCatching { it.requestFocus() } }
+                galleryBringIntoView[galleryTarget]?.let { runCatching { it.bringIntoView() } }
+                return@LaunchedEffect
+            }
             val target = keyboardTargetWindowId ?: return@LaunchedEffect
             // Wait until the gate is open and the identity's row has been laid out.
             withFrameNanos { }
             rowFocusRequesters[target]?.let { runCatching { it.requestFocus() } }
             rowBringIntoView[target]?.let { runCatching { it.bringIntoView() } }
         }
-        LaunchedEffect(interactive, windows.isEmpty()) {
-            if (!interactive || windows.isNotEmpty()) return@LaunchedEffect
+        LaunchedEffect(interactive, windows.isEmpty(), focusedGalleryId) {
+            if (!interactive || windows.isNotEmpty() || focusedGalleryId != null) return@LaunchedEffect
             withFrameNanos { }
             runCatching { emptyFocusRequester.requestFocus() }
         }
@@ -150,18 +206,15 @@ internal fun LeftDrawer(
             Modifier
                 .fillMaxSize()
                 .padding(12.dp)
-                .verticalScroll(rememberScrollState())
+                .keyboardScrollable(drawerScroll, coroutineScope)
+                .verticalScroll(drawerScroll)
                 .onKeyEvent { event ->
                     if (!interactive || event.type != KeyEventType.KeyDown) return@onKeyEvent false
                     when (event.key) {
-                        Key.DirectionUp -> {
-                            moveSelection(-1)
-                            true
-                        }
-                        Key.DirectionDown -> {
-                            moveSelection(1)
-                            true
-                        }
+                        Key.DirectionUp -> moveSelection(-1)
+                        Key.DirectionDown -> moveSelection(1)
+                        Key.DirectionLeft -> if (focusedGalleryId != null) moveSelection(-1) else false
+                        Key.DirectionRight -> if (focusedGalleryId != null) moveSelection(1) else false
                         Key.Escape -> {
                             onClose()
                             true
@@ -169,11 +222,10 @@ internal fun LeftDrawer(
                         else -> false
                     }
                 },
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val galleryKinds = applets.enabledApplets
             if (galleryKinds.isNotEmpty()) {
-                Text("Applets", style = MaterialTheme.typography.titleLarge)
+                SectionTitle("Applets")
                 FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -181,11 +233,26 @@ internal fun LeftDrawer(
                 ) {
                     galleryKinds.forEach { kind ->
                         key(kind) {
+                            val chipRequester = remember(kind.id) { FocusRequester() }
+                            val chipBringIntoView = remember(kind.id) { BringIntoViewRequester() }
+                            SideEffect {
+                                galleryFocusRequesters[kind.id] = chipRequester
+                                galleryBringIntoView[kind.id] = chipBringIntoView
+                            }
+                            DisposableEffect(kind.id) {
+                                onDispose {
+                                    galleryFocusRequesters.remove(kind.id)
+                                    galleryBringIntoView.remove(kind.id)
+                                }
+                            }
                             AppletGalleryChip(
                                 kind = kind,
                                 applets = applets,
                                 drag = drag,
                                 enabled = interactive,
+                                focusRequester = chipRequester,
+                                bringIntoViewRequester = chipBringIntoView,
+                                onFocused = { focusedGalleryId = kind.id },
                                 onPlace = onPlaceApplet,
                             )
                         }
@@ -196,6 +263,7 @@ internal fun LeftDrawer(
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
             }
+            SectionTitle("Windows")
             windows.forEach { window ->
                 key(window.id) {
                     val requester = remember(window.id) { FocusRequester() }
@@ -215,18 +283,35 @@ internal fun LeftDrawer(
                         wm = wm,
                         drag = drag,
                         enabled = interactive,
-                        selected = keyboardTargetWindowId == window.id,
+                        selected = focusedGalleryId == null && keyboardTargetWindowId == window.id,
                         focusRequester = requester,
                         bringIntoViewRequester = bringIntoView,
-                        onFocused = { keyboardTargetWindowId = window.id },
+                        onFocused = {
+                            focusedGalleryId = null
+                            keyboardTargetWindowId = window.id
+                        },
                         onActivated = onClose,
                         onMoveToWorkspace = onMoveSlotToWorkspace,
                     )
                 }
             }
             if (windows.isEmpty()) {
-                // Nothing to list, but the drawer still owns Escape while focused.
-                Box(Modifier.fillMaxWidth().height(48.dp).focusRequester(emptyFocusRequester).focusable())
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(emptyFocusRequester)
+                        .shellFocusHighlight(shape = MaterialTheme.shapes.medium)
+                        .focusable(),
+                ) {
+                    Text(
+                        text = "No open windows",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
+                    )
+                }
             }
         }
     }
@@ -287,6 +372,22 @@ private fun WindowRow(
             .onGloballyPositioned { coords = it }
             .focusRequester(focusRequester)
             .onFocusChanged { if (it.isFocused) onFocused() }
+            .onKeyEvent { event ->
+                if (!enabled || event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                val unmodified = !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+                when {
+                    event.key == Key.Delete || event.key == Key.Backspace -> {
+                        window.requestClose()
+                        true
+                    }
+                    unmodified -> {
+                        val idx = event.key.drawerWorkspaceIndex() ?: return@onKeyEvent false
+                        val workspace = wm.workspaces.getOrNull(idx) ?: return@onKeyEvent false
+                        onMoveToWorkspace(slotId, workspace.id)
+                    }
+                    else -> false
+                }
+            }
             .bringIntoViewRequester(bringIntoViewRequester)
             .onPressDragOrClick(
                 enabled = enabled,
@@ -362,6 +463,9 @@ private fun AppletGalleryChip(
     applets: AppletHost,
     drag: ShellDragState,
     enabled: Boolean,
+    focusRequester: FocusRequester,
+    bringIntoViewRequester: BringIntoViewRequester,
+    onFocused: () -> Unit,
     onPlace: (AppletSpec<*>, WorkspaceId?) -> Unit,
 ) {
     var coordinates by remember(kind) { mutableStateOf<LayoutCoordinates?>(null) }
@@ -371,6 +475,10 @@ private fun AppletGalleryChip(
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .onGloballyPositioned { coordinates = it }
+            .focusRequester(focusRequester)
+            .shellFocusHighlight(shape = MaterialTheme.shapes.medium)
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .bringIntoViewRequester(bringIntoViewRequester)
             .onPressDragOrClick(
                 enabled = enabled,
                 onClickLabel = "Place ${kind.label} in the active workspace",
@@ -404,6 +512,16 @@ private fun AppletGalleryChip(
             )
         }
     }
+}
+
+private fun Key.drawerWorkspaceIndex(): Int? = when (this) {
+    Key.One -> 0
+    Key.Two -> 1
+    Key.Three -> 2
+    Key.Four -> 3
+    Key.Five -> 4
+    Key.Six -> 5
+    else -> null
 }
 
 /** Workspace number on a thumbnail; the top drawer shows the workspaces themselves. */

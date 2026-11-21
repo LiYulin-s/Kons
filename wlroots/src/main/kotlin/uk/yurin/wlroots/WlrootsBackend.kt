@@ -128,6 +128,7 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     private var nextToplevelId = 1L
     private var nextInputId = 1L
     private var seatValue: WlrootsSeat? = null
+    private var textInputManagerValue: WlrootsTextInputManager? = null
     private var desktopProtocols: XdgDesktopProtocols? = null
 
     private var socketNameValue: String? = null
@@ -164,6 +165,9 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     val cursor: MemorySegment get() = cursorPtr
     val xcursorManager: MemorySegment get() = xcursorManagerPtr
     val seat: WlrootsSeat get() = checkNotNull(seatValue) { "Seat is not initialized" }
+    /** Backend-owned text-input-v3 manager; protocol events require the owner thread. */
+    val textInputManager: WlrootsTextInputManager
+        get() = checkNotNull(textInputManagerValue) { "Text input manager is not initialized or has been closed" }
     val xdgShell: MemorySegment get() = xdgShellPtr
     val decorationManager: MemorySegment get() = decorationManagerPtr
 
@@ -268,6 +272,7 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
                 check(!it.isNullAddress()) { "wlr_seat_create(display, \"seat0\") failed" }
             }
             seatValue = WlrootsSeat(this, seatPtr)
+            textInputManagerValue = WlrootsTextInputManager(this)
             desktopProtocols = XdgDesktopProtocols(
                 backend = this,
                 findToplevel = { handle ->
@@ -442,6 +447,8 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     private fun closeInternal() {
         stopRequested = true
         destroyClientsInternal()
+        textInputManagerValue?.dispose()
+        textInputManagerValue = null
         desktopProtocols?.close()
         desktopProtocols = null
         closeNativeListeners()

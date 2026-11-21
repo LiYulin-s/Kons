@@ -1,10 +1,8 @@
 package uk.yurin.kons.shell.applets.brightness
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import uk.yurin.kons.applet.AppletSpec
 import uk.yurin.kons.applet.AppletTileSpan
 import uk.yurin.kons.applet.applet
@@ -13,30 +11,43 @@ import uk.yurin.kons.keybind.KeyChord
 import uk.yurin.kons.keybind.modChords
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_brightness_6
-import uk.yurin.kons.shell.ui.QuickControlTile
+import uk.yurin.kons.shell.ui.QuickSliderTile
 import uk.yurin.kons.shell.ui.ShellIcon
 
 internal val BrightnessApplet: AppletSpec<Unit> = applet(
     label = "Brightness",
     id = "uk.yurin.kons.shell.BrightnessState",
 ) {
+    popoverSize(width = 280.dp, height = 240.dp, wrapHeight = true)
+
     compact { _, modifier ->
         ShellIcon(Res.drawable.ic_brightness_6, null, modifier)
     }
 
-    tile(span = AppletTileSpan.Full) { _, modifier, onExpand ->
-        val effects = displayEffects
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            QuickControlTile(
-                label = "Night light",
+    compactLabel { _ ->
+        val pct = (displayEffects.brightness * 100f).roundToInt()
+        if (pct < 100) "$pct%" else ""
+    }
+
+    grid { _ ->
+        item(key = "brightness", span = AppletTileSpan.Full) { modifier ->
+            val effects = displayEffects
+            QuickSliderTile(
                 icon = { ShellIcon(Res.drawable.ic_brightness_6, null) },
-                onClick = { effects.setNightLight(!effects.nightLight) },
-                modifier = Modifier.fillMaxWidth(),
+                onToggle = { effects.setNightLight(!effects.nightLight) },
+                toggleDescription = "Night light",
+                toggleLabel = "Night light",
+                valueLabel = "${(effects.brightness * 100f).roundToInt()}%",
+                sliderValue = effects.brightness,
+                onSliderValueChange = effects::setBrightness,
+                sliderRange = 0.35f..1f,
+                sliderDescription = "Brightness",
                 checked = effects.nightLight,
-                onExpand = onExpand,
+                expanded = expanded,
+                onExpand = ::toggleExpanded,
                 expandLabel = "Expand Brightness",
+                modifier = modifier,
             )
-            BrightnessSlider(effects, Modifier.fillMaxWidth())
         }
     }
 

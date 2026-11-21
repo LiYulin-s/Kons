@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,6 +24,10 @@ import uk.yurin.kons.display.DisplayEffectsLayer
 import uk.yurin.kons.portal.settings.PortalAppearance
 import uk.yurin.kons.scope.LocalShellScope
 import uk.yurin.kons.scope.ShellScope
+import uk.yurin.kons.shell.applets.media.LocalLyricsHost
+import uk.yurin.kons.shell.applets.media.LocalMediaArtworkLoader
+import uk.yurin.kons.shell.applets.media.MediaApplet
+import uk.yurin.kons.shell.applets.power.LocalShellExit
 import uk.yurin.kons.shell.appearance.KonsTheme
 import uk.yurin.kons.shell.appearance.LocalMonetSeed
 import uk.yurin.kons.shell.appearance.Wallpaper
@@ -46,6 +51,10 @@ import uk.yurin.kons.shell.portal.screencast.PortalSharingIndicator
 import uk.yurin.kons.shell.runtime.ShellActions
 import uk.yurin.kons.shell.runtime.ShellSession
 import uk.yurin.kons.shell.workspace.WorkspaceArea
+import uk.yurin.kons.shell.inputmethod.InputMethodLayer
+import uk.yurin.kons.shell.inputmethod.LocalShellInputMethod
+import uk.yurin.kons.shell.inputmethod.LocalInputMethodPreferences
+import uk.yurin.kons.shell.inputmethod.ShellInputMethodHost
 
 @Composable
 internal fun ShellScene(
@@ -54,13 +63,25 @@ internal fun ShellScene(
     navigation: ShellNavigationState,
     actions: ShellActions,
     keybinds: ShellKeybinds,
+    inputMethod: ShellInputMethodHost,
     scope: ShellScope,
 ) {
     val settings = session.settings.state
     val portalPrompt by session.portal.dialogs.prompt.collectAsState()
     val sharing by session.portal.sharing.collectAsState()
-    val overlayOwnsFocus = navigation.panelOpen || portalPrompt?.modal == true || session.portal.dialogState.ownsKeyboardFocus
-    CompositionLocalProvider(LocalShellScope provides scope) {
+    val overlayOwnsFocus = navigation.ownsKeyboardFocus || portalPrompt?.modal == true || session.portal.dialogState.ownsKeyboardFocus
+    val oskMode = session.inputMethodPreferences.value.oskMode
+    val mediaPrefs = session.applets.preferences(MediaApplet).value
+    LaunchedEffect(inputMethod, oskMode) { inputMethod.setMode(oskMode) }
+    LaunchedEffect(session.lyrics, mediaPrefs) { session.lyrics.updateConfig(mediaPrefs.toHostConfig()) }
+    CompositionLocalProvider(
+        LocalShellScope provides scope,
+        LocalShellInputMethod provides inputMethod,
+        LocalInputMethodPreferences provides session.inputMethodPreferences,
+        LocalLyricsHost provides session.lyrics,
+        LocalMediaArtworkLoader provides session.mediaArtwork,
+        LocalShellExit provides session.requestExit,
+    ) {
         KonsTheme(Wallpaper, settings.wallpaperKind, settings) { onThemeColor ->
             val seed = LocalMonetSeed.current.convert(ColorSpaces.Srgb)
             val appearance = remember(settings.darkTheme, seed) {
@@ -68,12 +89,19 @@ internal fun ShellScene(
             }
             SideEffect { session.portal.appearance.value = appearance }
             BindNotificationShadeMotion(navigation)
-            Box(Modifier.fillMaxSize().pointerInput(session.portal.dialogState) {
+            Box(Modifier.fillMaxSize().pointerInput(session.portal.dialogState, inputMethod, navigation) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         for (change in event.changes) {
-                            if (change.changedToDownIgnoreConsumed()) session.portal.dialogState.pointerPressed(change.position)
+                            if (change.changedToDownIgnoreConsumed() && !inputMethod.hitTest(change.position)) {
+                                inputMethod.outsidePointerPressed()
+                                val selected = navigation.selectedTopbarApplet
+                                if (selected?.preservesEditorFocus == true) {
+                                    navigation.selectedTopbarApplet = null
+                                }
+                                session.portal.dialogState.pointerPressed(change.position)
+                            }
                         }
                     }
                 }
@@ -97,6 +125,7 @@ internal fun ShellScene(
                     createActivationToken = session.portal.platform::createActivationToken,
                     modifier = Modifier.zIndex(100f),
                 )
+                InputMethodLayer(inputMethod, session, Modifier.zIndex(110f))
             }
         }
     }
@@ -168,7 +197,6 @@ private fun BoxScope.ShellChromeLayer(
                 navigation.notificationShade,
                 enabled = !session.drag.isActive,
             ),
-            onOpenShortcuts = navigation::openShortcuts,
             keybinds = keybinds.host,
             onExit = session.requestExit,
             modifier = Modifier.fillMaxSize(),

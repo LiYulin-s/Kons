@@ -28,6 +28,12 @@ import uk.yurin.kons.apps.createAppIconLoader
 import uk.yurin.kons.capture.ScreenCaptureHost
 import uk.yurin.kons.capture.LocalCaptureService
 import uk.yurin.kons.display.DisplayEffectsHost
+import uk.yurin.kons.inputmethod.InputMethodHost
+import uk.yurin.kons.inputmethod.rememberInputMethodHost
+import uk.yurin.kons.lyrics.host.LyricsHost
+import uk.yurin.kons.mpris.MediaArtworkLoader
+import uk.yurin.kons.mpris.MprisHost
+import uk.yurin.kons.shell.inputmethod.InputMethodPreferenceState
 import uk.yurin.kons.notification.DbusNotificationService
 import uk.yurin.kons.notification.NotificationHost
 import uk.yurin.kons.notification.NotificationsAdapter
@@ -47,6 +53,7 @@ import uk.yurin.kons.shell.workspace.ShellFocusController
 import uk.yurin.kons.shell.workspace.WindowManagerState
 import uk.yurin.kons.shell.workspace.hasValidHints
 import uk.yurin.kons.shell.workspace.workspaceRenderRecord
+import uk.yurin.kons.system.SystemControlsHost
 import uk.yurin.kons.window.LocalWindows
 import uk.yurin.kons.window.WindowId
 import uk.yurin.kons.window.WindowSlot
@@ -67,6 +74,11 @@ internal class ShellSession(
     val notificationService: DbusNotificationService,
     val screenCapture: ScreenCaptureHost,
     val displayEffects: DisplayEffectsHost,
+    val inputMethod: InputMethodHost,
+    val media: MprisHost,
+    val lyrics: LyricsHost,
+    val mediaArtwork: MediaArtworkLoader,
+    val system: SystemControlsHost,
     val launches: ShellLaunchCoordinator,
     val focus: ShellFocusController,
     val portal: ShellPortalSession,
@@ -78,6 +90,7 @@ internal class ShellSession(
     private val stopped = CompletableDeferred<Unit>()
     private var closing = false
     val windows: List<WindowSlot> get() = windowsState.value
+    val inputMethodPreferences = InputMethodPreferenceState(store.preferences, scope)
 
     // Bindings and scene share a cached projection; the policy remains in workspace.
     val workspaceRender by derivedStateOf {
@@ -94,7 +107,17 @@ internal class ShellSession(
             val previous = failure
             if (previous == null) failure = error else if (previous !== error) previous.addSuppressed(error)
         }
-        for (resource in listOf<AutoCloseable>(portal, notificationService, applications, settings)) {
+        for (resource in listOf<AutoCloseable>(
+            lyrics,
+            media,
+            system,
+            inputMethod,
+            inputMethodPreferences,
+            portal,
+            notificationService,
+            applications,
+            settings,
+        )) {
             try {
                 resource.close()
             } catch (error: Throwable) {
@@ -102,6 +125,26 @@ internal class ShellSession(
             }
         }
         closingScope.launch {
+            try {
+                lyrics.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            }
+            try {
+                media.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            }
+            try {
+                system.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            }
+            try {
+                inputMethod.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            }
             try {
                 portal.awaitClosed()
             } catch (error: Throwable) {
@@ -114,6 +157,11 @@ internal class ShellSession(
             }
             try {
                 settings.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            }
+            try {
+                inputMethodPreferences.awaitClosed()
             } catch (error: Throwable) {
                 record(error)
             } finally {
@@ -138,7 +186,8 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
     val capture = LocalCaptureService.current
     val windows = LocalWindows.current.collectAsState()
     val scope = rememberCoroutineScope()
-    val session = remember(wlroots, graphics, windows, scope, portalPlatform, capture, startPortalEagerly) {
+    val inputMethod = rememberInputMethodHost(scope)
+    val session = remember(wlroots, graphics, windows, scope, portalPlatform, capture, inputMethod, startPortalEagerly) {
         val wm = WindowManagerState()
         val persistenceScope = CoroutineScope(
             scope.coroutineContext + Dispatchers.IO + SupervisorJob(scope.coroutineContext[Job]),
@@ -166,6 +215,10 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
             environment["XDG_CURRENT_DESKTOP"] = "Kons"
         })
         val launches = ShellLaunchCoordinator(wm, scope, launchApp = appLauncher::launch)
+        val mediaHost = MprisHost(scope)
+        val lyricsHost = LyricsHost(scope, mediaHost)
+        val mediaArtwork = lyricsHost.createArtworkLoader()
+        val systemHost = SystemControlsHost(scope)
         ShellSession(
             scope = scope,
             persistenceScope = persistenceScope,
@@ -184,6 +237,11 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
                 notifications = notifications,
             ),
             displayEffects = DisplayEffectsHost(),
+            inputMethod = inputMethod,
+            media = mediaHost,
+            lyrics = lyricsHost,
+            mediaArtwork = mediaArtwork,
+            system = systemHost,
             launches = launches,
             focus = ShellFocusController(wm, launches),
             portal = ShellPortalSession(scope, portalPlatform, applications, notificationHost, settings, store.preferences, capture),
@@ -193,7 +251,11 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
     }
     DisposableEffect(session) {
         val shutdown = portalPlatform.onShutdown(session::shutdown)
+        session.inputMethod.start()
         session.applications.start()
+        session.media.start()
+        session.lyrics.start()
+        session.system.start()
         onDispose {
             session.close()
             // Keep the shutdown barrier registered until its asynchronous IO has drained.

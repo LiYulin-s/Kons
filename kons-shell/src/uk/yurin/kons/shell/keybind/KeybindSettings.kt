@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,8 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -54,6 +57,7 @@ import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_add
 import uk.yurin.kons.resources.ic_close
 import uk.yurin.kons.resources.ic_expand_more
+import uk.yurin.kons.resources.ic_search
 import kotlinx.coroutines.launch
 import uk.yurin.kons.keybind.BindingKey
 import uk.yurin.kons.keybind.KeyChord
@@ -70,26 +74,40 @@ import uk.yurin.kons.shell.ui.TooltipIconButton
  * recorder. One action expands at a time; only Apply publishes the draft.
  */
 @Composable
-internal fun KeybindSettings(host: KeybindHost, modifier: Modifier = Modifier) {
+internal fun KeybindSettings(
+    host: KeybindHost,
+    modifier: Modifier = Modifier,
+    onOpenShortcuts: (() -> Unit)? = null,
+) {
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<List<KeyChord>>(emptyList()) }
+    var filterQuery by remember { mutableStateOf("") }
     val editable = host.ready && !host.saving
 
     Column(
         modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        OutlinedTextField(
+            value = filterQuery,
+            onValueChange = { filterQuery = it },
+            placeholder = { Text("Filter shortcuts") },
+            leadingIcon = { ShellIcon(Res.drawable.ic_search, null, Modifier.size(18.dp)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("keybind-settings-filter"),
+        )
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "Shortcuts",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
+            if (onOpenShortcuts != null) {
+                OutlinedButton(onClick = onOpenShortcuts) {
+                    Text("Cheat sheet")
+                }
+            }
+            Spacer(Modifier.weight(1f))
             TextButton(
                 onClick = { scope.launch { if (host.resetAll()) editing = null } },
                 enabled = editable,
@@ -112,13 +130,31 @@ internal fun KeybindSettings(host: KeybindHost, modifier: Modifier = Modifier) {
             }
         }
 
-        val grouped = host.entries.groupBy { it.group }
+        val query = filterQuery.trim()
+        val filteredEntries = if (query.isEmpty()) {
+            host.entries
+        } else {
+            host.entries.filter { entry ->
+                entry.label.contains(query, ignoreCase = true) ||
+                    entry.group.contains(query, ignoreCase = true) ||
+                    host.chords(entry.id).any { it.label().contains(query, ignoreCase = true) }
+            }
+        }
+        val grouped = filteredEntries.groupBy { it.group }
+        if (filteredEntries.isEmpty()) {
+            Text(
+                text = "No matching shortcuts",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        }
         grouped.forEach { (groupLabel, entries) ->
             if (entries.isEmpty()) return@forEach
             SectionTitle(groupLabel)
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.fillMaxWidth()) {

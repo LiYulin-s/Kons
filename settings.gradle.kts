@@ -17,6 +17,8 @@ rootProject.name = "Kons"
 
 include(":wlroots")
 include(":skiko")
+include(":ime")
+include(":fcitx5")
 include(":kons-api")
 include(":kons-base")
 include(":kons-lib")

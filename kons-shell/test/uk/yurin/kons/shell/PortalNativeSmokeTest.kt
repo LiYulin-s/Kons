@@ -277,7 +277,9 @@ internal class NativePortalHost(
         await("window $id activation accepted after workspace reconciliation") {
             session.wm.slotId(id)?.let(session.wm::requestActivateSlot) == true
         }
-        await("window $id focus") { session.windows.any { it.id == id && it.isFocused } }
+        await("window $id placement-confirmed focus") {
+            session.wm.slotFocusRequest == null && session.windows.any { it.id == id && it.isFocused }
+        }
     }
 
     fun capture(path: Path) {
@@ -330,13 +332,19 @@ internal class NativePortalHost(
 
     /** Finds controls through semantics, but reveals and activates them only with real wlr input. */
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
-    fun revealAndClickTag(tag: String, input: NativePortalDevices, horizontalFraction: Float = 0.5f) {
+    fun revealAndClickTag(
+        tag: String,
+        input: NativePortalDevices,
+        horizontalFraction: Float = 0.5f,
+        viewportTag: String = "portal-dialog-scroll",
+    ) {
         var lastBounds: Rect? = null
         var stableFrames = 0
-        repeat(60) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        while (System.nanoTime() < deadline) {
             val target = onOwner {
                 val node = tagNode(tag)
-                val viewport = tagNode("portal-dialog-scroll")
+                val viewport = tagNode(viewportTag)
                 val bounds = node?.boundsInWindow
                 if (node != null && bounds != null && bounds.width > 1f && bounds.height > 1f &&
                     bounds.height >= minOf(node.size.height.toFloat(), viewport?.boundsInWindow?.height ?: Float.MAX_VALUE) - 0.5f &&
@@ -349,7 +357,7 @@ internal class NativePortalHost(
                     val scroll = viewport
                     val scrollBounds = scroll.boundsInWindow
                     val nominalCenter = node?.let { it.positionInRoot.y + it.size.height / 2f }
-                    Triple(null, scrollBounds.center, if (nominalCenter != null && nominalCenter < scrollBounds.center.y) -80.0 else 80.0)
+                    Triple(null, scrollBounds.center, if (nominalCenter != null && nominalCenter < scrollBounds.center.y) -1.0 else 1.0)
                 }
             }
             val bounds = target.first
@@ -397,12 +405,22 @@ internal class NativePortalDevices(private val backend: WlrootsBackend) : AutoCl
     private val arena = Arena.ofShared()
     private val keyboard = wlr_keyboard.allocate(arena)
     private val pointer = wlr_pointer.allocate(arena)
+    private val touch = wlr_touch.allocate(arena)
     private val keyEvent = wlr_keyboard_key_event.allocate(arena)
     private val buttonEvent = wlr_pointer_button_event.allocate(arena)
     private val motionEvent = wlr_pointer_motion_absolute_event.allocate(arena)
     private val axisEvent = wlr_pointer_axis_event.allocate(arena)
+    private val touchDownEvent = wlr_touch_down_event.allocate(arena)
+    private val touchMotionEvent = wlr_touch_motion_event.allocate(arena)
+    private val touchUpEvent = wlr_touch_up_event.allocate(arena)
+    private val touchCancelEvent = wlr_touch_cancel_event.allocate(arena)
+    private val touchPoints = HashSet<Int>()
+    private var keyboardAttached = true
+    private var touchAttached = true
+    private var closed = false
     private var activeGrab: String? = null
     init {
+        backend.assertThread()
         val name = arena.allocateFrom("Kons portal smoke input")
         val keyboardImpl = wlr_keyboard_impl.allocate(arena)
         wlr_keyboard_impl.name(keyboardImpl, name)
@@ -410,11 +428,16 @@ internal class NativePortalDevices(private val backend: WlrootsBackend) : AutoCl
         val pointerImpl = wlr_pointer_impl.allocate(arena)
         wlr_pointer_impl.name(pointerImpl, name)
         C.wlr_pointer_init(pointer, pointerImpl, name)
+        val touchImpl = wlr_touch_impl.allocate(arena)
+        wlr_touch_impl.name(touchImpl, name)
+        C.wlr_touch_init(touch, touchImpl, name)
         val signal = wlr_backend.events.new_input(wlr_backend.events(backend.backend))
         C.wl_signal_emit_mutable(signal, wlr_keyboard.base(keyboard))
         C.wl_signal_emit_mutable(signal, wlr_pointer.base(pointer))
+        C.wl_signal_emit_mutable(signal, wlr_touch.base(touch))
     }
     fun key(code: Int, pressed: Boolean) {
+        check(!closed && keyboardAttached) { "Fixture keyboard is detached" }
         wlr_keyboard_key_event.time_msec(keyEvent, (System.nanoTime() / 1_000_000).toInt())
         wlr_keyboard_key_event.keycode(keyEvent, code)
         wlr_keyboard_key_event.state(keyEvent, if (pressed) C.WL_KEYBOARD_KEY_STATE_PRESSED() else C.WL_KEYBOARD_KEY_STATE_RELEASED())
@@ -450,6 +473,75 @@ internal class NativePortalDevices(private val backend: WlrootsBackend) : AutoCl
         frame()
     }
     private fun frame() = C.wl_signal_emit_mutable(wlr_pointer.events.frame(wlr_pointer.events(pointer)), pointer)
+    /** Positions use desktop-scene coordinates, like [move], not layout-global coordinates. */
+    fun touchDown(id: Int, position: Offset) {
+        checkTouchPosition(position)
+        check(touchPoints.add(id)) { "Touch $id is already down" }
+        val bounds = backend.desktopBounds
+        wlr_touch_down_event.touch(touchDownEvent, touch)
+        wlr_touch_down_event.time_msec(touchDownEvent, (System.nanoTime() / 1_000_000).toInt())
+        wlr_touch_down_event.touch_id(touchDownEvent, id)
+        wlr_touch_down_event.x(touchDownEvent, position.x.toDouble() / bounds.width)
+        wlr_touch_down_event.y(touchDownEvent, position.y.toDouble() / bounds.height)
+        C.wl_signal_emit_mutable(wlr_touch.events.down(wlr_touch.events(touch)), touchDownEvent)
+        touchFrame()
+    }
+    fun touchMotion(id: Int, position: Offset) {
+        checkTouchPosition(position)
+        check(id in touchPoints) { "Touch $id is not down" }
+        val bounds = backend.desktopBounds
+        wlr_touch_motion_event.touch(touchMotionEvent, touch)
+        wlr_touch_motion_event.time_msec(touchMotionEvent, (System.nanoTime() / 1_000_000).toInt())
+        wlr_touch_motion_event.touch_id(touchMotionEvent, id)
+        wlr_touch_motion_event.x(touchMotionEvent, position.x.toDouble() / bounds.width)
+        wlr_touch_motion_event.y(touchMotionEvent, position.y.toDouble() / bounds.height)
+        C.wl_signal_emit_mutable(wlr_touch.events.motion(wlr_touch.events(touch)), touchMotionEvent)
+        touchFrame()
+    }
+    fun touchUp(id: Int) {
+        backend.assertThread()
+        check(!closed && touchAttached)
+        check(touchPoints.remove(id)) { "Touch $id is not down" }
+        wlr_touch_up_event.touch(touchUpEvent, touch)
+        wlr_touch_up_event.time_msec(touchUpEvent, (System.nanoTime() / 1_000_000).toInt())
+        wlr_touch_up_event.touch_id(touchUpEvent, id)
+        C.wl_signal_emit_mutable(wlr_touch.events.up(wlr_touch.events(touch)), touchUpEvent)
+        touchFrame()
+    }
+    fun touchCancel(id: Int) {
+        backend.assertThread()
+        check(!closed && touchAttached)
+        check(touchPoints.remove(id)) { "Touch $id is not down" }
+        wlr_touch_cancel_event.touch(touchCancelEvent, touch)
+        wlr_touch_cancel_event.time_msec(touchCancelEvent, (System.nanoTime() / 1_000_000).toInt())
+        wlr_touch_cancel_event.touch_id(touchCancelEvent, id)
+        C.wl_signal_emit_mutable(wlr_touch.events.cancel(wlr_touch.events(touch)), touchCancelEvent)
+        touchFrame()
+    }
+    private fun touchFrame() = C.wl_signal_emit_mutable(wlr_touch.events.frame(wlr_touch.events(touch)), touch)
+    private fun checkTouchPosition(position: Offset) {
+        backend.assertThread()
+        check(!closed && touchAttached) { "Fixture touch device is detached" }
+        val bounds = backend.desktopBounds
+        require(bounds.width > 0 && bounds.height > 0 && position.x.isFinite() && position.y.isFinite())
+        require(position.x >= 0 && position.x <= bounds.width && position.y >= 0 && position.y <= bounds.height)
+    }
+    /** Emits real device destruction, removing its keyboard capability and all held-key leases. */
+    fun detachKeyboard() {
+        backend.assertThread()
+        check(activeGrab != "keyboard") { "End the keyboard grab before detaching the keyboard" }
+        if (!keyboardAttached) return
+        keyboardAttached = false
+        C.wlr_keyboard_finish(keyboard)
+    }
+    fun detachTouch() {
+        backend.assertThread()
+        check(activeGrab != "touch") { "End the touch grab before detaching the touch device" }
+        if (!touchAttached) return
+        while (touchPoints.isNotEmpty()) touchCancel(touchPoints.first())
+        touchAttached = false
+        C.wlr_touch_finish(touch)
+    }
     fun startGrab(kind: String) {
         check(activeGrab == null)
         val seat = backend.seat.handle
@@ -495,9 +587,13 @@ internal class NativePortalDevices(private val backend: WlrootsBackend) : AutoCl
         activeGrab = null
     }
     override fun close() {
+        backend.assertThread()
+        if (closed) return
         endGrab()
+        detachTouch()
         C.wlr_pointer_finish(pointer)
-        C.wlr_keyboard_finish(keyboard)
+        detachKeyboard()
+        closed = true
         arena.close()
     }
 }
@@ -568,12 +664,13 @@ internal fun compilePortalClient(repo: Path, artifacts: Path): Path {
         "xdg-shell" to Path.of("/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml"),
         "xdg-foreign-unstable-v2" to Path.of("/usr/share/wayland-protocols/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml"),
         "xdg-activation-v1" to Path.of("/usr/share/wayland-protocols/staging/xdg-activation/xdg-activation-v1.xml"),
+        "text-input-unstable-v3" to Path.of("/usr/share/wayland-protocols/unstable/text-input/text-input-unstable-v3.xml"),
     )
     for ((name, xml) in protocols) {
         runPortalCommand(listOf("wayland-scanner", "client-header", xml.toString(), build.resolve("$name-client-protocol.h").toString()))
         runPortalCommand(listOf("wayland-scanner", "private-code", xml.toString(), build.resolve("$name-protocol.c").toString()))
     }
-    val flags = runPortalCommand(listOf("pkg-config", "--cflags", "--libs", "wayland-client")).trim().split(Regex("\\s+"))
+    val flags = runPortalCommand(listOf("pkg-config", "--cflags", "--libs", "wayland-client", "xkbcommon")).trim().split(Regex("\\s+"))
     val executable = build.resolve("xdg-desktop-client")
     runPortalCommand(listOf("cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I$build",
         repo.resolve("wlroots/src/test/c/xdg-desktop-client.c").toString()) +

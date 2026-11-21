@@ -657,11 +657,17 @@ class ShellControlsTest {
             scene.click(requireNotNull(findTag(scene.root(), "open-settings-button")).boundsInRoot.center)
             scene.awaitFrame("Settings home") { findTag(scene.root(), "nav-applets") != null }
             scene.click(requireNotNull(findTag(scene.root(), "nav-applets")).boundsInRoot.center)
+            repeat(20) { scene.frame() }
+            scene.awaitFrame("Screenshot accordion") { findTag(scene.root(), "applet-settings-toggle-${ScreenshotApplet.id}") != null }
+            scene.click(requireNotNull(findTag(scene.root(), "applet-settings-toggle-${ScreenshotApplet.id}")).boundsInRoot.center)
+            repeat(20) { scene.frame() }
             scene.awaitFrame("Screenshot preferences") { findText(scene.root(), "Notify after capture") != null }
             scene.click(requireNotNull(findText(scene.root(), "Notify after capture")).boundsInRoot.center)
             scene.pressKey(Key.Escape)
+            repeat(20) { scene.frame() }
             scene.awaitFrame("Settings home after preferences") { findTag(scene.root(), "nav-applets") != null }
             scene.pressKey(Key.Escape)
+            repeat(20) { scene.frame() }
             scene.awaitFrame("control center after preferences") { findTag(scene.root(), "capture-screen-tile") != null }
 
             val captureTile = requireNotNull(findTag(scene.root(), "capture-screen-tile"))
@@ -680,9 +686,8 @@ class ShellControlsTest {
     }
 
     @Test
-    fun paletteStyleIsASingleChoiceAndSlidersKeepRangeSemantics() {
+    fun paletteStyleIsASingleChoiceAndAppearanceOmitsLegacyWindowGap() {
         var settings by mutableStateOf(SettingsState())
-        var gap by mutableStateOf(8.dp)
         val applets = AppletHost(BuiltInApplets)
         val keybinds = keybindHost()
         val scene = testShellScene(900, 1400, shell) {
@@ -693,8 +698,8 @@ class ShellControlsTest {
                     applets = applets,
                     onAppletPlacement = { _, _ -> },
                     keybinds = keybinds,
-                    windowGap = gap,
-                    onWindowGapChange = { gap = it },
+                    windowGap = 8.dp,
+                    onWindowGapChange = {},
                     onExit = {},
                     launcherConfigurator = {},
                 )
@@ -703,6 +708,7 @@ class ShellControlsTest {
         try {
             scene.frame()
             val root = scene.root()
+            assertNotNull(findTag(root, "kons-hero-card"), "Settings home renders the Kons hero card")
             val appearanceTile = requireNotNull(
                 findAll(root) { it.config.getOrNull(SemanticsProperties.TestTag) == "nav-appearance" }.firstOrNull(),
             )
@@ -713,27 +719,7 @@ class ShellControlsTest {
             assertEquals(PaletteStyle.Vibrant, settings.paletteStyle)
             scene.click(requireNotNull(findText(root, "Vibrant")).boundsInRoot.center)
             assertEquals(PaletteStyle.Vibrant, settings.paletteStyle, "a radio choice never clears itself")
-
-            val gapSlider = requireNotNull(findDescription(root, "Window gap"))
-            val range = requireNotNull(gapSlider.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo))
-            assertEquals(0f, range.range.start)
-            assertEquals(24f, range.range.endInclusive)
-
-            var focusedGap = false
-            repeat(40) {
-                if (focusedGap) return@repeat
-                val focused = scene.focusedNode()
-                if (focused != null &&
-                    focused.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it == "Window gap" } == true
-                ) {
-                    focusedGap = true
-                } else {
-                    scene.pressKey(Key.Tab)
-                }
-            }
-            assertTrue(focusedGap, "the window gap slider exposes its own focus target")
-            scene.pressKey(Key.DirectionRight)
-            assertTrue(gap > 8.dp, "arrow key steps the native slider: $gap")
+            assertNull(findDescription(scene.root(), "Window gap"), "Appearance omits redundant Window gap slider")
         } finally {
             scene.close()
         }
@@ -874,7 +860,7 @@ class ShellControlsTest {
             assertNull(findText(scene.root(), "Dark theme"), "closed content leaves the semantics tree")
             repeat(6) { scene.pressKey(Key.Tab) }
             assertNull(scene.focusedNode()?.let { findText(it, "Dark theme") })
-            assertNull(scene.focusedNode()?.let { findText(it, "Exit compositor") })
+            assertNull(findTag(scene.root(), "kons-hero-card"), "closed settings hero leaves semantics tree")
 
             scene.awaitFrame("closed shade removes its hit target") {
                 !navigation.notificationShade.isVisible && findTag(scene.root(), "notification-shade-surface") == null
@@ -983,6 +969,9 @@ class ShellControlsTest {
         }
         try {
             scene.frame()
+            val toggle = requireNotNull(findTag(scene.root(), "applet-settings-toggle-${BrightnessApplet.id}"))
+            scene.click(toggle.boundsInRoot.center)
+            repeat(20) { scene.frame() }
             val workspaceName = wm.workspaces.first().name
             val later = requireNotNull(findDescription(scene.root(), "Move ${BrightnessApplet.label} instance in $workspaceName later"))
             scene.click(later.boundsInRoot.center)
@@ -1180,7 +1169,7 @@ class ShellControlsTest {
             repeat(20) { scene.frame() }
             assertEquals(listOf<SettingsRoute>(SettingsRoute.Home), backStack.toList())
 
-            // Navigate to Applets & Placement subpage
+            // Navigate to Applets subpage (collapsed accordion by default, no empty filler)
             val navApplets = requireNotNull(
                 findAll(mainRoot()) { it.config.getOrNull(SemanticsProperties.TestTag) == "nav-applets" }.firstOrNull(),
             )
@@ -1189,6 +1178,12 @@ class ShellControlsTest {
             assertEquals(listOf(SettingsRoute.Home, SettingsRoute.Applets), backStack.toList())
             assertFalse(BrightnessApplet.hasConfigurator)
             assertNull(findText(mainRoot(), "Night light"), "display controls are not persistent applet preferences")
+            assertNull(findText(mainRoot(), "Not placed in any workspace yet."))
+            assertNull(findText(mainRoot(), "Add to Workspace 1"), "accordion starts collapsed")
+
+            val brightnessToggle = requireNotNull(findTag(mainRoot(), "applet-settings-toggle-${BrightnessApplet.id}"))
+            scene.click(brightnessToggle.boundsInRoot.center)
+            repeat(20) { scene.frame() }
 
             // Place two instances in the active workspace plus one in workspace 2.
             wm.addApplet(BrightnessApplet, WorkspaceId(2))

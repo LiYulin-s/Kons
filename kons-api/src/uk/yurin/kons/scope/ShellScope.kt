@@ -14,6 +14,15 @@ interface ShellScope {
     val displayEffects: DisplayEffects
     val chrome: ShellChrome
     val shortcuts: Shortcuts
+    /**
+     * Session input method operations. Selection and the on-screen keyboard act
+     * on the real session host; applets must preserve the focused editor.
+     */
+    val inputMethod: InputMethods
+    /** Session MPRIS2 media player discovery and playback controls. */
+    val media: MediaControls
+    /** Host system controls (network, Bluetooth, audio, battery & power). */
+    val system: SystemControls
 }
 
 val LocalShellScope = staticCompositionLocalOf<ShellScope> {

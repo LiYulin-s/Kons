@@ -1,0 +1,494 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Kons private runtime patch, 2026-11-14. Upstream source keeps its original LGPL notices.
+# Relocate table and pinyin data, reject uncontrolled OpenCC paths, observe punctuation saves.
+
+--- a/im/table/cangjie.conf.in.in
++++ b/im/table/cangjie.conf.in.in
+@@ -8,7 +8,7 @@
+ Enable=False
+ 
+ [Table]
+-File=@LIBIME_INSTALL_PKGDATADIR@/cj.main.dict
++File=table/cj.main.dict
+ AutoSelect=True
+ AutoSelectLength=-1
+ NoMatchAutoSelectLength=0
+--- a/im/table/db.conf.in.in
++++ b/im/table/db.conf.in.in
+@@ -7,7 +7,7 @@
+ Configurable=True
+ 
+ [Table]
+-File=@LIBIME_INSTALL_PKGDATADIR@/db.main.dict
++File=table/db.main.dict
+ AutoSelect=True
+ AutoSelectLength=-1
+ NoMatchAutoSelectLength=-1
+--- a/im/table/erbi.conf.in.in
++++ b/im/table/erbi.conf.in.in
+@@ -7,7 +7,7 @@
+ Configurable=True
+ 
+ [Table]
+-File=@LIBIME_INSTALL_PKGDATADIR@/erbi.main.dict
++File=table/erbi.main.dict
+ AutoSelect=True
+ AutoSelectLength=-1
+ AutoSelectRegex=[uv].
+--- a/im/table/qxm.conf.in.in
++++ b/im/table/qxm.conf.in.in
+@@ -7,7 +7,7 @@
+ Configurable=True
+ 
+ [Table]
+-File=@LIBIME_INSTALL_PKGDATADIR@/qxm.main.dict
++File=table/qxm.main.dict
+ AutoSelect=True
+ AutoSelectLength=-1
+ NoMatchAutoSelectLength=-1
+--- a/im/table/wanfeng.conf.in.in
++++ b/im/table/wanfeng.conf.in.in
+@@ -7,7 +7,7 @@
+ Configurable=True
+ 
+ [Table]
+-File=@LIBIME_INSTALL_PKGDATADIR@/wanfeng.main.dict
++File=table/wanfeng.main.dict
+ AutoSelect=True
+ AutoSelectLength=-1
+ NoMatchAutoSelectLength=1
+--- a/im/table/wbpy.conf.in.in
++++ b/im/table/wbpy.conf.in.in
+@@ -7,7 +7,7 @@
+ Configurable=True
+ 
+ [Table]
+-File=@LIBIME_INSTALL_PKGDATADIR@/wbpy.main.dict
++File=table/wbpy.main.dict
+ AutoSelect=True
+ AutoSelectLength=-1
+ NoMatchAutoSelectLength=-1
+--- a/im/table/wbx.conf.in.in
++++ b/im/table/wbx.conf.in.in
+@@ -7,7 +7,7 @@
+ Configurable=True
+ 
+ [Table]
+-File=@LIBIME_INSTALL_PKGDATADIR@/wbx.main.dict
++File=table/wbx.main.dict
+ AutoSelect=True
+ AutoSelectLength=-1
+ NoMatchAutoSelectLength=-1
+--- a/im/table/zrm.conf.in.in
++++ b/im/table/zrm.conf.in.in
+@@ -7,7 +7,7 @@
+ Configurable=True
+ 
+ [Table]
+-File=@LIBIME_INSTALL_PKGDATADIR@/zrm.main.dict
++File=table/zrm.main.dict
+ AutoSelect=True
+ AutoSelectLength=-1
+ NoMatchAutoSelectLength=-1
+--- a/im/pinyin/pinyin.cpp
++++ b/im/pinyin/pinyin.cpp
+@@ -894,16 +894,13 @@
+     const auto &standardPath = StandardPaths::global();
+     auto systemDictFile =
+         standardPath.open(StandardPathsType::Data, "libime/sc.dict");
+-    if (systemDictFile.isValid()) {
+-        IFDStreamBuf buffer(systemDictFile.fd());
+-        std::istream in(&buffer);
+-        ime_->dict()->load(libime::PinyinDictionary::SystemDict, in,
+-                           libime::PinyinDictFormat::Binary);
+-    } else {
+-        ime_->dict()->load(libime::PinyinDictionary::SystemDict,
+-                           LIBIME_INSTALL_PKGDATADIR "/sc.dict",
+-                           libime::PinyinDictFormat::Binary);
+-    }
++    if (!systemDictFile.isValid()) {
++        throw std::runtime_error("Required private libime/sc.dict is unavailable");
++    }
++    IFDStreamBuf buffer(systemDictFile.fd());
++    std::istream in(&buffer);
++    ime_->dict()->load(libime::PinyinDictionary::SystemDict, in,
++                       libime::PinyinDictFormat::Binary);
+     prediction_.setUserLanguageModel(ime_->model());
+     prediction_.setPinyinDictionary(ime_->dict());
+ 
+@@ -1078,10 +1075,8 @@
+     {
+         auto file =
+             standardPath.locate(StandardPathsType::Data, "libime/extb.dict");
+-        // Try again with absolute libime path.
+         if (file.empty()) {
+-            file = standardPath.locate(StandardPathsType::Data,
+-                                       LIBIME_INSTALL_PKGDATADIR "/extb.dict");
++            throw std::runtime_error("Required private libime/extb.dict is unavailable");
+         }
+         loadDict(file, persistentTask_);
+     }
+@@ -1737,12 +1732,13 @@
+ 
+ void PinyinEngine::saveCustomPhrase() {
+     instance_->eventDispatcher().scheduleWithContext(watch(), [this]() {
+-        StandardPaths::global().safeSave(
++        safeSaveConfig(
+             StandardPathsType::PkgData, "pinyin/customphrase", [this](int fd) {
+                 OFDStreamBuf buffer(fd);
+                 std::ostream out(&buffer);
+                 try {
+                     customPhrase_.save(out);
++                    out.flush();
+                     return static_cast<bool>(out);
+                 } catch (const std::exception &e) {
+                     PINYIN_ERROR()
+@@ -2441,27 +2437,28 @@
+ 
+ void PinyinEngine::save() {
+     safeSaveAsIni(config_, "conf/pinyin.conf");
+-    const auto &standardPath = StandardPaths::global();
+-    standardPath.safeSave(
++    safeSaveConfig(
+         StandardPathsType::PkgData, "pinyin/user.dict", [this](int fd) {
+             OFDStreamBuf buffer(fd);
+             std::ostream out(&buffer);
+             try {
+                 ime_->dict()->save(libime::PinyinDictionary::UserDict, out,
+                                    libime::PinyinDictFormat::Binary);
++                out.flush();
+                 return static_cast<bool>(out);
+             } catch (const std::exception &e) {
+                 PINYIN_ERROR() << "Failed to save pinyin dict: " << e.what();
+                 return false;
+             }
+         });
+-    standardPath.safeSave(
++    safeSaveConfig(
+         StandardPathsType::PkgData, "pinyin/user.history", [this](int fd) {
+             OFDStreamBuf buffer(fd);
+             std::ostream out(&buffer);
+             try {
+                 ime_->model()->save(out);
+-                return true;
++                out.flush();
++                return static_cast<bool>(out);
+             } catch (const std::exception &e) {
+                 PINYIN_ERROR() << "Failed to save pinyin history: " << e.what();
+                 return false;
+--- a/modules/chttrans/chttrans-opencc.cpp
++++ b/modules/chttrans/chttrans-opencc.cpp
+@@ -7,6 +7,8 @@
+ #include "chttrans-opencc.h"
+ #include "chttrans.h"
+ #include <exception>
++#include <filesystem>
++#include <fcitx-config/configuration.h>
+ #include <fcitx-utils/standardpaths.h>
+ #include <fcitx-utils/stringutils.h>
+ #include <opencc.h>
+@@ -20,9 +22,21 @@
+ }
+ 
+ std::string OpenCCBackend::locateProfile(const std::string &profile) {
++    const std::filesystem::path relative(profile);
++    if (relative.empty() || relative.is_absolute()) {
++        throw ConfigValidationError("OpenCC profile must be a private relative path");
++    }
++    for (const auto &component : relative) {
++        if (component == "..") {
++            throw ConfigValidationError("OpenCC profile must not escape private data");
++        }
++    }
+     auto profilePath =
+-        openCCStandardPath().locate(StandardPathsType::PkgData, profile);
+-    return profilePath.empty() ? profile : profilePath.string();
++        openCCStandardPath().locate(StandardPathsType::PkgData, relative);
++    if (profilePath.empty()) {
++        throw ConfigValidationError("Required private OpenCC profile is unavailable: " + profile);
++    }
++    return profilePath.string();
+ }
+ 
+ void OpenCCBackend::updateConfig(const ChttransConfig &config) {
+@@ -30,7 +44,7 @@
+     if (s2tProfile.empty() || s2tProfile == "default") {
+         const std::string preferredS2TProfile = "s2tw.json";
+         // Means it's resolved.
+-        if (locateProfile(preferredS2TProfile) != preferredS2TProfile) {
++        if (!openCCStandardPath().locate(StandardPathsType::PkgData, preferredS2TProfile).empty()) {
+             s2tProfile = preferredS2TProfile;
+         } else {
+             s2tProfile = OPENCC_DEFAULT_CONFIG_SIMP_TO_TRAD;
+@@ -39,18 +53,18 @@
+     auto s2tProfilePath = locateProfile(s2tProfile);
+     FCITX_DEBUG() << "s2tProfilePath: " << s2tProfilePath;
+ 
++    std::unique_ptr<opencc::SimpleConverter> s2t;
+     try {
+-        auto s2t = std::make_unique<opencc::SimpleConverter>(s2tProfilePath);
+-        s2t_ = std::move(s2t);
++        s2t = std::make_unique<opencc::SimpleConverter>(s2tProfilePath);
+     } catch (const std::exception &e) {
+-        FCITX_WARN() << "exception when loading s2t profile: " << e.what();
++        throw ConfigValidationError(std::string("Failed to load private OpenCC s2t profile: ") + e.what());
+     }
+ 
+     auto t2sProfile = *config.openCCT2SProfile;
+     if (t2sProfile.empty() || t2sProfile == "default") {
+         const std::string preferredT2SProfile = "tw2s.json";
+         // Means it's resolved.
+-        if (locateProfile(preferredT2SProfile) != preferredT2SProfile) {
++        if (!openCCStandardPath().locate(StandardPathsType::PkgData, preferredT2SProfile).empty()) {
+             t2sProfile = preferredT2SProfile;
+         } else {
+             t2sProfile = OPENCC_DEFAULT_CONFIG_TRAD_TO_SIMP;
+@@ -59,12 +73,14 @@
+     auto t2sProfilePath = locateProfile(t2sProfile);
+     FCITX_DEBUG() << "t2sProfilePath: " << t2sProfilePath;
+ 
++    std::unique_ptr<opencc::SimpleConverter> t2s;
+     try {
+-        auto t2s = std::make_unique<opencc::SimpleConverter>(t2sProfilePath);
+-        t2s_ = std::move(t2s);
++        t2s = std::make_unique<opencc::SimpleConverter>(t2sProfilePath);
+     } catch (const std::exception &e) {
+-        FCITX_WARN() << "exception when loading t2s profile: " << e.what();
++        throw ConfigValidationError(std::string("Failed to load private OpenCC t2s profile: ") + e.what());
+     }
++    s2t_ = std::move(s2t);
++    t2s_ = std::move(t2s);
+ }
+ 
+ std::string OpenCCBackend::convertSimpToTrad(const std::string &str) {
+--- a/modules/punctuation/punctuation.cpp
++++ b/modules/punctuation/punctuation.cpp
+@@ -129,47 +129,60 @@
+ }
+ 
+ void PunctuationProfile::set(const RawConfig &config) {
+-    PunctuationMapConfig newConfig;
+-    newConfig.load(config);
+-
++    PunctuationMapConfig newConfig(punctuationMapConfig_);
++    newConfig.load(config, true);
++    for (const auto &entry : *newConfig.entries) {
++        if (utf8::lengthValidated(*entry.key) != 1 || entry.mapResult1->empty() ||
++            !utf8::validate(*entry.mapResult1) || !utf8::validate(*entry.mapResult2) ||
++            entry.key->find_first_of(FCITX_WHITESPACE) != std::string::npos ||
++            entry.mapResult1->find_first_of(FCITX_WHITESPACE) != std::string::npos ||
++            entry.mapResult2->find_first_of(FCITX_WHITESPACE) != std::string::npos) {
++            throw ConfigValidationError("Invalid punctuation map entry");
++        }
++    }
++    punctuationMapConfig_ = newConfig;
+     puncMap_.clear();
+-    auto *configValue = punctuationMapConfig_.entries.mutableValue();
+-    configValue->clear();
+-
+-    const auto &entries = *newConfig.entries;
+-    // remove duplicate entry
+-    for (const auto &entry : entries) {
+-        if (entry.key->empty() || entry.mapResult1->empty()) {
+-            continue;
+-        }
+-        if (utf8::lengthValidated(*entry.key) != 1) {
+-            continue;
+-        }
+-        auto c = utf8::getChar(*entry.key);
+-
+-        addEntry(c, *entry.mapResult1, *entry.mapResult2);
++    for (const auto &entry : *punctuationMapConfig_.entries) {
++        puncMap_[utf8::getChar(*entry.key)].emplace_back(
++            *entry.mapResult1, *entry.mapResult2);
+     }
+ }
+ 
+ void PunctuationProfile::save(std::string_view name) const {
+-    StandardPaths::global().safeSave(
++    const bool saved = safeSaveConfig(
+         StandardPathsType::PkgData,
+         stringutils::concat("punctuation/", profilePrefix, name),
+         [this](int fd) {
++            const auto write = [fd](std::string_view bytes) {
++                size_t position = 0;
++                while (position < bytes.size()) {
++                    const auto written = fs::safeWrite(
++                        fd, bytes.data() + position, bytes.size() - position);
++                    if (written <= 0) {
++                        return false;
++                    }
++                    position += static_cast<size_t>(written);
++                }
++                return true;
++            };
+             for (const auto &entry : *punctuationMapConfig_.entries) {
+-                fs::safeWrite(fd, entry.key->data(), entry.key->size());
+-                fs::safeWrite(fd, " ", sizeof(char));
+-                fs::safeWrite(fd, entry.mapResult1->data(),
+-                              entry.mapResult1->size());
+-                if (!entry.mapResult2->empty()) {
+-                    fs::safeWrite(fd, " ", sizeof(char));
+-                    fs::safeWrite(fd, entry.mapResult2->data(),
+-                                  entry.mapResult2->size());
++                if (!write(*entry.key) || !write(" ") || !write(*entry.mapResult1)) {
++                    return false;
+                 }
+-                fs::safeWrite(fd, "\n", sizeof(char));
++                if (!entry.mapResult2->empty() &&
++                    (!write(" ") || !write(*entry.mapResult2))) {
++                    return false;
++                }
++                if (!write("\n")) {
++                    return false;
++                }
+             }
+             return true;
+         });
++    if (saved) {
++        safeSaveAsIni(punctuationMapConfig_, StandardPathsType::PkgConfig,
++                      stringutils::concat("punctuation/", profilePrefix, name, ".conf"));
++    }
+ }
+ 
+ const std::pair<std::string, std::string> &
+@@ -428,6 +441,20 @@
+             FCITX_WARN() << "Error when load profile " << file.first << ": "
+                          << e.what();
+         }
++        // The native map stays the engine's real resource. Its cfg sidecar
++        // retains unknown fields that the whitespace map format cannot express.
++        const auto sidecar = StandardPaths::global().locate(
++            StandardPathsType::PkgConfig,
++            stringutils::concat("punctuation/", PunctuationProfile::profilePrefix,
++                                lang, ".conf"));
++        if (!sidecar.empty()) {
++            std::ifstream in(sidecar, std::ios::in | std::ios::binary);
++            RawConfig config;
++            if (!in || !readFromIniChecked(config, in)) {
++                throw ConfigValidationError("Invalid private punctuation config: " + sidecar.string());
++            }
++            profiles_[lang].set(config);
++        }
+     }
+ }
+ 
+--- a/im/table/ime.cpp
++++ b/im/table/ime.cpp
+@@ -264,24 +264,26 @@
+     }
+     auto fileName = stringutils::joinPath("table", name);
+ 
+-    StandardPaths::global().safeSave(StandardPathsType::PkgData,
++    safeSaveConfig(StandardPathsType::PkgData,
+                                      fileName + ".user.dict", [dict](int fd) {
+                                          OFDStreamBuf buffer(fd);
+                                          std::ostream out(&buffer);
+                                          try {
+                                              dict->saveUser(out);
++                                             out.flush();
+                                              return static_cast<bool>(out);
+                                          } catch (const std::exception &) {
+                                              return false;
+                                          }
+                                      });
+ 
+-    StandardPaths::global().safeSave(StandardPathsType::PkgData,
++    safeSaveConfig(StandardPathsType::PkgData,
+                                      fileName + ".history", [lm](int fd) {
+                                          OFDStreamBuf buffer(fd);
+                                          std::ostream out(&buffer);
+                                          try {
+                                              lm->save(out);
++                                             out.flush();
+                                              return static_cast<bool>(out);
+                                          } catch (const std::exception &) {
+                                              return false;
+--- a/modules/chttrans/chttrans.h
++++ b/modules/chttrans/chttrans.h
+@@ -124,11 +124,13 @@
+     void save() override;
+     const fcitx::Configuration *getConfig() const override;
+     void setConfig(const fcitx::RawConfig &config) override {
+-        config_.load(config, true);
++        ChttransConfig staged(config_);
++        staged.load(config, true);
++        populateConfig(staged);
++        config_ = staged;
+         fcitx::safeSaveAsIni(config_, "conf/chttrans.conf");
+-        populateConfig();
+     }
+-    void populateConfig();
++    void populateConfig(const ChttransConfig &config);
+ 
+     // The conversion type.
+     ChttransIMType convertType(fcitx::InputContext *inputContext) const;
+--- a/modules/chttrans/chttrans.cpp
++++ b/modules/chttrans/chttrans.cpp
+@@ -212,35 +212,40 @@
+ }
+ 
+ void Chttrans::reloadConfig() {
+-    readAsIni(config_, "conf/chttrans.conf");
+-    populateConfig();
+-}
+-
+-void Chttrans::populateConfig() {
+-    enabledIM_.clear();
+-    enabledIM_.insert(config_.enabledIM.value().begin(),
+-                      config_.enabledIM.value().end());
++    ChttransConfig staged(config_);
++    readAsIni(staged, "conf/chttrans.conf");
++    populateConfig(staged);
++    config_ = staged;
++}
++
++void Chttrans::populateConfig(const ChttransConfig &config) {
++    std::unordered_set<std::string> enabledIM(config.enabledIM.value().begin(),
++                                              config.enabledIM.value().end());
++#ifdef ENABLE_OPENCC
++    const auto engine = config.engine.value();
++#else
++    const auto engine = ChttransEngine::Native;
++#endif
++    const auto iter = backends_.find(engine);
++    if (iter == backends_.end()) {
++        throw ConfigValidationError("Configured private conversion backend is unavailable");
++    }
++    auto *selected = iter->second.get();
++    if (selected->loaded()) {
++        selected->updateConfig(config);
++    } else if (!selected->load(config)) {
++        throw ConfigValidationError("Failed to load configured private conversion backend");
++    }
+     for (const auto &backend : backends_) {
+-        if (backend.second->loaded()) {
+-            backend.second->updateConfig(config_);
++        if (backend.second.get() != selected && backend.second->loaded()) {
++            backend.second->updateConfig(config);
+         }
+     }
+-#ifdef ENABLE_OPENCC
+-    auto engine = config_.engine.value();
+-#else
+-    auto engine = ChttransEngine::Native;
+-#endif
+-
+-    auto iter = backends_.find(engine);
+-    if (iter == backends_.end() && engine != ChttransEngine::Native) {
+-        iter = backends_.find(ChttransEngine::Native);
+-    }
+-    if (iter == backends_.end()) {
+-        currentBackend_ = nullptr;
+-    } else {
+-        currentBackend_ = iter->second.get();
+-    }
+-    toggleAction_.setHotkey(config_.hotkey.value());
++    // A failed profile must not alter the active selection, enabled methods or
++    // action before setConfig can report its semantic validation failure.
++    toggleAction_.setHotkey(config.hotkey.value());
++    enabledIM_ = std::move(enabledIM);
++    currentBackend_ = selected;
+ }
+ 
+ void Chttrans::syncToConfig() {

@@ -48,6 +48,7 @@ import uk.yurin.kons.shell.layout.gridRects
 import uk.yurin.kons.shell.layout.niriRects
 import uk.yurin.kons.shell.workspace.WindowManagerState
 import uk.yurin.kons.shell.workspace.WorkspaceArea
+import uk.yurin.kons.inputmethod.LocalInputMethodPlatform
 
 /** Native configure/ack/commit acceptance entry; optional external client only. */
 class WindowSizingSmokeTest {
@@ -73,6 +74,7 @@ class WindowSizingSmokeTest {
             try {
                 runCompose {
                     val backend = LocalWlroots.current
+                    val backendState by backend.state.collectAsState()
                     val windows = LocalWindows.current
                     val wm = remember { WindowManagerState() }
                     val placed = remember { mutableStateListOf<WindowId>() }
@@ -85,19 +87,22 @@ class WindowSizingSmokeTest {
                     LaunchedEffect(slots) { wm.sync(slots.map { it.id }) }
                     SideEffect { ready.complete(Host(backend, windows, wm, placed)) }
                     CompositionLocalProvider(LocalShellScope provides shellScope) {
-                        MaterialTheme {
-                            WorkspaceArea(
-                                wm = wm,
-                                previewMenuWindow = null,
-                                launcher = Launcher,
-                                launcherState = LauncherState(),
-                                applets = applets,
-                                modifier = Modifier.fillMaxSize(),
-                                onPlacedWindows = {
-                                    placed.clear()
-                                    placed.addAll(it)
-                                },
-                            )
+                        TestInputMethodEnvironment(backendState.desktopBounds.width, backendState.desktopBounds.height,
+                            LocalInputMethodPlatform.current, scope) {
+                            MaterialTheme {
+                                WorkspaceArea(
+                                    wm = wm,
+                                    previewMenuWindow = null,
+                                    launcher = Launcher,
+                                    launcherState = LauncherState(),
+                                    applets = applets,
+                                    modifier = Modifier.fillMaxSize(),
+                                    onPlacedWindows = {
+                                        placed.clear()
+                                        placed.addAll(it)
+                                    },
+                                )
+                            }
                         }
                     }
                 }

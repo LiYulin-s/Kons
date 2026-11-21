@@ -25,6 +25,8 @@ kotlin {
 
 dependencies {
     api(project(":kons-api"))
+    implementation(project(":ime"))
+    implementation(project(":fcitx5"))
     implementation(project(":kons-base"))
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
@@ -36,13 +38,17 @@ dependencies {
     implementation(libs.datastore.preferences.core)
     implementation(libs.dbus.java.core)
     implementation(libs.dbus.java.transport.junixsocket)
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.cio)
     implementation(libs.logback.classic)
 
     testImplementation(kotlin("test-junit5"))
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.ktor.client.mock)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 tasks.test {
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djava.awt.headless=true")
 }
+

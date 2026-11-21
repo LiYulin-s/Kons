@@ -39,6 +39,7 @@ import androidx.compose.ui.util.lerp
 import kotlin.math.roundToInt
 import uk.yurin.kons.shell.interaction.onPressDragOrClick
 import uk.yurin.kons.shell.interaction.shellInputGate
+import uk.yurin.kons.shell.ui.shellFocusTrap
 
 /** One resident surface, with full-size content clipped rather than scaled during the morph. */
 @Composable
@@ -140,7 +141,9 @@ internal fun MorphingLeftDrawer(
                     shape = shape,
                     color = containerColor,
                     contentColor = colors.onSurface,
-                    modifier = Modifier.testTag("left-drawer-surface"),
+                    modifier = Modifier
+                        .testTag("left-drawer-surface")
+                        .shellFocusTrap(enabled = interactive),
                 ) {
                     Box(Modifier.fillMaxSize().shellInputGate(interactive, preservePointerInput)) {
                         Layout(

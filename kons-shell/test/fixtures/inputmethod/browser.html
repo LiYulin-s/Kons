@@ -1,0 +1,207 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kons Chromium input-method acceptance</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; }
+  body { margin: 20px; background: #202127; color: #eee; }
+  h1 { font-size: 22px; }
+  label { display: block; margin-top: 14px; }
+  textarea { box-sizing: border-box; display: block; margin-top: 6px; padding: 10px; width: 100%;
+    min-height: 100px; font: 22px/1.5 sans-serif; resize: vertical; }
+  #secondary { min-height: 76px; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+  #native-surface-marker { display: flex; width: 54px; height: 10px; }
+  #native-surface-marker span { flex: 1; }
+</style>
+</head>
+<body>
+<div id="native-surface-marker" aria-label="Native browser surface identity">
+  <span style="background:#35c8bc"></span><span style="background:#d99b50"></span><span style="background:#987ee7"></span>
+</div>
+<h1>Real Chromium Wayland text-input-v3</h1>
+<p>Use real keyboard input or the Kons OSK. The fixture observes DOM values and composition;
+  it never inserts text, dispatches input, or sets a selection.</p>
+<label for="textarea">Primary textarea</label>
+<textarea id="textarea" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+<label for="secondary">Second target (stale-focus checks)</label>
+<textarea id="secondary" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+<pre id="evidence" aria-label="Actual browser input evidence"></pre>
+<script>
+"use strict";
+(() => {
+  // CDP observation/control contract (no text or selection mutation API):
+  //   window.konsInputMethod.snapshot()
+  //   window.konsInputMethod.eventsSince(sequence) -> events with larger sequence
+  //   window.konsInputMethod.focus("textarea" | "secondary")
+  //   await window.konsInputMethod.barrier(id) -> two-frame actual-state snapshot
+  // Every fact is also console.info("KONS_IME_BROWSER " + JSON.stringify(fact)).
+  // ?report=/events optionally POSTs those same facts to a SAME-ORIGIN collector.
+  // No collector is needed for CDP callers serving just this file. All DOM input
+  // facts preserve event.isTrusted; a fixture-generated ready/barrier is not an
+  // assertion that input succeeded. selectionStart/End/cursor/anchor use UTF-16;
+  // explicit CodePoints/Bytes fields avoid conflating browser and engine units.
+  const targets = { textarea: document.querySelector("#textarea"), secondary: document.querySelector("#secondary") };
+  const evidence = document.querySelector("#evidence");
+  const encoder = new TextEncoder();
+  const composition = new Map();
+  const facts = [];
+  let sequence = 0;
+  let droppedEvents = 0;
+  let reportFailures = 0;
+  let pendingReports = Promise.resolve();
+  let collector = null;
+  const report = new URLSearchParams(location.search).get("report");
+  if (report !== null) {
+    const candidate = new URL(report, location.href);
+    if (candidate.origin !== location.origin || !["http:", "https:"].includes(candidate.protocol)) {
+      throw new Error("The optional event collector must be same-origin HTTP(S)");
+    }
+    collector = candidate.href;
+  }
+
+  function clone(value) {
+    return structuredClone(value);
+  }
+
+  function targetName(element) {
+    return Object.keys(targets).find(name => targets[name] === element) ?? null;
+  }
+
+  function targetState(name, element) {
+    const text = element.value;
+    const begin = element.selectionStart;
+    const end = element.selectionEnd;
+    const backward = element.selectionDirection === "backward";
+    const cursor = backward ? begin : end;
+    const anchor = backward ? end : begin;
+    const rect = element.getBoundingClientRect();
+    return {
+      text, focused: document.activeElement === element,
+      selectionStart: begin, selectionEnd: end, selectionDirection: element.selectionDirection,
+      cursorUtf16: cursor, anchorUtf16: anchor,
+      cursorCodePoints: Array.from(text.slice(0, cursor)).length,
+      anchorCodePoints: Array.from(text.slice(0, anchor)).length,
+      cursorBytes: encoder.encode(text.slice(0, cursor)).length,
+      anchorBytes: encoder.encode(text.slice(0, anchor)).length,
+      composition: composition.has(name) ? { ...composition.get(name) } : null,
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    };
+  }
+
+  function currentState() {
+    return {
+      title: document.title, documentFocused: document.hasFocus(), visibilityState: document.visibilityState,
+      focusedTarget: targetName(document.activeElement),
+      viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
+      targets: Object.fromEntries(Object.entries(targets).map(([name, element]) => [name, targetState(name, element)]))
+    };
+  }
+
+  function snapshot() {
+    return { version: 1, sequence, droppedEvents, reportFailures, state: currentState(), events: clone(facts) };
+  }
+
+  function render(fact) {
+    evidence.textContent = JSON.stringify({ sequence, droppedEvents, reportFailures, ...fact.state, lastEvent: fact.event }, null, 2);
+  }
+
+  function record(event, details = {}) {
+    const fact = { event, sequence: ++sequence, performanceTimeMs: performance.now(), wallTimeMs: Date.now(),
+      state: currentState(), ...details };
+    facts.push(fact);
+    if (facts.length > 4096) {
+      facts.shift();
+      droppedEvents++;
+    }
+    console.info("KONS_IME_BROWSER " + JSON.stringify(fact));
+    render(fact);
+    if (collector !== null) {
+      // Serialize POSTs to retain the actual DOM-event order. Failures are
+      // visible in snapshots; losing a collector is never a success signal.
+      pendingReports = pendingReports.then(async () => {
+        try {
+          const response = await fetch(collector, { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(fact), cache: "no-store", credentials: "omit", keepalive: event === "final" });
+          if (!response.ok) throw new Error("collector HTTP " + response.status);
+        } catch (error) {
+          reportFailures++;
+          console.error("KONS_IME_BROWSER_REPORT_ERROR " + String(error));
+        }
+      });
+    }
+    return fact;
+  }
+
+  for (const [target, element] of Object.entries(targets)) {
+    for (const name of ["compositionstart", "compositionupdate", "compositionend"]) {
+      element.addEventListener(name, event => {
+        if (name === "compositionend") composition.delete(target);
+        else composition.set(target, { text: event.data, event: name });
+        record(name, { target, data: event.data, isTrusted: event.isTrusted, eventTimeMs: event.timeStamp });
+      });
+    }
+    for (const name of ["beforeinput", "input", "change", "focus", "blur", "select", "keydown", "keyup", "pointerdown", "pointerup", "pointercancel"]) {
+      element.addEventListener(name, event => {
+        const details = { target, isTrusted: event.isTrusted, eventTimeMs: event.timeStamp };
+        if (event instanceof InputEvent) {
+          details.data = event.data;
+          details.inputType = event.inputType;
+          details.isComposing = event.isComposing;
+        }
+        if (event instanceof KeyboardEvent) {
+          Object.assign(details, { key: event.key, code: event.code, location: event.location, repeat: event.repeat,
+            isComposing: event.isComposing, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey,
+            altKey: event.altKey, metaKey: event.metaKey });
+        }
+        if (event instanceof PointerEvent) {
+          Object.assign(details, { pointerId: event.pointerId, pointerType: event.pointerType, button: event.button,
+            buttons: event.buttons, clientX: event.clientX, clientY: event.clientY });
+        }
+        record(name, details);
+      });
+    }
+    element.addEventListener("selectionchange", event => record("selectionchange", {
+      target, isTrusted: event.isTrusted, eventTimeMs: event.timeStamp, source: "element"
+    }));
+  }
+  document.addEventListener("selectionchange", event => record("selectionchange", {
+    target: targetName(document.activeElement), isTrusted: event.isTrusted, eventTimeMs: event.timeStamp, source: "document"
+  }));
+  window.addEventListener("resize", event => record("resize", { isTrusted: event.isTrusted }));
+  document.addEventListener("visibilitychange", event => record("visibilitychange", { isTrusted: event.isTrusted }));
+  window.addEventListener("pagehide", event => record("final", { reason: "pagehide", isTrusted: event.isTrusted }));
+  window.addEventListener("error", event => record("error", { message: event.message, filename: event.filename,
+    line: event.lineno, column: event.colno }));
+  window.addEventListener("unhandledrejection", event => record("error", { message: String(event.reason) }));
+
+  function focus(target) {
+    if (!Object.hasOwn(targets, target)) throw new Error("Unknown target; use textarea or secondary");
+    targets[target].focus({ preventScroll: true });
+    record("focus-request", { target });
+    return snapshot();
+  }
+
+  async function barrier(id = null) {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    record("snapshot", { id });
+    await pendingReports;
+    return snapshot();
+  }
+
+  Object.defineProperty(window, "konsInputMethod", { value: Object.freeze({
+    snapshot, focus, barrier,
+    eventsSince: after => {
+      if (!Number.isSafeInteger(after) || after < 0) throw new Error("eventsSince requires a nonnegative safe integer");
+      return { sequence, droppedEvents, events: clone(facts.filter(fact => fact.sequence > after)) };
+    }
+  }), writable: false, configurable: false });
+  targets.textarea.focus({ preventScroll: true });
+  requestAnimationFrame(() => record("ready", { targets: Object.keys(targets), initialTarget: "textarea", selectionUnits: "UTF-16" }));
+})();
+</script>
+</body>
+</html>

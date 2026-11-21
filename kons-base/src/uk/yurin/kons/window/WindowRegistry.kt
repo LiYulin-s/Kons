@@ -10,6 +10,7 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import uk.yurin.kons.runtime.CompositorRuntime
 import uk.yurin.wlroots.OutputId
+import uk.yurin.wlroots.SurfaceId
 import uk.yurin.wlroots.ToplevelId
 import uk.yurin.wlroots.ToplevelRequest
 import uk.yurin.wlroots.ToplevelState
@@ -64,6 +65,14 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
     val windowSlots: StateFlow<List<WindowSlot>> = mappedWindows.asStateFlow()
 
     fun windowForSurface(surface: MemorySegment): NativeWindow? = surfaces[surface.address()]?.value?.window
+
+    fun surface(id: SurfaceId): NativeSurface? {
+        runtime.backend.assertThread()
+        for (record in surfaces.values) {
+            if (record.value.id == id && record.value.isAlive) return record.value
+        }
+        return null
+    }
 
     fun window(id: WindowId): NativeWindow? {
         runtime.backend.assertThread()

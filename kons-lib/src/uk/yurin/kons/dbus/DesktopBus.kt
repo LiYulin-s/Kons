@@ -154,6 +154,13 @@ class DesktopBus private constructor(private val transport: AbstractTransport) :
     }
 
     fun nameHasOwner(name: String): Boolean = broker("NameHasOwner", "s", listOf(name)).use { it.values.single() as Boolean }
+    fun listNames(): List<String> = broker("ListNames").use { reply ->
+        when (val raw = reply.values.singleOrNull()) {
+            is List<*> -> raw.filterIsInstance<String>()
+            is Array<*> -> raw.filterIsInstance<String>()
+            else -> emptyList()
+        }
+    }
     fun getUnixUser(sender: String): UInt =
         broker("GetConnectionUnixUser", "s", listOf(sender)).use { (it.values.single() as UInt32).toLong().toUInt() }
 
@@ -512,6 +519,12 @@ class DesktopBus private constructor(private val transport: AbstractTransport) :
                 throw error
             }
         }
+
+        fun connectSystem(
+            address: String = System.getenv("DBUS_SYSTEM_BUS_ADDRESS")
+                ?.takeIf { it.isNotBlank() }
+                ?: "unix:path=/run/dbus/system_bus_socket",
+        ): DesktopBus = connect(address)
     }
 }
 

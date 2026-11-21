@@ -327,10 +327,13 @@
 --include-struct wlr_subcompositor                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_subcompositor.h
 --include-struct wlr_subsurface                        # header: /usr/include/wlroots-0.21/wlr/types/wlr_subcompositor.h
 --include-struct wlr_subsurface_parent_state           # header: /usr/include/wlroots-0.21/wlr/types/wlr_subcompositor.h
+--include-struct wlr_text_input_manager_v3     # header: /usr/include/wlroots-0.21/wlr/types/wlr_text_input_v3.h
+--include-struct wlr_text_input_v3             # header: /usr/include/wlroots-0.21/wlr/types/wlr_text_input_v3.h
+--include-struct wlr_text_input_v3_state       # header: /usr/include/wlroots-0.21/wlr/types/wlr_text_input_v3.h
 --include-struct wlr_touch                     # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
 --include-struct wlr_touch_cancel_event        # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
 --include-struct wlr_touch_down_event          # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
---include-struct wlr_touch_impl                # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
+--include-struct wlr_touch_impl                # header: /usr/include/wlroots-0.21/wlr/interfaces/wlr_touch.h
 --include-struct wlr_touch_motion_event        # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
 --include-struct wlr_touch_up_event            # header: /usr/include/wlroots-0.21/wlr/types/wlr_touch.h
 --include-struct wlr_viewporter          # header: /usr/include/wlroots-0.21/wlr/types/wlr_viewporter.h
@@ -486,6 +489,9 @@
 --include-constant WLR_SURFACE_STATE_TRANSFORM
 --include-constant WLR_SURFACE_STATE_VIEWPORT
 --include-constant WLR_SWAPCHAIN_CAP
+--include-constant WLR_TEXT_INPUT_V3_FEATURE_CONTENT_TYPE
+--include-constant WLR_TEXT_INPUT_V3_FEATURE_CURSOR_RECTANGLE
+--include-constant WLR_TEXT_INPUT_V3_FEATURE_SURROUNDING_TEXT
 --include-constant WLR_VERSION_STR
 --include-constant WLR_XDG_SURFACE_ROLE_NONE
 --include-constant WLR_XDG_SURFACE_ROLE_POPUP
@@ -509,6 +515,7 @@
 --include-constant WL_OUTPUT_TRANSFORM_FLIPPED_270
 --include-constant WL_OUTPUT_TRANSFORM_FLIPPED_90
 --include-constant WL_OUTPUT_TRANSFORM_NORMAL
+--include-constant WL_PROTOCOL_LOGGER_REQUEST
 --include-constant WL_POINTER_AXIS_HORIZONTAL_SCROLL
 --include-constant WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL
 --include-constant WL_POINTER_AXIS_RELATIVE_DIRECTION_INVERTED
@@ -565,6 +572,7 @@
 --include-function wl_array_copy
 --include-function wl_array_init
 --include-function wl_array_release
+--include-function wl_display_add_protocol_logger
 --include-function wl_display_add_socket_auto
 --include-function wl_display_create
 --include-function wl_display_destroy
@@ -590,6 +598,7 @@
 --include-function wl_list_insert_list
 --include-function wl_list_length
 --include-function wl_list_remove
+--include-function wl_protocol_logger_destroy
 --include-function wl_resource_get_client
 --include-function wl_signal_emit_mutable
 --include-function wlr_allocator_autocreate
@@ -804,11 +813,20 @@
 --include-function wlr_swapchain_create
 --include-function wlr_swapchain_destroy
 --include-function wlr_swapchain_has_buffer
+--include-function wlr_text_input_manager_v3_create
+--include-function wlr_text_input_v3_send_enter
+--include-function wlr_text_input_v3_send_leave
+--include-function wlr_text_input_v3_send_preedit_string
+--include-function wlr_text_input_v3_send_commit_string
+--include-function wlr_text_input_v3_send_delete_surrounding_text
+--include-function wlr_text_input_v3_send_done
 --include-function wlr_texture_destroy
 --include-function wlr_texture_from_buffer
 --include-function wlr_texture_from_dmabuf
 --include-function wlr_texture_from_pixels
 --include-function wlr_texture_update_from_buffer
+--include-function wlr_touch_init
+--include-function wlr_touch_finish
 --include-function wlr_touch_from_input_device
 --include-function wlr_version_get_major
 --include-function wlr_version_get_micro
@@ -864,6 +882,9 @@
 --include-function xkb_context_new
 --include-function xkb_context_unref
 --include-function xkb_keymap_key_get_syms_by_level
+--include-function xkb_keymap_key_get_mods_for_level
+--include-function xkb_keymap_num_levels_for_key
+--include-function xkb_keymap_key_repeats
 --include-function xkb_keymap_min_keycode
 --include-function xkb_keymap_max_keycode
 --include-function xkb_keymap_mod_get_index

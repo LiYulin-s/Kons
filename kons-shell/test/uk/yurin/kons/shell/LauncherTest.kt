@@ -442,7 +442,7 @@ class LauncherTest {
         val focusController = ShellFocusController(wm, coordinator)
         var postExitClicks = 0
 
-        val scene = ImageComposeScene(900, 600) {
+        val scene = testInputMethodScene(900, 600) {
             val focusManager = LocalFocusManager.current
             val windows = windowsFlow.value
             LaunchedEffect(windows) {
@@ -543,7 +543,7 @@ class LauncherTest {
         wm.sync(listOf(handle.id))
         val applet = assertNotNull(wm.addApplet(BrightnessApplet))
         val windowsFlow = MutableStateFlow(listOf(fakeWindowSlot(handle)))
-        val scene = ImageComposeScene(800, 600) {
+        val scene = testInputMethodScene(800, 600) {
             CompositionLocalProvider(
                 LocalWindows provides windowsFlow,
                 LocalShellScope provides remember { TestShellScope(scope, wm = wm, windowsProvider = { windowsFlow.value }) },
@@ -597,7 +597,7 @@ class LauncherTest {
         val window = assertNotNull(wm.addApplet(BrightnessApplet))
         // window is the mapped slot; the applet follows it in slot order.
         val windowsFlow = MutableStateFlow(listOf(fakeWindowSlot(handle)))
-        val scene = ImageComposeScene(800, 600) {
+        val scene = testInputMethodScene(800, 600) {
             CompositionLocalProvider(
                 LocalWindows provides windowsFlow,
                 LocalShellScope provides remember { TestShellScope(scope, wm = wm, windowsProvider = { windowsFlow.value }) },
@@ -647,7 +647,7 @@ class LauncherTest {
         val second = assertNotNull(wm.addApplet(BrightnessApplet))
         var opened = 0
         val windowsFlow = MutableStateFlow(listOf(window))
-        val scene = ImageComposeScene(800, 600) {
+        val scene = testInputMethodScene(800, 600) {
             CompositionLocalProvider(
                 LocalWindows provides windowsFlow,
                 LocalShellScope provides remember { TestShellScope(scope, wm = wm, windowsProvider = { windowsFlow.value }) },
@@ -710,7 +710,7 @@ class LauncherTest {
         val focusController = ShellFocusController(wm, coordinator)
         val chosen = app("slot-smoke.desktop", "Slot smoke")
         var placedWindows = emptyList<WindowId>()
-        val scene = ImageComposeScene(900, 600) {
+        val scene = testInputMethodScene(900, 600) {
             val focusManager = LocalFocusManager.current
             val inventory by windows.collectAsState()
             LaunchedEffect(inventory) {
@@ -775,7 +775,7 @@ class LauncherTest {
         val coordinator = ShellLaunchCoordinator(wm, scope, { Result.success(Unit) })
         val id = assertNotNull(coordinator.toggle())
         val drag = ShellDragState()
-        val scene = ImageComposeScene(800, 600) {
+        val scene = testInputMethodScene(800, 600) {
             CompositionLocalProvider(
                 LocalWindows provides MutableStateFlow(emptyList<WindowSlot>()),
                 LocalShellScope provides remember { TestShellScope(scope, wm = wm) },
@@ -830,7 +830,7 @@ class LauncherTest {
             val id = assertNotNull(coordinator.toggle())
             val chosen = app("lazy.desktop", "Lazy content")
             val inventory = MutableStateFlow(emptyList<WindowSlot>())
-            val scene = ImageComposeScene(900, 600) {
+            val scene = testInputMethodScene(900, 600) {
                 CompositionLocalProvider(
                     LocalWindows provides inventory,
                     LocalShellScope provides remember { TestShellScope(scope, wm = wm, apps = listOf(chosen)) },
@@ -882,7 +882,7 @@ class LauncherTest {
         val firstId = assertNotNull(wm.slotId(first.id))
         val secondId = assertNotNull(wm.slotId(second.id))
         val inventory = MutableStateFlow(listOf(fakeWindowSlot(first), fakeWindowSlot(second)))
-        val scene = ImageComposeScene(900, 600) {
+        val scene = testInputMethodScene(900, 600) {
             CompositionLocalProvider(
                 LocalWindows provides inventory,
                 LocalShellScope provides remember { TestShellScope(scope, wm = wm, windowsProvider = { inventory.value }) },
@@ -923,7 +923,7 @@ class LauncherTest {
             val secondId = assertNotNull(wm.slotId(second.id))
             val inventory = MutableStateFlow(listOf(fakeWindowSlot(first), fakeWindowSlot(second)))
             var placed = emptyList<WindowId>()
-            val scene = ImageComposeScene(900, 600) {
+            val scene = testInputMethodScene(900, 600) {
                 CompositionLocalProvider(
                     LocalWindows provides inventory,
                     LocalShellScope provides remember { TestShellScope(scope, wm = wm, windowsProvider = { inventory.value }) },
@@ -970,7 +970,7 @@ class LauncherTest {
         val second = assertNotNull(wm.addApplet(BrightnessApplet))
         val applets = AppletHost(BuiltInApplets)
         val inventory = MutableStateFlow(emptyList<WindowSlot>())
-        val scene = ImageComposeScene(900, 600) {
+        val scene = testInputMethodScene(900, 600) {
             CompositionLocalProvider(
                 LocalWindows provides inventory,
                 LocalShellScope provides remember { TestShellScope(scope, wm = wm) },

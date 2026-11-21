@@ -1,9 +1,17 @@
 package uk.yurin.kons.applet
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -49,6 +57,8 @@ import uk.yurin.kons.notification.NotificationsAdapter
 import uk.yurin.kons.preferences.PreferenceKey
 import uk.yurin.kons.preferences.PreferenceStore
 import uk.yurin.kons.scope.Applications
+import uk.yurin.kons.scope.InputMethods
+import uk.yurin.kons.scope.LocalShellScope
 import uk.yurin.kons.scope.NotificationLevel
 import uk.yurin.kons.scope.Notifications
 import uk.yurin.kons.scope.ScreenCapture
@@ -458,6 +468,146 @@ class AppletHostTest {
         }
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun gridDslContributesMultipleItemsValidatesKeysAndBindsTileScope() {
+        val multi = applet(
+            label = "Multi",
+            serializer = TestPreferences.serializer(),
+            defaultPreferences = { TestPreferences() },
+            id = "example.multi-grid",
+        ) {
+            popoverSize(width = 312.dp, height = 220.dp, wrapHeight = true)
+            compact { _, _ -> }
+            full { _, _ -> }
+            grid { preferences ->
+                item(
+                    key = "alpha",
+                    span = AppletTileSpan.Half,
+                    expandable = true,
+                    detail = { _ -> BasicText("Custom detail") },
+                ) { _ ->
+                    BasicText("Alpha:${preferences.value.notifyOnCapture}")
+                }
+                item(
+                    key = "beta",
+                    span = AppletTileSpan.Half,
+                    expandable = false,
+                ) { _ ->
+                    BasicText("Beta:$canExpand:$expanded")
+                }
+            }
+        }
+        assertTrue(multi.hasGrid)
+        assertTrue(multi.hasTile)
+        assertTrue(multi.wrapPopoverHeight)
+        assertEquals(312.dp, multi.popoverWidth)
+        assertEquals(220.dp, multi.popoverHeight)
+
+        val host = AppletHost(listOf(multi))
+        val collected = mutableListOf<AppletGridItem>()
+        host.contributeGrid(
+            multi,
+            object : AppletGridScope {
+                override val columns: Int = 2
+                override fun item(
+                    key: String,
+                    span: AppletTileSpan,
+                    expandable: Boolean,
+                    detail: (@androidx.compose.runtime.Composable ShellScope.(Modifier) -> Unit)?,
+                    content: @androidx.compose.runtime.Composable AppletTileScope.(Modifier) -> Unit,
+                ) {
+                    collected += createAppletGridItem(key, span, expandable, detail, content)
+                }
+            },
+        )
+        assertEquals(listOf("alpha", "beta"), collected.map { it.key })
+        assertEquals(listOf(true, false), collected.map { it.expandable })
+        assertNotNull(collected[0].detail)
+        assertNull(collected[1].detail)
+
+        val duplicate = applet("Dup", id = "example.dup-grid") {
+            compact { _, _ -> }
+            full { _, _ -> }
+            grid { _ ->
+                item(key = "same") { _ -> }
+                item(key = "same") { _ -> }
+            }
+        }
+        val dupHost = AppletHost(listOf(duplicate))
+        assertFailsWith<IllegalArgumentException> {
+            dupHost.contributeGrid(
+                duplicate,
+                object : AppletGridScope {
+                    override val columns: Int = 2
+                    override fun item(
+                        key: String,
+                        span: AppletTileSpan,
+                        expandable: Boolean,
+                        detail: (@androidx.compose.runtime.Composable ShellScope.(Modifier) -> Unit)?,
+                        content: @androidx.compose.runtime.Composable AppletTileScope.(Modifier) -> Unit,
+                    ) = Unit
+                },
+            )
+        }
+
+        val blank = applet("Blank", id = "example.blank-grid") {
+            compact { _, _ -> }
+            full { _, _ -> }
+            grid { _ -> item(key = "  ") { _ -> } }
+        }
+        val blankHost = AppletHost(listOf(blank))
+        assertFailsWith<IllegalArgumentException> {
+            blankHost.contributeGrid(
+                blank,
+                object : AppletGridScope {
+                    override val columns: Int = 2
+                    override fun item(
+                        key: String,
+                        span: AppletTileSpan,
+                        expandable: Boolean,
+                        detail: (@androidx.compose.runtime.Composable ShellScope.(Modifier) -> Unit)?,
+                        content: @androidx.compose.runtime.Composable AppletTileScope.(Modifier) -> Unit,
+                    ) = Unit
+                },
+            )
+        }
+
+        val owner = CoroutineScope(SupervisorJob() + SceneDispatcher)
+        val scope = TestScope(owner, ScreenCaptureHost(tmp.resolve("shots"), { null }))
+        var expandToggles = 0
+        var expandedState by mutableStateOf(false)
+        lateinit var expandableScope: AppletTileScope
+        lateinit var fixedScope: AppletTileScope
+        val scene = ImageComposeScene(300, 200) {
+            CompositionLocalProvider(LocalShellScope provides scope) {
+                Box {
+                    expandableScope = rememberAppletTileScope(scope, expandedState, canExpand = true) {
+                        expandToggles++
+                    }
+                    fixedScope = rememberAppletTileScope(scope, expandedState, canExpand = false) {
+                        expandToggles++
+                    }
+                    host.RenderTile(multi, onExpand = {}, expanded = expandedState)
+                }
+            }
+        }
+        try {
+            scene.render(1L).close()
+            assertFalse(expandableScope.expanded)
+            fixedScope.toggleExpanded()
+            assertEquals(0, expandToggles, "non-expandable tile scopes ignore toggleExpanded()")
+            expandableScope.toggleExpanded()
+            assertEquals(1, expandToggles)
+            expandedState = true
+            scene.render(17_000_000L).close()
+            assertTrue(expandableScope.expanded)
+        } finally {
+            scene.close()
+            owner.cancel()
+        }
+    }
+
     private fun configuredApplet(
         id: String,
         onBind: (ComponentPreferences<TestPreferences>) -> Unit = {},
@@ -534,5 +684,8 @@ class AppletHostTest {
         override val shortcuts: Shortcuts = object : Shortcuts {
             override fun hint(actionId: String): String? = null
         }
+        override val inputMethod: InputMethods get() = error("Input methods are not used by this fixture")
+        override val media: uk.yurin.kons.scope.MediaControls get() = error("Media is not used by this fixture")
+        override val system: uk.yurin.kons.scope.SystemControls get() = error("System is not used by this fixture")
     }
 }

@@ -213,7 +213,7 @@ def prerequisites(environment, interactive):
     capture(["pkg-config", "--exists", "libpipewire-0.3", "libspa-0.2", "wayland-client", "wlroots-0.21", "egl", "glesv2"], environment)
     capture(["/usr/bin/python", "-c", "import dbus,gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk,Gio"], environment)
     if not Path(environment.get("JAVA_HOME", ""), "bin/java").is_file():
-        raise SmokeFailure("Select JDK 25 with JAVA_HOME (tools/bootstrap-jdk.sh provisions it when needed)")
+        raise SmokeFailure("Select JDK 25 with JAVA_HOME (for example /usr/lib/jvm/java-25-openjdk)")
     version = capture([Path(environment["JAVA_HOME"]) / "bin/java", "--version"], environment).splitlines()[0]
     if not version.split()[1].split(".")[0].split("-")[0] == "25":
         raise SmokeFailure(f"JDK 25 is required, selected: {version}")

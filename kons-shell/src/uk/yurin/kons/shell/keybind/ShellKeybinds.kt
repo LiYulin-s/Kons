@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import uk.yurin.kons.applet.AppletHost
 import uk.yurin.kons.keybind.BindingKey
 import uk.yurin.kons.keybind.KeyChord
+import uk.yurin.kons.keybind.KeyModifiers
 import uk.yurin.kons.keybind.KeybindDispatcher
 import uk.yurin.kons.keybind.KeybindHost
 import uk.yurin.kons.keybind.KeybindSpec
@@ -68,6 +69,8 @@ internal enum class ShellAction(val id: String, val label: String) {
     ToggleWindowList("drawer.windows.toggle", "Toggle window list"),
     ToggleWorkspaceSheet("drawer.workspaces.toggle", "Toggle workspace sheet"),
     ToggleRightDrawer("drawer.control.toggle", "Toggle notifications"),
+    ToggleControlCenter("drawer.controls.toggle", "Toggle control center"),
+    OpenSettings("shell.settings.open", "Open settings"),
     ToggleShortcutSheet("shell.shortcuts.toggle", "Toggle shortcut help"),
     CloseDrawers("drawer.close", "Close drawers"),
 
@@ -77,7 +80,11 @@ internal enum class ShellAction(val id: String, val label: String) {
     ToggleFullscreen("window.fullscreen.toggle", "Toggle fullscreen"),
     ToggleMaximized("window.maximized.toggle", "Toggle maximize"),
     MinimizeWindow("window.minimize", "Minimize window"),
-    CloseSlot("window.close", "Close slot");
+    CloseSlot("window.close", "Close slot"),
+
+    ToggleInputMethod("input-method.toggle", "Toggle input method"),
+    NextInputMethod("input-method.next", "Next input method"),
+    ToggleOnScreenKeyboard("input-method.osk.toggle", "Toggle on-screen keyboard");
 
     companion object {
         fun workspaceAction(index: Int): ShellAction? = when (index) {
@@ -109,6 +116,7 @@ internal enum class ShellActionGroup(val label: String) {
     Workspaces("Workspaces"),
     Shell("Launcher & drawers"),
     Layouts("Layouts"),
+    Input("Input methods"),
     Applets("Applets"),
 }
 
@@ -126,9 +134,12 @@ internal val ShellAction.group: ShellActionGroup
         ShellAction.MoveToWorkspace4, ShellAction.MoveToWorkspace5, ShellAction.MoveToWorkspace6,
         -> ShellActionGroup.Workspaces
         ShellAction.ToggleLauncher, ShellAction.ToggleWindowList, ShellAction.ToggleWorkspaceSheet,
-        ShellAction.ToggleRightDrawer, ShellAction.ToggleShortcutSheet, ShellAction.CloseDrawers,
+        ShellAction.ToggleRightDrawer, ShellAction.ToggleControlCenter, ShellAction.OpenSettings,
+        ShellAction.ToggleShortcutSheet, ShellAction.CloseDrawers,
         -> ShellActionGroup.Shell
         ShellAction.PreviousLayout, ShellAction.NextLayout -> ShellActionGroup.Layouts
+        ShellAction.ToggleInputMethod, ShellAction.NextInputMethod, ShellAction.ToggleOnScreenKeyboard ->
+            ShellActionGroup.Input
     }
 
 private fun mod(key: BindingKey, shift: Boolean = false): List<KeyChord> =
@@ -163,6 +174,8 @@ internal val DefaultShellKeybindings: Map<ShellAction, List<KeyChord>> = mapOf(
     ShellAction.ToggleWindowList to mod(BindingKey.W),
     ShellAction.ToggleWorkspaceSheet to mod(BindingKey.Tab),
     ShellAction.ToggleRightDrawer to mod(BindingKey.C),
+    ShellAction.ToggleControlCenter to mod(BindingKey.C, shift = true),
+    ShellAction.OpenSettings to mod(BindingKey.I),
     ShellAction.ToggleShortcutSheet to mod(BindingKey.Slash),
     ShellAction.CloseDrawers to mod(BindingKey.Escape),
     ShellAction.PreviousLayout to mod(BindingKey.Comma),
@@ -172,7 +185,20 @@ internal val DefaultShellKeybindings: Map<ShellAction, List<KeyChord>> = mapOf(
     ShellAction.ToggleMaximized to mod(BindingKey.M),
     ShellAction.MinimizeWindow to mod(BindingKey.N),
     ShellAction.CloseSlot to mod(BindingKey.Q),
+
+    ShellAction.ToggleInputMethod to listOf(KeyChord(BindingKey.Spacebar, KeyModifiers.Ctrl)),
+    ShellAction.NextInputMethod to listOf(KeyChord(BindingKey.Spacebar, KeyModifiers.Ctrl or KeyModifiers.Shift)),
+    ShellAction.ToggleOnScreenKeyboard to emptyList(),
 )
+
+/** The only actions that may dispatch through [KeybindHost] while a ready editable portal modal owns the text target. */
+internal val InputMethodActions: Set<ShellAction> = setOf(
+    ShellAction.ToggleInputMethod,
+    ShellAction.NextInputMethod,
+    ShellAction.ToggleOnScreenKeyboard,
+)
+
+internal val InputMethodActionIds: Set<String> = InputMethodActions.mapTo(LinkedHashSet()) { it.id }
 
 /** Core metadata and handlers share the same public SDK command DSL. */
 internal fun coreShellKeybinds(
@@ -205,12 +231,17 @@ internal class ShellKeybinds(
     private val closeDrawers: () -> Unit,
     private val onCloseSlot: (SlotId) -> Unit,
     private val onMoveSlotToWorkspace: (SlotId, WorkspaceId) -> Boolean,
+    private val toggleInputMethod: () -> Unit,
+    private val nextInputMethod: () -> Unit,
+    private val toggleOnScreenKeyboard: () -> Unit,
     private val applets: AppletHost,
     settings: SettingsHost,
     store: PreferenceStore?,
     private val toggleShortcutSheet: () -> Unit = {},
     launcherSpec: LauncherSpec<LauncherState> = Launcher,
     wallpaperSpec: WallpaperSpec<WallpaperPreferences> = Wallpaper,
+    private val toggleControlCenter: () -> Unit = {},
+    private val openSettings: () -> Unit = {},
 ) {
     private val coreCommands = coreShellKeybinds { executeShellAction(it) }
     private val launcherCommands = launcherSpec.bindKeybinds(settings.launcherPreferences)
@@ -330,6 +361,8 @@ internal class ShellKeybinds(
             ShellAction.ToggleWindowList -> toggleDrawer(ActiveDrawer.Left)
             ShellAction.ToggleWorkspaceSheet -> toggleDrawer(ActiveDrawer.Top)
             ShellAction.ToggleRightDrawer -> toggleDrawer(ActiveDrawer.Right)
+            ShellAction.ToggleControlCenter -> toggleControlCenter()
+            ShellAction.OpenSettings -> openSettings()
             ShellAction.ToggleShortcutSheet -> toggleShortcutSheet()
             ShellAction.CloseDrawers -> closeDrawers()
             ShellAction.PreviousLayout -> cycleLayout(-1)
@@ -341,6 +374,11 @@ internal class ShellKeybinds(
                 wm.focusedSlot?.let { wm.setMaximized(it, wm.maximizedSlot != it) }
             ShellAction.MinimizeWindow -> focusedWindowContent()?.let { wm.minimize(it.id) }
             ShellAction.CloseSlot -> wm.focusedSlot?.let(onCloseSlot)
+
+            // Switching is session-global and works without a text target.
+            ShellAction.ToggleInputMethod -> toggleInputMethod()
+            ShellAction.NextInputMethod -> nextInputMethod()
+            ShellAction.ToggleOnScreenKeyboard -> toggleOnScreenKeyboard()
         }
     }
 

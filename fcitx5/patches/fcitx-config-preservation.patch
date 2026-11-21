@@ -1,0 +1,939 @@
+diff --git a/src/lib/fcitx/addonloader.cpp b/src/lib/fcitx/addonloader.cpp
+index 03d8981..a5104bd 100644
+--- a/src/lib/fcitx/addonloader.cpp
++++ b/src/lib/fcitx/addonloader.cpp
+@@ -8,6 +8,7 @@
+ #include "addonloader.h"
+ #include <exception>
+ #include <string>
++#include "fcitx-config/configuration.h"
+ #include "fcitx-utils/log.h"
+ #include "addonfactory.h"
+ #include "addoninfo.h"
+@@ -28,6 +29,9 @@ AddonInstance *StaticLibraryLoader::load(const AddonInfo &info,
+     }
+     try {
+         return iter->second->create(manager);
++    } catch (const ConfigValidationError &) {
++        // A malformed user configuration is not an unavailable addon.
++        throw;
+     } catch (const std::exception &e) {
+         FCITX_ERROR() << "Failed to create addon: " << info.uniqueName() << " "
+                       << e.what();
+diff --git a/src/lib/fcitx/addonmanager.cpp b/src/lib/fcitx/addonmanager.cpp
+index aa57863..b336971 100644
+--- a/src/lib/fcitx/addonmanager.cpp
++++ b/src/lib/fcitx/addonmanager.cpp
+@@ -19,6 +19,7 @@
+ #include "fcitx-config/rawconfig.h"
+ #include "fcitx-utils/log.h"
+ #include "fcitx-utils/macros.h"
++#include "fcitx-utils/misc.h"
+ #include "fcitx-utils/misc_p.h"
+ #include "fcitx-utils/semver.h"
+ #include "fcitx-utils/standardpaths.h"
+@@ -138,6 +139,7 @@ public:
+                                      "addon(.., true) in constructor of addon");
+         }
+         inLoadAddons_ = true;
++        ScopeExit resetLoading([this]() { inLoadAddons_ = false; });
+         bool changed = false;
+         do {
+             changed = false;
+@@ -151,7 +153,6 @@ public:
+                 }
+             }
+         } while (changed);
+-        inLoadAddons_ = false;
+     }
+ 
+     bool loadAddon(AddonManager *q_ptr, Addon &addon) {
+diff --git a/src/lib/fcitx/inputmethodmanager.cpp b/src/lib/fcitx/inputmethodmanager.cpp
+index 6cc8caa..f8be40d 100644
+--- a/src/lib/fcitx/inputmethodmanager.cpp
++++ b/src/lib/fcitx/inputmethodmanager.cpp
+@@ -9,20 +9,26 @@
+ #include <fcntl.h>
+ #include <algorithm>
+ #include <cassert>
++#include <cerrno>
+ #include <cstdint>
++#include <filesystem>
+ #include <functional>
++#include <istream>
+ #include <iterator>
+ #include <list>
+ #include <memory>
+ #include <stdexcept>
+ #include <string>
++#include <system_error>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
+ #include <vector>
++#include "fcitx-config/configuration.h"
+ #include "fcitx-config/iniparser.h"
+ #include "fcitx-config/rawconfig.h"
+ #include "fcitx-utils/connectableobject.h"
++#include "fcitx-utils/fdstreambuf.h"
+ #include "fcitx-utils/handlertable.h"
+ #include "fcitx-utils/i18n.h"
+ #include "fcitx-utils/log.h"
+@@ -78,70 +84,108 @@ public:
+     Instance *instance_ = nullptr;
+     std::unique_ptr<HandlerTableEntry<EventHandler>> eventWatcher_;
+     int64_t timestamp_ = 0;
++    RawConfig profileConfig_;
+ };
+ 
+ void InputMethodManagerPrivate::loadConfig(
+     const std::function<void(InputMethodManager &)>
+         &buildDefaultGroupCallback) {
+     const auto &path = StandardPaths::global();
+-    auto file = path.open(StandardPathsType::PkgConfig, "profile");
++    const auto &directory = path.userDirectory(StandardPathsType::PkgConfig);
++    if (directory.empty()) {
++        throw ConfigValidationError("profile: no private configuration directory");
++    }
++    const auto profilePath = directory / "profile";
++    auto file = StandardPaths::openPath(profilePath);
++    if (!file.isValid()) {
++        const auto openError = errno;
++        std::error_code statusError;
++        const auto status = std::filesystem::symlink_status(profilePath, statusError);
++        // A dangling symlink, an unreadable file or any other open failure is
++        // not a first-run profile. Never overwrite it with a default group.
++        if (openError == ENOENT &&
++            status.type() == std::filesystem::file_type::not_found &&
++            (!statusError || statusError == std::errc::no_such_file_or_directory)) {
++            profileConfig_ = RawConfig();
++            buildDefaultGroup(buildDefaultGroupCallback);
++            return;
++        }
++        throw ConfigValidationError("profile: existing configuration is unreadable");
++    }
+     RawConfig config;
+-    if (file.isValid()) {
+-        readFromIni(config, file.fd());
++    IFDStreamBuf buffer(file.fd());
++    std::istream input(&buffer);
++    if (!readFromIniChecked(config, input)) {
++        throw ConfigValidationError("profile: invalid INI or stream read failure");
+     }
+     InputMethodConfig imConfig;
+     imConfig.load(config);
+ 
+-    groups_.clear();
++    // Validate into local state; a failed reload must not partially replace
++    // a previously valid in-memory profile either.
++    std::unordered_map<std::string, InputMethodGroup> groups;
+     std::vector<std::string> tempOrder;
+-    if (!imConfig.groups.value().empty()) {
+-        const auto &groupsConfig = imConfig.groups.value();
+-        for (const auto &groupConfig : groupsConfig) {
+-            // group must have a name
+-            if (groupConfig.name.value().empty() ||
+-                groupConfig.defaultLayout.value().empty()) {
+-                continue;
+-            }
+-            auto result =
+-                groups_.emplace(groupConfig.name.value(),
+-                                InputMethodGroup(groupConfig.name.value()));
+-            tempOrder.push_back(groupConfig.name.value());
+-            auto &group = result.first->second;
+-            group.setDefaultLayout(groupConfig.defaultLayout.value());
+-            const auto &items = groupConfig.items.value();
+-            for (const auto &item : items) {
+-                if (!entries_.contains(item.name.value())) {
+-                    FCITX_WARN() << "Group Item " << item.name.value()
+-                                 << " in group " << groupConfig.name.value()
+-                                 << " is not valid. Removed.";
+-                    continue;
+-                }
+-                group.inputMethodList().emplace_back(
+-                    std::move(InputMethodGroupItem(item.name.value())
+-                                  .setLayout(item.layout.value())));
+-            }
+-
+-            if (group.inputMethodList().empty()) {
+-                FCITX_WARN() << "Group " << groupConfig.name.value()
+-                             << " is empty. Removed.";
+-                groups_.erase(groupConfig.name.value());
+-                continue;
++    for (const auto &groupConfig : imConfig.groups.value()) {
++        const auto &name = groupConfig.name.value();
++        if (name.empty() || groupConfig.defaultLayout.value().empty()) {
++            throw ConfigValidationError("profile: group requires a name and layout");
++        }
++        auto [iter, inserted] = groups.emplace(name, InputMethodGroup(name));
++        if (!inserted) {
++            throw ConfigValidationError("profile: duplicate group name");
++        }
++        tempOrder.push_back(name);
++        auto &group = iter->second;
++        group.setDefaultLayout(groupConfig.defaultLayout.value());
++        std::unordered_set<std::string> itemNames;
++        for (const auto &item : groupConfig.items.value()) {
++            if (!entries_.contains(item.name.value()) ||
++                !itemNames.insert(item.name.value()).second) {
++                throw ConfigValidationError(
++                    "profile: unknown or duplicate input method in group");
+             }
+-            group.setDefaultInputMethod(groupConfig.defaultInputMethod.value());
++            group.inputMethodList().emplace_back(
++                InputMethodGroupItem(item.name.value()).setLayout(item.layout.value()));
++        }
++        if (group.inputMethodList().empty()) {
++            throw ConfigValidationError("profile: group has no input methods");
+         }
++        const auto &defaultIM = groupConfig.defaultInputMethod.value();
++        if (!defaultIM.empty() && !itemNames.contains(defaultIM)) {
++            throw ConfigValidationError("profile: default input method is not enabled");
++        }
++        group.setDefaultInputMethod(defaultIM);
++    }
++    if (groups.empty()) {
++        throw ConfigValidationError("profile: existing profile has no groups");
+     }
+ 
+-    if (groups_.empty()) {
+-        FCITX_INFO() << "No valid input method group in configuration. "
+-                     << "Building a default one";
+-        buildDefaultGroup(buildDefaultGroupCallback);
+-    } else {
+-        if (!imConfig.groupOrder.value().empty()) {
+-            setGroupOrder(imConfig.groupOrder.value());
+-        } else {
+-            setGroupOrder(tempOrder);
++    std::list<std::string> order;
++    std::unordered_set<std::string> ordered;
++    for (const auto &name : imConfig.groupOrder.value()) {
++        if (!groups.contains(name) || !ordered.insert(name).second) {
++            throw ConfigValidationError("profile: invalid group order");
++        }
++        order.push_back(name);
++    }
++    for (const auto &name : tempOrder) {
++        if (ordered.insert(name).second) {
++            order.push_back(name);
+         }
+     }
++    if (const auto *current = config.valueByPath("Kons/CurrentInputMethod");
++        current && !current->empty()) {
++        const auto &items = groups.at(order.front()).inputMethodList();
++        if (!entries_.contains(*current) ||
++            std::ranges::none_of(items, [current](const InputMethodGroupItem &item) {
++                return item.name() == *current;
++            })) {
++            throw ConfigValidationError("profile: current input method is not enabled");
++        }
++    }
++    groups_ = std::move(groups);
++    groupOrder_ = std::move(order);
++    profileConfig_ = config;
+ }
+ 
+ void InputMethodManagerPrivate::buildDefaultGroup(
+@@ -427,30 +471,71 @@ void InputMethodManager::removeGroup(const std::string &name) {
+ void InputMethodManager::save() {
+     FCITX_D();
+     InputMethodConfig config;
++    config.load(d->profileConfig_);
++    std::unordered_map<std::string, const InputMethodGroupConfig *> oldGroups;
++    for (const auto &group : config.groups.value()) {
++        oldGroups.emplace(group.name.value(), &group);
++    }
+     std::vector<InputMethodGroupConfig> groups;
++    groups.reserve(d->groupOrder_.size());
+     config.groupOrder.setValue(
+         std::vector<std::string>{d->groupOrder_.begin(), d->groupOrder_.end()});
+ 
+-    for (auto &p : d->groups_) {
+-        auto &group = p.second;
++    for (const auto &name : d->groupOrder_) {
++        const auto &group = d->groups_.at(name);
+         groups.emplace_back();
+         auto &groupConfig = groups.back();
++        if (auto iter = oldGroups.find(name); iter != oldGroups.end()) {
++            // Bind unknown group fields to identity, never to a numbered slot.
++            groupConfig = *iter->second;
++        }
+         groupConfig.name.setValue(group.name());
+         groupConfig.defaultLayout.setValue(group.defaultLayout());
+         groupConfig.defaultInputMethod.setValue(group.defaultInputMethod());
++        std::unordered_map<std::string, const InputMethodGroupItemConfig *> oldItems;
++        for (const auto &item : groupConfig.items.value()) {
++            oldItems.emplace(item.name.value(), &item);
++        }
+         std::vector<InputMethodGroupItemConfig> itemsConfig;
+-        for (auto &item : group.inputMethodList()) {
++        itemsConfig.reserve(group.inputMethodList().size());
++        for (const auto &item : group.inputMethodList()) {
+             itemsConfig.emplace_back();
+             auto &itemConfig = itemsConfig.back();
++            if (auto iter = oldItems.find(item.name()); iter != oldItems.end()) {
++                itemConfig = *iter->second;
++            }
+             itemConfig.name.setValue(item.name());
+             itemConfig.layout.setValue(item.layout());
+         }
+-
+         groupConfig.items.setValue(std::move(itemsConfig));
+     }
+     config.groups.setValue(std::move(groups));
+ 
+-    safeSaveAsIni(config, "profile");
++    RawConfig written;
++    config.save(written);
++    if (safeSaveAsIni(written, "profile")) {
++        d->profileConfig_ = written;
++    }
++}
++
++std::string InputMethodManager::konsCurrentInputMethod() const {
++    FCITX_D();
++    const auto *name = d->profileConfig_.valueByPath("Kons/CurrentInputMethod");
++    return name ? *name : std::string();
++}
++
++void InputMethodManager::setKonsCurrentInputMethod(const std::string &name) {
++    FCITX_D();
++    if (d->groupOrder_.empty() || !d->entries_.contains(name)) {
++        throw ConfigValidationError("profile: current input method is not installed");
++    }
++    const auto &items = currentGroup().inputMethodList();
++    if (std::ranges::none_of(items, [&name](const InputMethodGroupItem &item) {
++            return item.name() == name;
++        })) {
++        throw ConfigValidationError("profile: current input method is not enabled");
++    }
++    d->profileConfig_.setValueByPath("Kons/CurrentInputMethod", name);
+ }
+ 
+ const InputMethodEntry *
+diff --git a/src/lib/fcitx/inputmethodmanager.h b/src/lib/fcitx/inputmethodmanager.h
+index 29faf88..a6e10d7 100644
+--- a/src/lib/fcitx/inputmethodmanager.h
++++ b/src/lib/fcitx/inputmethodmanager.h
+@@ -103,6 +103,13 @@ public:
+      */
+     void setDefaultInputMethod(const std::string &name);
+ 
++    /// Kons private runtime selection, independent of DefaultIM's keyboard
++    /// fallback semantics. Empty means the profile has no explicit selection.
++    std::string konsCurrentInputMethod() const;
++    /// Validate installed/enabled membership and update memory only. Call
++    /// save() and observe its checked write before acknowledging persistence.
++    void setKonsCurrentInputMethod(const std::string &name);
++
+     /// Return the input method group of given name.
+     const InputMethodGroup *group(const std::string &name) const;
+ 
+diff --git a/src/lib/fcitx/sharedlibraryloader.cpp b/src/lib/fcitx/sharedlibraryloader.cpp
+index 0480b62..f0daedb 100644
+--- a/src/lib/fcitx/sharedlibraryloader.cpp
++++ b/src/lib/fcitx/sharedlibraryloader.cpp
+@@ -12,6 +12,7 @@
+ #include <string_view>
+ #include <utility>
+ #include <vector>
++#include "fcitx-config/configuration.h"
+ #include "fcitx-utils/flags.h"
+ #include "fcitx-utils/library.h"
+ #include "fcitx-utils/log.h"
+@@ -114,6 +115,8 @@ AddonInstance *SharedLibraryLoader::load(const AddonInfo &info,
+                 registry_.emplace(info.uniqueName(),
+                                   std::make_unique<SharedLibraryFactory>(
+                                       info, std::move(libraries)));
++            } catch (const ConfigValidationError &) {
++                throw;
+             } catch (const std::exception &e) {
+                 FCITX_ERROR() << "Failed to initialize addon factory for addon "
+                               << info.uniqueName() << ". Error: " << e.what();
+@@ -128,6 +131,10 @@ AddonInstance *SharedLibraryLoader::load(const AddonInfo &info,
+ 
+     try {
+         return iter->second->factory()->create(manager);
++    } catch (const ConfigValidationError &) {
++        // Preserve the transaction failure for the helper's invalid-config
++        // response instead of disabling the addon and later saving defaults.
++        throw;
+     } catch (const std::exception &e) {
+         FCITX_ERROR() << "Failed to create addon: " << info.uniqueName() << " "
+                       << e.what();
+diff --git a/src/lib/fcitx-config/configuration.cpp b/src/lib/fcitx-config/configuration.cpp
+index 5a57134..a53bab4 100644
+--- a/src/lib/fcitx-config/configuration.cpp
++++ b/src/lib/fcitx-config/configuration.cpp
+@@ -26,6 +26,7 @@ class ConfigurationPrivate {
+ public:
+     std::list<std::string> optionsOrder_;
+     std::unordered_map<std::string, OptionBase *> options_;
++    RawConfig preservedConfig_;
+ };
+ 
+ Configuration::Configuration()
+@@ -33,6 +34,21 @@ Configuration::Configuration()
+ 
+ Configuration::~Configuration() = default;
+ 
++namespace {
++
++void mergePartialConfig(RawConfig &target, const RawConfig &source) {
++    target.setValue(source.value());
++    target.setComment(source.comment());
++    target.setLineNumber(source.lineNumber());
++    target.setImplicit(source.isImplicitSelf());
++    source.visitSubItems([&target](const RawConfig &item, const std::string &path) {
++        mergePartialConfig(*target.get(path, true), item);
++        return true;
++    });
++}
++
++} // namespace
++
+ void Configuration::dumpDescription(RawConfig &config) const {
+     dumpDescriptionImpl(config, {});
+ }
+@@ -85,14 +101,14 @@ void Configuration::dumpDescriptionImpl(
+ 
+ bool Configuration::compareHelper(const Configuration &other) const {
+     FCITX_D();
+-    return std::ranges::all_of(d->optionsOrder_, [d, &other](const auto &path) {
+-        auto optionIter = d->options_.find(path);
+-        assert(optionIter != d->options_.end());
+-        auto otherOptionIter = other.d_func()->options_.find(path);
+-        assert(otherOptionIter != other.d_func()->options_.end());
+-        return *optionIter->second == *otherOptionIter->second;
+-    });
+-    return true;
++    return d->preservedConfig_ == other.d_func()->preservedConfig_ &&
++           std::ranges::all_of(d->optionsOrder_, [d, &other](const auto &path) {
++               auto optionIter = d->options_.find(path);
++               assert(optionIter != d->options_.end());
++               auto otherOptionIter = other.d_func()->options_.find(path);
++               assert(otherOptionIter != other.d_func()->options_.end());
++               return *optionIter->second == *otherOptionIter->second;
++           });
+ }
+ 
+ void Configuration::copyHelper(const Configuration &other) {
+@@ -104,9 +120,23 @@ void Configuration::copyHelper(const Configuration &other) {
+         assert(otherOptionIter != other.d_func()->options_.end());
+         optionIter->second->copyFrom(*otherOptionIter->second);
+     }
++    d->preservedConfig_ = other.d_func()->preservedConfig_;
+ }
+ 
+ void Configuration::load(const RawConfig &config, bool partial) {
++    // A typed copy also snapshots custom/list values and their preservation
++    // trees. Never mutate live options until every native constraint succeeds.
++    auto candidate = clone();
++    candidate->loadImpl(config, partial);
++    copyHelper(*candidate);
++}
++
++void Configuration::validate(const RawConfig &config, bool partial) const {
++    auto candidate = clone();
++    candidate->loadImpl(config, partial);
++}
++
++void Configuration::loadImpl(const RawConfig &config, bool partial) {
+     FCITX_D();
+     for (const auto &path : d->optionsOrder_) {
+         auto subConfigPtr = config.get(path);
+@@ -117,14 +147,31 @@ void Configuration::load(const RawConfig &config, bool partial) {
+             }
+             continue;
+         }
+-        if (!option->unmarshall(*subConfigPtr, partial)) {
+-            option->reset();
++        try {
++            if (!option->unmarshall(*subConfigPtr, partial)) {
++                throw ConfigValidationError("invalid value");
++            }
++        } catch (const ConfigValidationError &error) {
++            throw ConfigValidationError(std::string(typeName()) + "/" + path +
++                                        ": " + error.what());
++        }
++    }
++    if (partial) {
++        for (const auto &path : d->optionsOrder_) {
++            if (config.get(path) &&
++                d->options_.at(path)->typeString().starts_with("List|")) {
++                removeNumericConfigItems(*d->preservedConfig_.get(path, true));
++            }
+         }
++        mergePartialConfig(d->preservedConfig_, config);
++    } else {
++        d->preservedConfig_ = config;
+     }
+ }
+ 
+ void Configuration::save(RawConfig &config) const {
+     FCITX_D();
++    config = d->preservedConfig_;
+     for (const auto &path : d->optionsOrder_) {
+         auto iter = d->options_.find(path);
+         assert(iter != d->options_.end());
+@@ -134,7 +181,11 @@ void Configuration::save(RawConfig &config) const {
+         auto subConfigPtr = config.get(path, true);
+         iter->second->marshall(*subConfigPtr);
+         subConfigPtr->setComment(iter->second->description());
+-        subConfigPtr->setImplicit(iter->second->isDefault());
++        // An explicitly loaded branch may contain unknown descendants. Do not
++        // comment out that entire branch merely because its known value is
++        // the default. Custom configurations save their own preserved tree.
++        subConfigPtr->setImplicit(iter->second->isDefault() &&
++                                  !d->preservedConfig_.get(path));
+     }
+ }
+ 
+diff --git a/src/lib/fcitx-config/configuration.h b/src/lib/fcitx-config/configuration.h
+index 11a5adc..33386bd 100644
+--- a/src/lib/fcitx-config/configuration.h
++++ b/src/lib/fcitx-config/configuration.h
+@@ -8,6 +8,7 @@
+ #define _FCITX_CONFIG_CONFIGURATION_H_
+ 
+ #include <memory>
++#include <stdexcept>
+ #include <string>
+ #include <vector>
+ #include <fcitx-config/fcitxconfig_export.h>
+@@ -37,6 +38,9 @@
+             return compareHelper(other);                                       \
+         }                                                                      \
+         const char *typeName() const override { return #NAME; }                \
++        std::unique_ptr<::fcitx::Configuration> clone() const override {       \
++            return std::make_unique<NAME>(*this);                              \
++        }                                                                      \
+                                                                                \
+     public:                                                                    \
+         __VA_ARGS__                                                            \
+@@ -49,6 +53,12 @@ namespace fcitx {
+ 
+ class ConfigurationPrivate;
+ 
++// Kons private runtime: invalid user configuration must never become defaults.
++class FCITXCONFIG_EXPORT ConfigValidationError : public std::runtime_error {
++public:
++    using std::runtime_error::runtime_error;
++};
++
+ class FCITXCONFIG_EXPORT Configuration {
+     friend class OptionBase;
+ 
+@@ -56,9 +66,13 @@ public:
+     Configuration();
+     virtual ~Configuration();
+ 
+-    /// Load configuration from RawConfig. If partial is true, non-exist option
+-    /// will be reset to default value, otherwise it will be untouched.
++    /// Transactional load. Missing options reset on full load and remain
++    /// untouched on partial load. Invalid known values throw
++    /// ConfigValidationError, leaving every value and the preserved tree intact.
+     void load(const RawConfig &config, bool partial = false);
++    /// Run the same native validation without changing this configuration.
++    void validate(const RawConfig &config, bool partial = false) const;
++    virtual std::unique_ptr<Configuration> clone() const = 0;
+     void save(RawConfig &config) const;
+     void dumpDescription(RawConfig &config) const;
+     FCITX_NODISCARD virtual const char *typeName() const = 0;
+@@ -76,6 +90,7 @@ protected:
+     void copyHelper(const Configuration &other);
+ 
+ private:
++    void loadImpl(const RawConfig &config, bool partial);
+     void dumpDescriptionImpl(RawConfig &config,
+                              const std::vector<std::string> &parentPaths) const;
+     void addOption(fcitx::OptionBase *option);
+diff --git a/src/lib/fcitx-config/iniparser.cpp b/src/lib/fcitx-config/iniparser.cpp
+index 26b1282..8012a42 100644
+--- a/src/lib/fcitx-config/iniparser.cpp
++++ b/src/lib/fcitx-config/iniparser.cpp
+@@ -7,8 +7,10 @@
+ #include "iniparser.h"
+ #include <fcntl.h>
+ #include <cstdio>
++#include <exception>
+ #include <filesystem>
+ #include <functional>
++#include <ios>
+ #include <istream>
+ #include <ostream>
+ #include <string>
+@@ -24,6 +26,23 @@
+ 
+ namespace fcitx {
+ 
++namespace {
++
++ConfigSaveObserver configSaveObserver = nullptr;
++void *configSaveObserverData = nullptr;
++bool configWritesEnabled = true;
++
++} // namespace
++
++void setConfigSaveObserver(ConfigSaveObserver observer, void *data) noexcept {
++    configSaveObserver = observer;
++    configSaveObserverData = data;
++}
++
++void setConfigWritesEnabled(bool enabled) noexcept {
++    configWritesEnabled = enabled;
++}
++
+ void readFromIni(RawConfig &config, FILE *fin) {
+     if (!fin) {
+         return;
+@@ -53,10 +72,23 @@ bool writeAsIni(const RawConfig &config, int fd) {
+     }
+     OFDStreamBuf buf(fd);
+     std::ostream fout(&buf);
+-    return writeAsIni(config, fout);
++    if (!writeAsIni(config, fout)) {
++        return false;
++    }
++    // OFDStreamBuf otherwise flushes only in its destructor, after the bool
++    // has already been returned. A short/failed flush must prevent rename.
++    fout.flush();
++    return static_cast<bool>(fout);
+ }
+ 
+-void readFromIni(RawConfig &config, std::istream &in) {
++namespace {
++
++bool validIniPath(std::string_view path) {
++    return !path.empty() && path.front() != '/' && path.back() != '/' &&
++           path.find("//") == std::string_view::npos;
++}
++
++bool readFromIniImpl(RawConfig &config, std::istream &in, bool checked) {
+     std::string currentGroup;
+ 
+     std::string line;
+@@ -68,9 +100,15 @@ void readFromIni(RawConfig &config, std::istream &in) {
+         if (lineBuf.empty() || lineBuf.front() == '#') {
+             continue;
+         }
++        if (checked && lineBuf.find('\0') != std::string_view::npos) {
++            return false;
++        }
+ 
+         if (lineBuf.front() == '[' && lineBuf.back() == ']') {
+             currentGroup = lineBuf.substr(1, lineBuf.size() - 2);
++            if (checked && !validIniPath(currentGroup)) {
++                return false;
++            }
+             config.visitItemsOnPath(
+                 [lineNumber](RawConfig &config, const std::string &) {
+                     if (!config.lineNumber()) {
+@@ -82,10 +120,31 @@ void readFromIni(RawConfig &config, std::istream &in) {
+                    equalPos != std::string::npos) {
+             auto name = lineBuf.substr(0, equalPos);
+             auto valueStart = equalPos + 1;
++            auto rawValue = lineBuf.substr(valueStart);
++            if (checked &&
++                (lineBuf.front() == '[' || !validIniPath(name) ||
++                 (rawValue.starts_with('"') &&
++                  (rawValue.size() < 2 || !rawValue.ends_with('"'))))) {
++                return false;
++            }
++            // The permissive value decoder accepts unknown escapes; checked input must not.
++            if (checked && rawValue.starts_with('"')) {
++                for (size_t i = 1; i + 1 < rawValue.size(); ++i) {
++                    if (rawValue[i] == '\\') {
++                        if (++i + 1 >= rawValue.size() ||
++                            std::string_view{"\\\"nfrtv"}.find(rawValue[i]) == std::string_view::npos) return false;
++                    } else if (rawValue[i] == '"') {
++                        return false;
++                    }
++                }
++            }
+ 
+             auto value = stringutils::unescapeForValue(
+                 std::string_view(lineBuf).substr(valueStart));
+             if (!value) {
++                if (checked) {
++                    return false;
++                }
+                 continue;
+             }
+ 
+@@ -100,8 +159,30 @@ void readFromIni(RawConfig &config, std::istream &in) {
+             }
+             subConfig->setValue(*value);
+             subConfig->setLineNumber(lineNumber);
++        } else if (checked) {
++            return false;
+         }
+     }
++    return in.eof() && !in.bad();
++}
++
++} // namespace
++
++void readFromIni(RawConfig &config, std::istream &in) {
++    readFromIniImpl(config, in, false);
++}
++
++bool readFromIniChecked(RawConfig &config, std::istream &in) {
++    RawConfig parsed(config);
++    try {
++        if (!readFromIniImpl(parsed, in, true)) {
++            return false;
++        }
++    } catch (const std::ios_base::failure &) {
++        return false;
++    }
++    config = parsed;
++    return true;
+ }
+ 
+ bool writeAsIni(const RawConfig &config, std::ostream &out) {
+@@ -186,10 +267,37 @@ void readAsIni(Configuration &configuration, StandardPathsType type,
+     configuration.load(config);
+ }
+ 
++bool safeSaveConfig(StandardPathsType type, const std::filesystem::path &path,
++                    const std::function<bool(int)> &callback) {
++    std::filesystem::path destination = path;
++    bool result = false;
++    try {
++        const auto &standardPath = StandardPaths::global();
++        const auto &userDirectory = standardPath.userDirectory(type);
++        if (path.is_absolute() || !userDirectory.empty()) {
++            destination = std::filesystem::absolute(
++                              path.is_absolute() ? path : userDirectory / path)
++                              .lexically_normal();
++            destination = std::filesystem::weakly_canonical(destination);
++            if (configWritesEnabled) {
++                result = standardPath.safeSave(type, path, [&callback](int fd) {
++                    return configWritesEnabled && callback(fd) &&
++                           configWritesEnabled;
++                });
++            }
++        }
++    } catch (const std::exception &) {
++        result = false;
++    }
++    if (configSaveObserver) {
++        configSaveObserver(configSaveObserverData, destination, result);
++    }
++    return result;
++}
++
+ bool safeSaveAsIni(const RawConfig &config, StandardPathsType type,
+                    const std::filesystem::path &path) {
+-    const auto &standardPath = StandardPaths::global();
+-    return standardPath.safeSave(
++    return safeSaveConfig(
+         type, path, [&config](int fd) { return writeAsIni(config, fd); });
+ }
+ 
+diff --git a/src/lib/fcitx-config/iniparser.h b/src/lib/fcitx-config/iniparser.h
+index 1a3ee7b..3de7996 100644
+--- a/src/lib/fcitx-config/iniparser.h
++++ b/src/lib/fcitx-config/iniparser.h
+@@ -9,6 +9,7 @@
+ 
+ #include <cstdio>
+ #include <filesystem>
++#include <functional>
+ #include <istream>
+ #include <ostream>
+ #include <string>
+@@ -32,6 +33,23 @@ FCITXCONFIG_EXPORT bool writeAsIni(const RawConfig &config, FILE *fout);
+  */
+ FCITXCONFIG_EXPORT void readFromIni(RawConfig &config, std::istream &in);
+ 
++// Kons private runtime. Shares the permissive parser's loop, but rejects
++// malformed lines/escapes and read failures; config is unchanged on failure.
++FCITXCONFIG_EXPORT bool readFromIniChecked(RawConfig &config, std::istream &in);
++
++// Owner-thread-only hooks. The observer runs synchronously after each attempt,
++// exactly once, with the resolved destination and the actual save result.
++// A disabled write reports false without creating directories or temp files.
++using ConfigSaveObserver =
++    void (*)(void *, const std::filesystem::path &, bool) noexcept;
++FCITXCONFIG_EXPORT void setConfigSaveObserver(ConfigSaveObserver observer,
++                                               void *data) noexcept;
++FCITXCONFIG_EXPORT void setConfigWritesEnabled(bool enabled) noexcept;
++// Use this for non-INI user configuration too (e.g. punctuation profiles).
++FCITXCONFIG_EXPORT bool safeSaveConfig(
++    StandardPathsType type, const std::filesystem::path &path,
++    const std::function<bool(int)> &callback);
++
+ /**
+  * Write raw config to std::istream
+  *
+diff --git a/src/lib/fcitx-config/marshallfunction.h b/src/lib/fcitx-config/marshallfunction.h
+index e76f3fd..8e0b180 100644
+--- a/src/lib/fcitx-config/marshallfunction.h
++++ b/src/lib/fcitx-config/marshallfunction.h
+@@ -58,9 +58,20 @@ FCITXCONFIG_EXPORT void marshallOption(RawConfig &config,
+ FCITXCONFIG_EXPORT bool unmarshallOption(Configuration &value,
+                                          const RawConfig &config, bool partial);
+ 
++// Only numeric list members belong to the marshaller. Preserve extension
++// metadata, but replace the entire numbered sequence (including removed tails).
++inline void removeNumericConfigItems(RawConfig &config) {
++    for (const auto &name : config.subItems()) {
++        if (!name.empty() &&
++            name.find_first_not_of("0123456789") == std::string::npos) {
++            config.remove(name);
++        }
++    }
++}
++
+ template <typename T>
+ void marshallOption(RawConfig &config, const std::vector<T> &value) {
+-    config.removeAll();
++    removeNumericConfigItems(config);
+     for (size_t i = 0; i < value.size(); i++) {
+         marshallOption(config[std::to_string(i)], value[i]);
+     }
+@@ -70,28 +81,34 @@ template <typename T>
+ bool unmarshallOption(std::vector<T> &value, const RawConfig &config,
+                       bool partial) {
+     value.clear();
+-    int i = 0;
+-    while (true) {
++    size_t count = 0;
++    for (const auto &name : config.subItems()) {
++        if (!name.empty() &&
++            name.find_first_not_of("0123456789") == std::string::npos) {
++            count++;
++        }
++    }
++    value.reserve(count);
++    for (size_t i = 0; i < count; i++) {
+         auto subConfigPtr = config.get(std::to_string(i));
+         if (!subConfigPtr) {
+-            break;
++            // A hole/noncanonical number is invalid, not a truncated list.
++            return false;
+         }
+-
+         value.emplace_back();
+-
+-        if (!unmarshallOption(value[i], *subConfigPtr, partial)) {
++        if (!unmarshallOption(value.back(), *subConfigPtr, partial)) {
+             return false;
+         }
+-        i++;
+     }
+     return true;
+ }
+ 
+ template <typename T>
+ void marshallOption(RawConfig &config, const std::optional<T> &value) {
+-    config.removeAll();
+     if (value) {
+         marshallOption(config["Value"], *value);
++    } else {
++        config.remove("Value");
+     }
+ }
+ 
+diff --git a/src/lib/fcitx-config/option.h b/src/lib/fcitx-config/option.h
+index 15f8645..6d6ae4c 100644
+--- a/src/lib/fcitx-config/option.h
++++ b/src/lib/fcitx-config/option.h
+@@ -450,6 +450,9 @@ public:
+     void copyFrom(const OptionBase &other) override {
+         auto otherP = static_cast<const Option *>(&other);
+         value_ = otherP->value_;
++        // Typed transaction copies must retain runtime defaults established by
++        // syncDefaultValueToCurrent (notably table/punctuation profiles).
++        defaultValue_ = otherP->defaultValue_;
+     }
+ 
+     bool skipDescription() const override {
+diff --git a/src/lib/fcitx-utils/fdstreambuf.cpp b/src/lib/fcitx-utils/fdstreambuf.cpp
+index 4df5691..296b0ec 100644
+--- a/src/lib/fcitx-utils/fdstreambuf.cpp
++++ b/src/lib/fcitx-utils/fdstreambuf.cpp
+@@ -14,6 +14,7 @@
+ #include <limits>
+ #include <memory>
+ #include <streambuf>
++#include <system_error>
+ #include <utility>
+ #include "config.h"
+ #include "fs.h"
+@@ -149,8 +150,12 @@ IFDStreamBuf::int_type IFDStreamBuf::underflow() {
+     FCITX_D();
+     if (gptr() >= egptr()) {
+         auto bytesRead = fs::safeRead(d->fd_, d->buffer_.get(), IBufferSize);
+-        if (bytesRead <= 0) {
+-            // EOF
++        if (bytesRead < 0) {
++            throw std::ios_base::failure(
++                "Failed to read configuration stream",
++                std::error_code(errno, std::generic_category()));
++        }
++        if (bytesRead == 0) {
+             return traits_type::eof();
+         }
+ 
+@@ -181,8 +186,12 @@ std::streamsize IFDStreamBuf::xsgetn(char *s, std::streamsize bytesToRead) {
+ 
+     while (bytesToRead > 0) {
+         const auto bytesRead = fs::safeRead(d->fd_, s, bytesToRead);
+-        if (bytesRead <= 0) {
+-            // EOF
++        if (bytesRead < 0) {
++            throw std::ios_base::failure(
++                "Failed to read configuration stream",
++                std::error_code(errno, std::generic_category()));
++        }
++        if (bytesRead == 0) {
+             break;
+         }
+ 
+diff --git a/src/lib/fcitx-utils/standardpaths.cpp b/src/lib/fcitx-utils/standardpaths.cpp
+index a8ca2c7..8ffd9e6 100644
+--- a/src/lib/fcitx-utils/standardpaths.cpp
++++ b/src/lib/fcitx-utils/standardpaths.cpp
+@@ -12,6 +12,7 @@
+ #include <unistd.h>
+ #include <algorithm>
+ #include <cassert>
++#include <cerrno>
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -304,14 +305,25 @@ bool StandardPaths::safeSave(StandardPathsType type,
+         if (callback(file.fd())) {
+             // sync first.
+ #ifdef _WIN32
+-            ::_wchmod(path.c_str(), 0666 & ~(d->umask()));
+-            _commit(file.fd());
++            if (::_wchmod(path.c_str(), 0666 & ~(d->umask())) != 0 ||
++                _commit(file.fd()) != 0) {
++                throw std::system_error(errno, std::generic_category());
++            }
++#else
++            if (fchmod(file.fd(), 0666 & ~(d->umask())) != 0 ||
++                fsync(file.fd()) != 0) {
++                throw std::system_error(errno, std::generic_category());
++            }
++#endif
++            // A failed close must not replace the existing file either.
++#ifdef _WIN32
++            const auto closeResult = _close(file.release());
+ #else
+-            // close it
+-            fchmod(file.fd(), 0666 & ~(d->umask()));
+-            fsync(file.fd());
++            const auto closeResult = ::close(file.release());
+ #endif
+-            file.reset();
++            if (closeResult != 0) {
++                throw std::system_error(errno, std::generic_category());
++            }
+             std::filesystem::rename(path, fullPathOrig);
+             return true;
+         }

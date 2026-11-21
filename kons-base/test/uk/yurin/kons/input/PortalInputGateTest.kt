@@ -91,6 +91,21 @@ class PortalInputGateTest {
     }
 
     @Test
+    fun physicalReleaseCannotOpenModalBeforeInputMethodDeliveryCompletes() {
+        val gate = readyGate()
+        gate.updateKeyboard(true)
+        gate.updateInputMethodPending(true)
+        gate.updateKeyboard(false)
+        assertFalse(gate.canPresent.value)
+        gate.updateInputMethodPending(false)
+        assertTrue(gate.canPresent.value)
+        gate.updateInputMethodPending(true)
+        gate.close()
+        gate.updateInputMethodPending(false)
+        assertFalse(gate.canPresent.value)
+    }
+
+    @Test
     fun pointerReleaseRemainsReservedUntilCaptureAndDragCleanupFinishes() {
         val gate = readyGate()
         gate.router(physicalButtonsHeld = true, pointerCaptured = true, dragActive = true)

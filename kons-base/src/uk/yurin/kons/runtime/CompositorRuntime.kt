@@ -11,6 +11,10 @@ import java.lang.foreign.MemorySegment
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import uk.yurin.kons.inputmethod.InputMethodCoordinator
+import uk.yurin.kons.inputmethod.NativeTextInputBridge
+import uk.yurin.kons.inputmethod.LocalInputMethodPlatform
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.jetbrains.skia.Canvas
@@ -67,6 +71,9 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
         private set
     lateinit var host: ComposeSceneHost
         private set
+    internal lateinit var inputMethod: InputMethodCoordinator
+        private set
+    private lateinit var nativeTextInput: NativeTextInputBridge
     override lateinit var graphics: WlrootsGraphics
         private set
     internal lateinit var capture: CaptureService
@@ -85,7 +92,15 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
         try {
             registry = WindowRegistry(this)
             input = SeatInputRouter(this)
-            host = ComposeSceneHost(this)
+            inputMethod = InputMethodCoordinator(
+                CoroutineScope(backend.dispatcher), backend::assertThread,
+                portalModalInputGate::updateInputMethodPending,
+            )
+            inputMethod.routesInvalidated = input.keyboard::invalidateInputMethodRoutes
+            inputMethod.forwardKey = input.keyboard::forwardInputMethodKey
+            inputMethod.virtualRepeatPolicy = input.keyboard::virtualRepeatPolicy
+            nativeTextInput = NativeTextInputBridge(this, inputMethod, input.keyboard::sendVirtualKey)
+            host = ComposeSceneHost(this, inputMethod)
             graphics = WlrootsGraphics(backend, host) { output, time ->
                 registry.sendFrameDone(output, time)
                 if (::dragIcon.isInitialized) dragIcon.framePresented(output, time)
@@ -107,6 +122,7 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
                     LocalKeyBindings provides keyBindings,
                     LocalPortalPlatform provides portalPlatform,
                     LocalCaptureService provides capture,
+                    LocalInputMethodPlatform provides inputMethod,
                 ) {
                     content()
                 }
@@ -148,6 +164,7 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
 
     override fun afterLayout() {
         flushConfigurations()
+        if (::nativeTextInput.isInitialized) nativeTextInput.afterLayout()
     }
 
     override fun rootModifier(): Modifier = input.rootInputModifier()
@@ -319,6 +336,11 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
             release { lifecycle.close() }
             release { keyBindings.close() }
             if (::capture.isInitialized) release { capture.close() }
+            if (::nativeTextInput.isInitialized) release { nativeTextInput.close() }
+            if (::inputMethod.isInitialized) {
+                release { inputMethod.close() }
+                release { lifecycle.drain { inputMethod.awaitClosed() } }
+            }
             release { backend.destroyClients() }
             if (::registry.isInitialized) release { registry.close() }
             if (::input.isInitialized) release { input.close() }
@@ -348,6 +370,7 @@ internal class PortalModalInputGate : AutoCloseable {
     private var routerInitialized = false
     private var routerBusy = true
     private var keyboardBusy = false
+    private var inputMethodPending = false
     private var closed = false
 
     fun updateSeat(state: SeatState) {
@@ -363,6 +386,12 @@ internal class PortalModalInputGate : AutoCloseable {
     fun updateKeyboard(hasPhysicalHeldKeys: Boolean) {
         if (closed || keyboardBusy == hasPhysicalHeldKeys) return
         keyboardBusy = hasPhysicalHeldKeys
+        publish()
+    }
+
+    fun updateInputMethodPending(pending: Boolean) {
+        if (closed || inputMethodPending == pending) return
+        inputMethodPending = pending
         publish()
     }
 
@@ -384,7 +413,8 @@ internal class PortalModalInputGate : AutoCloseable {
     }
 
     private fun publish() {
-        val available = !closed && seatAvailable && routerInitialized && !seatBusy && !routerBusy && !keyboardBusy
+        val available = !closed && seatAvailable && routerInitialized && !seatBusy && !routerBusy &&
+            !keyboardBusy && !inputMethodPending
         if (presentation.value != available) presentation.value = available
     }
 

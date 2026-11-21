@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -13,10 +14,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,16 +35,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -55,13 +53,16 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -69,8 +70,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -85,15 +86,14 @@ import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import com.materialkolor.PaletteStyle
-import kotlin.math.roundToInt
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.DrawableResource
 import uk.yurin.kons.apps.AppIconLoader
 import uk.yurin.kons.applet.AppletHost
 import uk.yurin.kons.applet.AppletPlacementConfig
+import uk.yurin.kons.applet.AppletSpec
 import uk.yurin.kons.keybind.KeybindHost
 import uk.yurin.kons.notification.NotificationHost
-import uk.yurin.kons.applet.AppletSpec
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_add
 import uk.yurin.kons.resources.ic_apps
@@ -102,14 +102,19 @@ import uk.yurin.kons.resources.ic_arrow_downward
 import uk.yurin.kons.resources.ic_arrow_upward
 import uk.yurin.kons.resources.ic_chevron_right
 import uk.yurin.kons.resources.ic_close
+import uk.yurin.kons.resources.ic_dashboard
+import uk.yurin.kons.resources.ic_expand_more
 import uk.yurin.kons.resources.ic_keyboard
+import uk.yurin.kons.resources.ic_language
+import uk.yurin.kons.resources.ic_notifications
+import uk.yurin.kons.resources.ic_notifications_off
 import uk.yurin.kons.resources.ic_palette
-import uk.yurin.kons.resources.ic_power_settings_new
 import uk.yurin.kons.resources.ic_settings
 import uk.yurin.kons.resources.ic_widgets
 import uk.yurin.kons.shell.appearance.LocalMonetSeed
 import uk.yurin.kons.shell.appearance.Wallpaper
 import uk.yurin.kons.shell.chrome.ControlCenter
+import uk.yurin.kons.shell.inputmethod.InputMethodSettings
 import uk.yurin.kons.shell.interaction.shellInputGate
 import uk.yurin.kons.shell.keybind.KeybindSettings
 import uk.yurin.kons.shell.keybind.ShellAction
@@ -117,6 +122,7 @@ import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
+import uk.yurin.kons.shell.ui.TooltipIconToggleButton
 import uk.yurin.kons.shell.workspace.AppletPlacement
 import uk.yurin.kons.shell.workspace.SlotId
 
@@ -149,12 +155,12 @@ internal sealed interface SettingsRoute : NavKey {
 
     @Serializable
     data object Appearance : SettingsRoute {
-        override val title: String get() = "Theme & Wallpaper"
+        override val title: String get() = "Appearance"
     }
 
     @Serializable
     data object Applets : SettingsRoute {
-        override val title: String get() = "Applets & Placement"
+        override val title: String get() = "Applets"
     }
 
     @Serializable
@@ -164,7 +170,17 @@ internal sealed interface SettingsRoute : NavKey {
 
     @Serializable
     data object Keybinds : SettingsRoute {
-        override val title: String get() = "Keyboard shortcuts"
+        override val title: String get() = "Shortcuts"
+    }
+
+    @Serializable
+    data object InputMethods : SettingsRoute {
+        override val title: String get() = "Input methods"
+    }
+
+    @Serializable
+    data object Credits : SettingsRoute {
+        override val title: String get() = "About & Credits"
     }
 }
 
@@ -266,22 +282,25 @@ internal fun SettingsPanel(
             modifier
                 .fillMaxSize()
                 .onKeyEvent { event ->
-                    if (interactive && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                        if (backStack.size > 1) {
-                            popBack()
-                        } else if (currentRoute == SettingsRoute.ControlCenter &&
-                            controlsExpanded && onCollapseControls != null
-                        ) {
-                            onCollapseControls()
-                            true
-                        } else if (onClose != null) {
-                            onClose()
-                            true
-                        } else {
-                            false
+                    if (!interactive || event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    when {
+                        event.key == Key.Escape -> {
+                            if (backStack.size > 1) {
+                                popBack()
+                            } else if (currentRoute == SettingsRoute.ControlCenter &&
+                                controlsExpanded && onCollapseControls != null
+                            ) {
+                                onCollapseControls()
+                                true
+                            } else if (onClose != null) {
+                                onClose()
+                                true
+                            } else {
+                                false
+                            }
                         }
-                    } else {
-                        false
+                        event.isAltPressed && event.key == Key.DirectionLeft -> popBack()
+                        else -> false
                     }
                 }
                 .focusRequester(focusRequester)
@@ -316,6 +335,8 @@ internal fun SettingsPanel(
                     },
                     canPop = backStack.size > 1,
                     onBack = { popBack() },
+                    notifications = notifications,
+                    controlsExpanded = controlsExpanded,
                     onOpenShortcuts = onOpenShortcuts,
                     onOpenSettings = {
                         if (currentRoute == SettingsRoute.ControlCenter) {
@@ -329,6 +350,7 @@ internal fun SettingsPanel(
                 )
             }
 
+            val navZIndex = remember { floatArrayOf(0f) }
             NavDisplay(
                 backStack = backStack,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -341,6 +363,7 @@ internal fun SettingsPanel(
                         initialContentExit = slideOutHorizontally(
                             animationSpec = tween(240, easing = FastOutSlowInEasing),
                         ) { -it / 4 } + fadeOut(tween(150)),
+                        targetContentZIndex = ++navZIndex[0],
                     )
                 },
                 popTransitionSpec = {
@@ -351,6 +374,7 @@ internal fun SettingsPanel(
                         initialContentExit = slideOutHorizontally(
                             animationSpec = tween(240, easing = FastOutSlowInEasing),
                         ) { it / 4 } + fadeOut(tween(150)),
+                        targetContentZIndex = ++navZIndex[0],
                     )
                 },
                 entryProvider = entryProvider {
@@ -372,7 +396,6 @@ internal fun SettingsPanel(
                             settings = settings,
                             applets = applets,
                             appletPlacements = appletPlacements,
-                            onExit = onExit,
                             onNavigate = ::navigateTo,
                             modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
                         )
@@ -382,8 +405,6 @@ internal fun SettingsPanel(
                         SettingsAppearanceScreen(
                             settings = settings,
                             onSettingsChange = onSettingsChange,
-                            windowGap = windowGap,
-                            onWindowGapChange = onWindowGapChange,
                             modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
                         )
                     }
@@ -412,6 +433,19 @@ internal fun SettingsPanel(
                         val isActiveScene = currentRoute == SettingsRoute.Keybinds
                         SettingsKeybindsScreen(
                             keybinds = keybinds,
+                            onOpenShortcuts = onOpenShortcuts,
+                            modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
+                        )
+                    }
+                    entry<SettingsRoute.InputMethods> {
+                        val isActiveScene = currentRoute == SettingsRoute.InputMethods
+                        InputMethodSettings(
+                            modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
+                        )
+                    }
+                    entry<SettingsRoute.Credits> {
+                        val isActiveScene = currentRoute == SettingsRoute.Credits
+                        SettingsCreditsScreen(
                             modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
                         )
                     }
@@ -427,6 +461,8 @@ private fun SettingsAdaptiveHeader(
     title: String,
     canPop: Boolean,
     onBack: () -> Unit,
+    notifications: NotificationHost?,
+    controlsExpanded: Boolean,
     onOpenShortcuts: (() -> Unit)?,
     onOpenSettings: () -> Unit,
     onClose: (() -> Unit)?,
@@ -470,6 +506,7 @@ private fun SettingsAdaptiveHeader(
             ) {
                 AnimatedContent(
                     targetState = title,
+                    modifier = Modifier.fillMaxWidth(),
                     transitionSpec = {
                         ContentTransform(
                             targetContentEnter = fadeIn(tween(180)),
@@ -480,20 +517,36 @@ private fun SettingsAdaptiveHeader(
                 ) { targetTitle ->
                     Text(
                         targetTitle,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
             Row(
                 Modifier.shellInputGate(interactive),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (currentRoute == SettingsRoute.ControlCenter) {
-                    if (onOpenShortcuts != null) {
+                    if (notifications != null) {
+                        TooltipIconToggleButton(
+                            icon = if (notifications.doNotDisturb) {
+                                Res.drawable.ic_notifications_off
+                            } else {
+                                Res.drawable.ic_notifications
+                            },
+                            label = "Do not disturb",
+                            checked = notifications.doNotDisturb,
+                            onCheckedChange = notifications::setDoNotDisturb,
+                            enabled = interactive,
+                            modifier = Modifier.testTag("dnd-toggle"),
+                            iconSize = 20.dp,
+                        )
+                    }
+                    if (controlsExpanded && onOpenShortcuts != null) {
                         TooltipIconButton(
                             icon = Res.drawable.ic_keyboard,
                             label = "Keyboard shortcuts",
@@ -530,7 +583,6 @@ private fun SettingsHomeScreen(
     settings: SettingsState,
     applets: AppletHost,
     appletPlacements: (AppletSpec<*>) -> List<AppletPlacement>,
-    onExit: () -> Unit,
     onNavigate: (SettingsRoute) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -538,14 +590,13 @@ private fun SettingsHomeScreen(
         modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        SectionTitle("Monet active palette")
-        MonetSwatchStrip()
+        KonsHeroCard()
 
         // Material You Navigation Hub cards for focused sub-pages
         SettingsCardGroup {
             SettingsNavigationTile(
                 icon = Res.drawable.ic_palette,
-                title = "Theme & Wallpaper",
+                title = "Appearance",
                 subtitle = "${settings.wallpaperKind.label} · ${settings.paletteStyle.name}",
                 onClick = { onNavigate(SettingsRoute.Appearance) },
                 testTag = "nav-appearance",
@@ -553,7 +604,7 @@ private fun SettingsHomeScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             SettingsNavigationTile(
                 icon = Res.drawable.ic_widgets,
-                title = "Applets & Placement",
+                title = "Applets",
                 subtitle = run {
                     val placed = applets.enabledApplets.sumOf { appletPlacements(it).size }
                     "${applets.enabledApplets.size} enabled · $placed placed"
@@ -572,26 +623,27 @@ private fun SettingsHomeScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             SettingsNavigationTile(
                 icon = Res.drawable.ic_keyboard,
-                title = "Keyboard shortcuts",
+                title = "Shortcuts",
                 subtitle = "${ShellAction.entries.size} shell actions",
                 onClick = { onNavigate(SettingsRoute.Keybinds) },
                 testTag = "nav-keybinds",
             )
-        }
-
-        // Sub-pages are the single home for their controls; the hub only navigates.
-        OutlinedButton(
-            onClick = onExit,
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ShellIcon(Res.drawable.ic_power_settings_new, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text("Exit compositor")
-            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            SettingsNavigationTile(
+                icon = Res.drawable.ic_language,
+                title = "Input methods",
+                subtitle = "Engines, keyboard & Fcitx5",
+                onClick = { onNavigate(SettingsRoute.InputMethods) },
+                testTag = "nav-input-methods",
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            SettingsNavigationTile(
+                icon = Res.drawable.ic_dashboard,
+                title = "About & Credits",
+                subtitle = "Cons mark & open-source notices",
+                onClick = { onNavigate(SettingsRoute.Credits) },
+                testTag = "nav-credits",
+            )
         }
     }
 }
@@ -600,17 +652,14 @@ private fun SettingsHomeScreen(
 private fun SettingsAppearanceScreen(
     settings: SettingsState,
     onSettingsChange: (SettingsState) -> Unit,
-    windowGap: Dp,
-    onWindowGapChange: (Dp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val seed = LocalMonetSeed.current
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        SectionTitle("Monet active palette")
-        MonetSwatchStrip()
-
         SectionTitle("Theme")
         SettingsCardGroup {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -628,7 +677,31 @@ private fun SettingsAppearanceScreen(
             }
         }
 
-        SectionTitle("Palette style")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionTitle("Palette style")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(seed, scheme.primary, scheme.secondary, scheme.tertiary).forEach { dotColor ->
+                    val animatedDot by animateColorAsState(
+                        targetValue = dotColor,
+                        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                        label = "paletteHeaderDot",
+                    )
+                    Box(
+                        Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(animatedDot),
+                    )
+                }
+            }
+        }
         SettingsCardGroup {
             PaletteStyleSelector(
                 selected = settings.paletteStyle,
@@ -645,15 +718,6 @@ private fun SettingsAppearanceScreen(
                     onSet = { onSettingsChange(settings.copy(wallpaperKind = it)) },
                 )
             }
-        }
-
-        SectionTitle("Workspace layout")
-        SettingsCardGroup {
-            WindowGapControl(
-                windowGap = windowGap,
-                onWindowGapChange = onWindowGapChange,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
         }
     }
 }
@@ -707,17 +771,14 @@ private fun SettingsLauncherScreen(
 @Composable
 private fun SettingsKeybindsScreen(
     keybinds: KeybindHost,
+    onOpenShortcuts: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        SettingsCardGroup {
-            Box(Modifier.padding(16.dp)) {
-                KeybindSettings(keybinds)
-            }
-        }
+        KeybindSettings(host = keybinds, onOpenShortcuts = onOpenShortcuts)
     }
 }
 
@@ -733,14 +794,20 @@ private fun AppletConfiguratorList(
     onMoveAppletOrder: (AppletSpec<*>, Int) -> Unit,
 ) {
     val ordered = applets.orderedApplets
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    var expandedAppletId by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ordered.forEachIndexed { index, kind ->
             key(kind) {
+                val expanded = expandedAppletId == kind.id
                 AppletPlacementCard(
                     kind = kind,
                     applets = applets,
                     orderIndex = index,
                     totalCount = ordered.size,
+                    expanded = expanded,
+                    onToggleExpanded = {
+                        expandedAppletId = if (expanded) null else kind.id
+                    },
                     placements = appletPlacements(kind),
                     currentWorkspaceName = currentWorkspaceName,
                     onAppletPlacement = onAppletPlacement,
@@ -754,13 +821,14 @@ private fun AppletConfiguratorList(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppletPlacementCard(
     kind: AppletSpec<*>,
     applets: AppletHost,
     orderIndex: Int,
     totalCount: Int,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     placements: List<AppletPlacement>,
     currentWorkspaceName: String,
     onAppletPlacement: (AppletSpec<*>, AppletPlacementConfig) -> Unit,
@@ -770,17 +838,22 @@ private fun AppletPlacementCard(
     onMoveAppletOrder: (Int) -> Unit,
 ) {
     val config = applets.placement(kind)
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "appletAccordionChevron",
+    )
     val headerColor by animateColorAsState(
-        targetValue = if (config.enabled) {
+        targetValue = if (expanded) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainer
+            Color.Transparent
         },
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "appletHeaderColor",
     )
     val headerContentColor by animateColorAsState(
-        targetValue = if (config.enabled) {
+        targetValue = if (expanded) {
             MaterialTheme.colorScheme.onSecondaryContainer
         } else {
             MaterialTheme.colorScheme.onSurface
@@ -788,65 +861,115 @@ private fun AppletPlacementCard(
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "appletHeaderContentColor",
     )
+    val headerSubtitleColor by animateColorAsState(
+        targetValue = if (expanded) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "appletHeaderSubtitleColor",
+    )
     SettingsCardGroup {
         Column(Modifier.fillMaxWidth()) {
             Surface(
                 color = headerColor,
                 contentColor = headerContentColor,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = onToggleExpanded),
             ) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
-                        Modifier.size(36.dp),
+                        Modifier.size(30.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        applets.RenderCompact(kind, Modifier.size(20.dp))
+                        applets.RenderCompact(kind, Modifier.size(18.dp))
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
                             kind.label,
                             style = MaterialTheme.typography.titleSmall,
                             color = headerContentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             if (config.enabled) {
                                 buildList {
-                                    if (config.inTopbar) add("Topbar")
-                                    if (config.inDrawer) add("Control center")
+                                    if (config.inTopbar) add("Top bar")
+                                    if (config.inDrawer) add("Controls")
                                     val workspaceNames = placements.map { it.workspaceName }.distinct()
                                     if (workspaceNames.isNotEmpty()) add(workspaceNames.joinToString())
-                                }.ifEmpty { listOf("Not placed") }.joinToString(" · ")
+                                }.ifEmpty { listOf("Enabled") }.joinToString(" · ")
                             } else {
                                 "Disabled"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = headerContentColor,
+                            color = headerSubtitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Switch(
+                        checked = config.enabled,
+                        onCheckedChange = { enabled ->
+                            onAppletPlacement(kind, config.copy(enabled = enabled))
+                        },
+                        modifier = Modifier.semantics {
+                            contentDescription = "${kind.label} enabled"
+                        },
+                    )
+                    IconButton(
+                        onClick = onToggleExpanded,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("applet-settings-toggle-${kind.id}")
+                            .semantics {
+                                contentDescription = if (expanded) {
+                                    "Collapse ${kind.label} settings"
+                                } else {
+                                    "Expand ${kind.label} settings"
+                                }
+                                stateDescription = if (expanded) "Expanded" else "Collapsed"
+                            },
+                    ) {
+                        ShellIcon(
+                            Res.drawable.ic_expand_more,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = chevronRotation },
+                            tint = headerSubtitleColor,
                         )
                     }
                 }
             }
 
-            Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
             ) {
-                SettingSwitch("${kind.label} enabled", config.enabled) { enabled ->
-                    onAppletPlacement(kind, config.copy(enabled = enabled))
-                }
-
-                AnimatedVisibility(
-                    visible = config.enabled,
-                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                    exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                    if (!config.enabled) {
+                        Text(
+                            text = "Enable ${kind.label} above to configure placement and options.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
                         SectionTitle("Placement")
                         SettingSwitch("${kind.label} in topbar", config.inTopbar) { inTopbar ->
                             onAppletPlacement(kind, config.copy(inTopbar = inTopbar))
@@ -855,29 +978,13 @@ private fun AppletPlacementCard(
                             onAppletPlacement(kind, config.copy(inDrawer = inDrawer))
                         }
 
-                        if (placements.isEmpty()) {
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    "Not placed in any workspace yet.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        placements.forEach { placement ->
+                            key(placement.slotId) {
+                                AppletPlacementRow(
+                                    placement = placement,
+                                    onRemove = { onRemoveApplet(placement.slotId) },
+                                    onMove = { delta -> onMoveAppletSlot(placement.slotId, delta) },
                                 )
-                            }
-                        } else {
-                            placements.forEach { placement ->
-                                key(placement.slotId) {
-                                    AppletPlacementRow(
-                                        placement = placement,
-                                        onRemove = { onRemoveApplet(placement.slotId) },
-                                        onMove = { delta -> onMoveAppletSlot(placement.slotId, delta) },
-                                    )
-                                }
                             }
                         }
                         FilledTonalButton(
@@ -1048,40 +1155,6 @@ private fun PaletteStyleSelector(
     }
 }
 
-@Composable
-private fun WindowGapControl(
-    windowGap: Dp,
-    onWindowGapChange: (Dp) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SectionTitle("Window gap")
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ) {
-                Text(
-                    "${windowGap.value.roundToInt()} dp",
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-        }
-        Slider(
-            value = windowGap.value,
-            onValueChange = { onWindowGapChange(it.dp) },
-            valueRange = 0f..24f,
-            modifier = Modifier.semantics { contentDescription = "Window gap" },
-        )
-    }
-}
-
 /** Material You grouped container card used across Settings. */
 @Composable
 internal fun SettingsCardGroup(
@@ -1146,46 +1219,5 @@ private fun SettingsNavigationTile(
             modifier = Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun MonetSwatchStrip() {
-    val seed = LocalMonetSeed.current
-    val scheme = MaterialTheme.colorScheme
-    val swatches = listOf(
-        "Seed" to seed,
-        "Primary" to scheme.primary,
-        "Secondary" to scheme.secondary,
-        "Tertiary" to scheme.tertiary,
-        "Surface" to scheme.surfaceContainer,
-    )
-    SettingsCardGroup {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            swatches.forEach { (label, color) ->
-                val animatedColor by animateColorAsState(
-                    targetValue = color,
-                    animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                    label = "swatch_$label",
-                )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(animatedColor)
-                            .border(1.dp, scheme.outlineVariant, CircleShape),
-                    )
-                    Text(label, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                }
-            }
-        }
     }
 }

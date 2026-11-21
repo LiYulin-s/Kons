@@ -178,6 +178,7 @@ internal class SeatInputRouter(
         attachCursorListeners()
         attachSeatListeners()
         seatObservation = seat.observeState(runtime.portalModalInputGate::updateSeat)
+        updateCapabilities()
         publishPortalModalInputState()
     }
 
@@ -647,6 +648,7 @@ internal class SeatInputRouter(
         C.wlr_cursor_move(cursor, MemorySegment.NULL, wlr_pointer_motion_event.delta_x(event), wlr_pointer_motion_event.delta_y(event))
         runtime.captureCursorChanged()
         val scenePosition = currentScenePosition()
+        runtime.inputMethod.pointerPosition(scenePosition.x, scenePosition.y)
         handlePointerMove(scenePosition, wlr_pointer_motion_event.time_msec(event), NativePointerEventData(
             timeMillis = wlr_pointer_motion_event.time_msec(event),
             deltaX = wlr_pointer_motion_event.delta_x(event),
@@ -665,6 +667,7 @@ internal class SeatInputRouter(
         )
         runtime.captureCursorChanged()
         val scenePosition = currentScenePosition()
+        runtime.inputMethod.pointerPosition(scenePosition.x, scenePosition.y)
         handlePointerMove(scenePosition, time, NativePointerEventData(
             timeMillis = time,
             absolute = true,
@@ -725,6 +728,9 @@ internal class SeatInputRouter(
 
         beginDispatch()
         val currentScene = prepareScene()
+        if (pressed) runtime.inputMethod.pointerActivated(
+            uk.yurin.kons.inputmethod.InputSource.Pointer, scenePosition.x, scenePosition.y,
+        )
         if (currentScene != null) {
             currentScene.sendPointerEvent(
                 eventType = if (pressed) PointerEventType.Press else PointerEventType.Release,
@@ -974,6 +980,9 @@ internal class SeatInputRouter(
 
         beginDispatch()
         val currentScene = prepareScene()
+        runtime.inputMethod.pointerActivated(
+            uk.yurin.kons.inputmethod.InputSource.Touch, scenePosition.x, scenePosition.y,
+        )
         if (currentScene != null) {
             currentScene.sendPointerEvent(
                 eventType = PointerEventType.Press,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -58,6 +64,7 @@ import uk.yurin.kons.resources.ic_close
 import uk.yurin.kons.resources.ic_notifications
 import uk.yurin.kons.resources.ic_notifications_off
 import uk.yurin.kons.shell.ui.SectionTitle
+import uk.yurin.kons.shell.ui.shellFocusHighlight
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
 
@@ -112,6 +119,7 @@ internal fun NotificationToastOverlay(
 internal fun NotificationCenterSection(
     host: NotificationHost,
     iconLoader: AppIconLoader? = null,
+    showSectionTitle: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val items = host.notifications
@@ -119,49 +127,53 @@ internal fun NotificationCenterSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (showSectionTitle || items.isNotEmpty()) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SectionTitle("Notifications")
-                if (items.isNotEmpty()) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ) {
-                        Text(
-                            text = "${items.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showSectionTitle) {
+                        SectionTitle("Notifications")
+                    }
+                    if (items.isNotEmpty()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) {
+                            Text(
+                                text = "${items.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
                     }
                 }
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (items.isNotEmpty()) {
-                    TextButton(
-                        onClick = host::clearAll,
-                        modifier = Modifier.testTag("clear-notifications-button"),
-                    ) {
-                        ShellIcon(
-                            Res.drawable.ic_clear_all,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            "Clear all",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (items.isNotEmpty()) {
+                        TextButton(
+                            onClick = host::clearAll,
+                            modifier = Modifier.testTag("clear-notifications-button"),
+                        ) {
+                            ShellIcon(
+                                Res.drawable.ic_clear_all,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                "Clear all",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -225,10 +237,10 @@ internal fun NotificationCard(
     modifier: Modifier = Modifier,
 ) {
     val isCritical = item.urgency == NotificationUrgency.Critical
-    val containerColor = when {
-        isCritical -> MaterialTheme.colorScheme.errorContainer
-        isPopup -> MaterialTheme.colorScheme.surfaceContainerHigh
-        else -> MaterialTheme.colorScheme.surfaceContainer
+    val containerColor = if (isCritical) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
     }
     val contentColor = if (isCritical) {
         MaterialTheme.colorScheme.onErrorContainer
@@ -241,6 +253,7 @@ internal fun NotificationCard(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val defaultAction = item.defaultAction
+    val shape = MaterialTheme.shapes.largeIncreased
     val clickModifier = if (defaultAction != null) {
         Modifier.clickable(
             role = Role.Button,
@@ -249,10 +262,12 @@ internal fun NotificationCard(
         )
     } else {
         Modifier
+            .shellFocusHighlight(shape = shape)
+            .focusable()
     }
 
     Surface(
-        shape = MaterialTheme.shapes.largeIncreased,
+        shape = shape,
         color = containerColor,
         contentColor = contentColor,
         shadowElevation = if (isPopup) 8.dp else 0.dp,
@@ -260,6 +275,22 @@ internal fun NotificationCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("notification-card-${item.id}")
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (event.key) {
+                    Key.Delete, Key.Backspace -> {
+                        onDismiss()
+                        true
+                    }
+                    Key.Enter, Key.NumPadEnter, Key.Spacebar -> if (defaultAction != null) {
+                        onInvokeAction(defaultAction.key)
+                        true
+                    } else {
+                        false
+                    }
+                    else -> false
+                }
+            }
             .then(clickModifier),
     ) {
         Column(

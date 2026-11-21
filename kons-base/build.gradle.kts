@@ -24,6 +24,8 @@ kotlin {
 }
 
 dependencies {
+    api(project(":ime"))
+
     api(project(":kons-api"))
     api(libs.compose.runtime)
     api(libs.compose.foundation)

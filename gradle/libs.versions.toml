@@ -12,6 +12,7 @@ materialkolor = "6.0.0"
 navigation3 = "1.2.0"
 dbus-java = "5.2.2"
 commandline-ktx = "2.0.0"
+ktor = "3.6.1"
 
 [libraries]
 compose-runtime = { module = "androidx.compose.runtime:runtime", version.ref = "compose" }
@@ -33,6 +34,9 @@ navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", ver
 dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbus-java" }
 dbus-java-transport-junixsocket = { module = "com.github.hypfvieh:dbus-java-transport-junixsocket", version.ref = "dbus-java" }
 commandline-ktx = { module = "io.github.joelromanpr:commandline-ktx", version.ref = "commandline-ktx" }
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
+ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

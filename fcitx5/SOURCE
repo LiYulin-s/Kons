@@ -1,0 +1,69 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Kons private input-method runtime: corresponding source and build inputs
+
+The binary Kons distribution includes share/kons/source/kons-fcitx5-sources.tar.gz.
+It contains the Kons source tree (including the modified Android source slice,
+protocol, native build scripts and patches), complete fixed Fcitx/LibIME/Chinese
+addon sources, the fixed KenLM submodule, and the six original checksum-verified
+data source archives. Git internals, native build products, local toolchains and
+user configuration are not included. Third-party copyright/license notices are
+retained in those sources and in share/licenses. A binary must not be published
+without its matching source archive.
+
+Build the native runtime and corresponding-source archive from a Kons checkout:
+  export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
+  ./gradlew :fcitx5:stageFcitxRuntime :fcitx5:sourceDist :kons-shell:installDist
+
+The source task writes fcitx5/build/distributions/kons-fcitx5-sources.tar.gz.
+Extract that archive and run the same commands at its Kons/ root to rebuild.
+Its fcitx5/build/sources contains the verified base-commit marker and applied
+patches; the superbuild accepts the exact patch already applied. Its
+fcitx5/build/downloads contains the original data archives. Alternatively, place
+Git checkouts at those exact source pins and archives with those exact hashes
+in these directories before configuring. A wrong pin, damaged cache, missing
+resource or failed patch is an error, not permission to substitute a system IM.
+Every dependency build checks both its base commit and each required patch:
+clean source receives the patch, the exact already-applied patch is accepted,
+and a conflicting tree fails without being overwritten. This check does not
+depend on an ExternalProject patch stamp and does not redownload or rehash
+large data archives during an incremental build.
+
+The authoritative repository commits, data URLs, SHA-256 sums, addon allowlist
+and data license evidence are in sources.lock.json. All native downloads and
+build/install outputs stay below fcitx5/build. No system or Maven-local install
+is performed. The runtime is fcitx5/build/runtime/{bin,lib,share}; installDist
+places it unchanged at libexec/kons-fcitx5 beside the application's lib folder.
+Use -Dkons.fcitx.home=<absolute runtime directory> for a development launch;
+normal Gradle run/test tasks supply it. Installed launches resolve that private
+prefix relative to the application JAR, not via PATH or a system Fcitx daemon.
+
+Build prerequisites (in addition to the compositor's documented dependencies):
+CMake >= 3.24, Ninja, Git, a C++20 compiler with std::format, pkg-config, ECM,
+gettext/msgfmt, libuv, libuuid, Boost iostreams, zstd, OpenCC including its data
+prefix, and nlohmann_json. Runtime system-library dependencies remain system
+packages: the C/C++ runtimes, libuv, libuuid, Boost iostreams, zstd and OpenCC
+(including that OpenCC package's own dependencies, e.g. marisa). These are not
+silently vendored as unversioned host ELF files. Fcitx, LibIME and their allowed
+addons always come from the private, fixed source build.
+
+OpenCC data is copied from the same pkg-config prefix as the library used to
+link Chinese addons, with its actual version recorded in system-dependencies.json.
+Only non-plugin JSON profiles and their complete referenced dictionary resources
+are installed: external OpenCC plugins and their separately licensed data are
+not part of this helper. OpenCC source: https://github.com/BYVoid/OpenCC . For
+example, the build host's 1.4.1 release is tag ver.1.4.1, commit
+81223ed87ae53283ef518e2deac34b7971f8a39e; its Apache-2.0 text and AUTHORS are
+retained in licenses/OpenCC-*. The actual dependency version, not this example,
+is authoritative for a given binary.
+Missing/rejected profiles and OpenCC converter initialization failures report
+invalid-config. Both conversion directions and the selected backend are validated
+before cfg persistence; a rejected Apply leaves the prior active configuration.
+
+The English dictionary archive contains only en_dict.txt and no license file.
+The retained, resource-specific Debian copyright declaration identifies
+src/modules/spell/en_dict* as Copyright 2012 CSSlayer, LGPL-2.0-or-later.
+Its complete attribution document and LGPL-2.0 text are in licenses/; it is not
+assigned the repository root's LGPL-2.1 license by inference. LibIME's explicit
+REUSE.toml resource declarations and the Chinese addon's original license and
+packaging declarations are also retained. Any original notices unpacked from
+data archives are copied during staging.

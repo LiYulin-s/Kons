@@ -11,6 +11,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import java.nio.file.Path
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import uk.yurin.kons.apps.AppIconLoader
 import uk.yurin.kons.apps.DesktopApp
 import uk.yurin.kons.capture.ScreenCaptureHost
@@ -22,15 +25,28 @@ import uk.yurin.kons.notification.NotificationHost
 import uk.yurin.kons.notification.NotificationsAdapter
 import uk.yurin.kons.preferences.PreferenceStore
 import uk.yurin.kons.scope.Applications
+import uk.yurin.kons.scope.AudioControls
+import uk.yurin.kons.scope.AudioState
+import uk.yurin.kons.scope.BluetoothControls
+import uk.yurin.kons.scope.BluetoothState
+import uk.yurin.kons.scope.InputMethods
 import uk.yurin.kons.scope.LocalShellScope
+import uk.yurin.kons.scope.MediaControls
+import uk.yurin.kons.scope.MediaSessionState
+import uk.yurin.kons.scope.NetworkControls
+import uk.yurin.kons.scope.NetworkState
 import uk.yurin.kons.scope.Notifications
+import uk.yurin.kons.scope.PowerControls
+import uk.yurin.kons.scope.PowerState
 import uk.yurin.kons.scope.ScreenCapture
 import uk.yurin.kons.scope.ShellChrome
 import uk.yurin.kons.scope.ShellScope
 import uk.yurin.kons.scope.Shortcuts
+import uk.yurin.kons.scope.SystemControls
 import uk.yurin.kons.shell.runtime.capabilities.WindowManagementImpl
 import uk.yurin.kons.window.WindowSlot
 import uk.yurin.kons.shell.keybind.coreShellKeybinds
+import uk.yurin.kons.shell.inputmethod.InputMethodPreferenceState
 import uk.yurin.kons.shell.workspace.WindowManagerState
 
 /** Tests retain ownership of [coroutineScope] and cancel it when their scene or session closes. */
@@ -59,6 +75,9 @@ internal class TestShellScope(
     override val shortcuts: Shortcuts = object : Shortcuts {
         override fun hint(actionId: String): String? = null
     },
+    override val inputMethod: InputMethods = TestInputMethodControls(),
+    override val media: MediaControls = TestMediaControls(),
+    override val system: SystemControls = TestSystemControls(),
 ) : ShellScope {
     override val wm = WindowManagementImpl(wm, windowsProvider, onClosePanels)
     override val applications = TestApplications(
@@ -127,9 +146,13 @@ internal fun testShellScene(
     width: Int,
     height: Int,
     scope: ShellScope,
+    inputMethod: TestInputMethodPlatform = TestInputMethodPlatform(),
+    inputMethodPreferences: InputMethodPreferenceState? = null,
     content: @Composable () -> Unit,
 ): ImageComposeScene = ImageComposeScene(width, height) {
-    CompositionLocalProvider(LocalShellScope provides scope, content = content)
+    CompositionLocalProvider(LocalShellScope provides scope) {
+        TestInputMethodEnvironment(width, height, inputMethod, scope.coroutineScope, inputMethodPreferences, content)
+    }
 }
 
 internal fun <C> testPreferences(current: () -> C, onSet: (C) -> Unit): ComponentPreferences<C> =
@@ -137,3 +160,215 @@ internal fun <C> testPreferences(current: () -> C, onSet: (C) -> Unit): Componen
         override val value: C get() = current()
         override fun update(transform: (C) -> C) = onSet(transform(value))
     }
+
+internal open class TestMediaControls(
+    initialState: MediaSessionState = MediaSessionState(),
+) : MediaControls {
+    val mutableState = MutableStateFlow(initialState)
+    override val state: StateFlow<MediaSessionState> = mutableState.asStateFlow()
+
+    val actions = mutableListOf<String>()
+
+    override fun selectPlayer(busName: String) {
+        actions += "select:$busName"
+        mutableState.value = mutableState.value.copy(activeBusName = busName)
+    }
+
+    override suspend fun playPause(): String? {
+        actions += "playPause"
+        return null
+    }
+
+    override suspend fun next(): String? {
+        actions += "next"
+        return null
+    }
+
+    override suspend fun previous(): String? {
+        actions += "previous"
+        return null
+    }
+
+    override suspend fun stop(): String? {
+        actions += "stop"
+        return null
+    }
+
+    override suspend fun seekTo(positionMicros: Long): String? {
+        actions += "seekTo:$positionMicros"
+        return null
+    }
+
+    override suspend fun seekBy(deltaMicros: Long): String? {
+        actions += "seekBy:$deltaMicros"
+        return null
+    }
+
+    override suspend fun raise(): String? {
+        actions += "raise"
+        return null
+    }
+}
+
+internal open class TestNetworkControls(
+    initialState: NetworkState = NetworkState(),
+) : NetworkControls {
+    val mutableState = MutableStateFlow(initialState)
+    override val state: StateFlow<NetworkState> = mutableState.asStateFlow()
+    val actions = mutableListOf<String>()
+
+    override suspend fun setWifiEnabled(enabled: Boolean): String? {
+        actions += "setWifiEnabled:$enabled"
+        mutableState.value = mutableState.value.copy(wifiEnabled = enabled)
+        return null
+    }
+
+    override suspend fun requestScan(): String? {
+        actions += "requestScan"
+        return null
+    }
+
+    override suspend fun connect(ssid: String, password: String?): String? {
+        actions += "connect:$ssid:${password != null}"
+        return null
+    }
+
+    override suspend fun disconnect(): String? {
+        actions += "disconnect"
+        return null
+    }
+}
+
+internal open class TestBluetoothControls(
+    initialState: BluetoothState = BluetoothState(),
+) : BluetoothControls {
+    val mutableState = MutableStateFlow(initialState)
+    override val state: StateFlow<BluetoothState> = mutableState.asStateFlow()
+    val actions = mutableListOf<String>()
+
+    override suspend fun setPowered(enabled: Boolean): String? {
+        actions += "setPowered:$enabled"
+        mutableState.value = mutableState.value.copy(powered = enabled)
+        return null
+    }
+
+    override suspend fun setDiscovering(enabled: Boolean): String? {
+        actions += "setDiscovering:$enabled"
+        mutableState.value = mutableState.value.copy(discovering = enabled)
+        return null
+    }
+
+    override suspend fun connect(address: String): String? {
+        actions += "connect:$address"
+        return null
+    }
+
+    override suspend fun disconnect(address: String): String? {
+        actions += "disconnect:$address"
+        return null
+    }
+
+    override suspend fun pair(address: String): String? {
+        actions += "pair:$address"
+        return null
+    }
+
+    override suspend fun remove(address: String): String? {
+        actions += "remove:$address"
+        return null
+    }
+}
+
+internal open class TestAudioControls(
+    initialState: AudioState = AudioState(),
+) : AudioControls {
+    val mutableState = MutableStateFlow(initialState)
+    override val state: StateFlow<AudioState> = mutableState.asStateFlow()
+    val actions = mutableListOf<String>()
+
+    override suspend fun setOutputVolume(volume: Float): String? {
+        actions += "setOutputVolume:$volume"
+        mutableState.value = mutableState.value.copy(outputVolume = volume)
+        return null
+    }
+
+    override suspend fun adjustOutputVolume(delta: Float): String? {
+        actions += "adjustOutputVolume:$delta"
+        mutableState.value = mutableState.value.copy(
+            outputVolume = (mutableState.value.outputVolume + delta).coerceIn(0f, 1.5f),
+        )
+        return null
+    }
+
+    override suspend fun setOutputMuted(muted: Boolean): String? {
+        actions += "setOutputMuted:$muted"
+        mutableState.value = mutableState.value.copy(outputMuted = muted)
+        return null
+    }
+
+    override suspend fun toggleOutputMute(): String? {
+        actions += "toggleOutputMute"
+        mutableState.value = mutableState.value.copy(outputMuted = !mutableState.value.outputMuted)
+        return null
+    }
+
+    override suspend fun setDefaultSink(id: Int): String? {
+        actions += "setDefaultSink:$id"
+        mutableState.value = mutableState.value.copy(defaultSinkId = id)
+        return null
+    }
+
+    override suspend fun setInputVolume(volume: Float): String? {
+        actions += "setInputVolume:$volume"
+        mutableState.value = mutableState.value.copy(inputVolume = volume)
+        return null
+    }
+
+    override suspend fun setInputMuted(muted: Boolean): String? {
+        actions += "setInputMuted:$muted"
+        mutableState.value = mutableState.value.copy(inputMuted = muted)
+        return null
+    }
+
+    override suspend fun setDefaultSource(id: Int): String? {
+        actions += "setDefaultSource:$id"
+        mutableState.value = mutableState.value.copy(defaultSourceId = id)
+        return null
+    }
+}
+
+internal open class TestPowerControls(
+    initialState: PowerState = PowerState(),
+) : PowerControls {
+    val mutableState = MutableStateFlow(initialState)
+    override val state: StateFlow<PowerState> = mutableState.asStateFlow()
+    val actions = mutableListOf<String>()
+
+    override suspend fun setPowerProfile(profile: String): String? {
+        actions += "setPowerProfile:$profile"
+        mutableState.value = mutableState.value.copy(activeProfile = profile)
+        return null
+    }
+
+    override suspend fun suspendSystem(): String? {
+        actions += "suspend"
+        return null
+    }
+
+    override suspend fun reboot(): String? {
+        actions += "reboot"
+        return null
+    }
+
+    override suspend fun powerOff(): String? {
+        actions += "powerOff"
+        return null
+    }
+}
+
+internal class TestSystemControls(
+    override val network: TestNetworkControls = TestNetworkControls(),
+    override val bluetooth: TestBluetoothControls = TestBluetoothControls(),
+    override val audio: TestAudioControls = TestAudioControls(),
+    override val power: TestPowerControls = TestPowerControls(),
+) : SystemControls

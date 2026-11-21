@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -56,16 +57,20 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +84,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -207,6 +213,11 @@ internal fun AppBrowser(
     var selectedAppId by remember { mutableStateOf<String?>(null) }
     var openMenuKey by remember { mutableStateOf<String?>(null) }
     var enterDownInSearch by remember { mutableStateOf(false) }
+    var gridColumns by remember { mutableIntStateOf(1) }
+    var searchFocused by remember { mutableStateOf(false) }
+    var focusedMenuKey by remember { mutableStateOf<String?>(null) }
+    var pendingFocusAppId by remember { mutableStateOf<String?>(null) }
+    val resultFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -302,13 +313,51 @@ internal fun AppBrowser(
         }
     }
 
-    fun moveSelection(delta: Int): Boolean {
+    LaunchedEffect(pendingFocusAppId) {
+        val id = pendingFocusAppId ?: return@LaunchedEffect
+        withFrameNanos { }
+        resultFocusRequesters[id]?.let { runCatching { it.requestFocus() } }
+        pendingFocusAppId = null
+    }
+
+    fun applySelectionTarget(targetIndex: Int, requestFocus: Boolean): Boolean {
+        if (targetIndex !in results.indices) return false
+        val targetApp = results[targetIndex]
+        selectedAppId = targetApp.id
+        scrollResultIntoView(targetIndex)
+        if (requestFocus) {
+            val immediate = resultFocusRequesters[targetApp.id]
+            if (immediate != null) {
+                runCatching { immediate.requestFocus() }
+            } else {
+                pendingFocusAppId = targetApp.id
+            }
+        }
+        return true
+    }
+
+    fun moveSelection(delta: Int, requestFocus: Boolean = false): Boolean {
         if (results.isEmpty()) return false
         val base = if (selectedIndex < 0) 0 else selectedIndex
         val target = (base + delta).coerceIn(0, results.lastIndex)
-        selectedAppId = results[target].id
-        scrollResultIntoView(target)
-        return true
+        return applySelectionTarget(target, requestFocus)
+    }
+
+    fun moveGridVertical(rowDelta: Int, requestFocus: Boolean): Boolean {
+        if (results.isEmpty()) return false
+        val cols = gridColumns.coerceAtLeast(1)
+        if (cols == 1 || (results.size <= cols && searchFocused)) {
+            return moveSelection(rowDelta, requestFocus)
+        }
+        val base = if (selectedIndex < 0) 0 else selectedIndex
+        val currentRow = base / cols
+        val lastRow = results.lastIndex / cols
+        val targetIndex = when {
+            rowDelta > 0 && currentRow < lastRow -> minOf(base + cols, results.lastIndex)
+            rowDelta < 0 && currentRow > 0 -> (base - cols).coerceAtLeast(0)
+            else -> return true
+        }
+        return applySelectionTarget(targetIndex, requestFocus)
     }
 
     fun selectCurrent(): Boolean {
@@ -324,18 +373,38 @@ internal fun AppBrowser(
     }
 
     Column(
-        modifier = modifier.fillMaxSize().onPreviewKeyEvent { event ->
-            if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
-                if (openMenuKey != null) {
-                    openMenuKey = null
-                } else {
-                    onDismiss()
+        modifier = modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when {
+                    event.key == Key.Escape -> {
+                        if (openMenuKey != null) {
+                            openMenuKey = null
+                        } else {
+                            onDismiss()
+                        }
+                        true
+                    }
+                    event.key == Key.Tab && event.isCtrlPressed && availableCategories.size > 1 -> {
+                        val idx = availableCategories.indexOf(effectiveCategory).coerceAtLeast(0)
+                        val step = if (event.isShiftPressed) -1 else 1
+                        selectedCategory = availableCategories[(idx + step).mod(availableCategories.size)]
+                        true
+                    }
+                    hasAnyAction && openMenuKey == null &&
+                        ((event.key == Key.F10 && event.isShiftPressed) || event.key == Key.Menu) -> {
+                        val targetMenu = focusedMenuKey ?: effectiveSelectedId?.let { "grid:$it" }
+                        if (targetMenu != null) {
+                            openMenuKey = targetMenu
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
                 }
-                true
-            } else {
-                false
-            }
-        },
+            },
     ) {
         // Material 3 docked SearchBar pill header
         Surface(
@@ -397,6 +466,10 @@ internal fun AppBrowser(
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(searchFocusRequester)
+                        .onFocusChanged { focusState ->
+                            searchFocused = focusState.hasFocus
+                            if (focusState.hasFocus) focusedMenuKey = null
+                        }
                         .semantics { contentDescription = "Search apps" }
                         .onPreviewKeyEvent { event ->
                             when (event.key) {
@@ -414,13 +487,23 @@ internal fun AppBrowser(
                                     }
                                 }
                                 Key.DirectionDown -> {
-                                    if (event.type == KeyEventType.KeyDown) moveSelection(1) else false
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        if (state.kind == LauncherKind.Grid) moveGridVertical(1, requestFocus = false)
+                                        else moveSelection(1, requestFocus = false)
+                                    } else {
+                                        false
+                                    }
                                 }
                                 Key.DirectionUp -> {
-                                    if (event.type == KeyEventType.KeyDown) moveSelection(-1) else false
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        if (state.kind == LauncherKind.Grid) moveGridVertical(-1, requestFocus = false)
+                                        else moveSelection(-1, requestFocus = false)
+                                    } else {
+                                        false
+                                    }
                                 }
                                 Key.Tab -> {
-                                    if (event.type == KeyEventType.KeyDown) {
+                                    if (!event.isCtrlPressed && event.type == KeyEventType.KeyDown) {
                                         focusManager.moveFocus(
                                             if (event.isShiftPressed) FocusDirection.Previous else FocusDirection.Next,
                                         )
@@ -501,6 +584,7 @@ internal fun AppBrowser(
                                     onMovePinned = onMovePinned,
                                     menuOpen = openMenuKey == menuKey,
                                     onMenuOpenChange = { open -> openMenuKey = if (open) menuKey else null },
+                                    onFocused = { focusedMenuKey = menuKey },
                                     onClick = { onSelect(app) },
                                 )
                             }
@@ -563,14 +647,19 @@ internal fun AppBrowser(
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (event.key) {
-                                    Key.DirectionDown -> moveSelection(1)
-                                    Key.DirectionUp -> moveSelection(-1)
+                                    Key.DirectionDown -> moveSelection(1, requestFocus = !searchFocused)
+                                    Key.DirectionUp -> moveSelection(-1, requestFocus = !searchFocused)
                                     else -> false
                                 }
                             },
                     ) {
                         lazyItemsIndexed(results, key = { _, app -> app.id }) { _, app ->
                             val menuKey = "grid:${app.id}"
+                            val itemRequester = remember(app.id) { FocusRequester() }
+                            SideEffect { resultFocusRequesters[app.id] = itemRequester }
+                            DisposableEffect(app.id) {
+                                onDispose { resultFocusRequesters.remove(app.id) }
+                            }
                             Box(Modifier.animateItem()) {
                                 AppListRow(
                                     app = app,
@@ -582,47 +671,74 @@ internal fun AppBrowser(
                                     onMovePinned = onMovePinned,
                                     menuOpen = openMenuKey == menuKey,
                                     onMenuOpenChange = { open -> openMenuKey = if (open) menuKey else null },
-                                    onFocused = { selectedAppId = app.id },
+                                    focusRequester = itemRequester,
+                                    onFocused = {
+                                        selectedAppId = app.id
+                                        focusedMenuKey = menuKey
+                                    },
                                     onClick = { onSelect(app) },
                                 )
                             }
                         }
                     }
-                    else -> LazyVerticalGrid(
-                        columns = GridCells.Adaptive(state.gridMinCellWidthDp.dp),
-                        state = gridState,
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                when (event.key) {
-                                    Key.DirectionDown -> moveSelection(1)
-                                    Key.DirectionUp -> moveSelection(-1)
-                                    else -> false
+                    else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val colsFromWidth = ((maxWidth.value + 4f) / (state.gridMinCellWidthDp + 4f))
+                            .toInt()
+                            .coerceAtLeast(1)
+                        val visible = gridState.layoutInfo.visibleItemsInfo
+                        val firstRowY = visible.firstOrNull()?.offset?.y
+                        val colsFromLayout = if (firstRowY != null) visible.count { it.offset.y == firstRowY } else 0
+                        val liveCols = if (results.size >= colsFromWidth && colsFromLayout > 0) colsFromLayout else colsFromWidth
+                        SideEffect {
+                            if (gridColumns != liveCols) gridColumns = liveCols
+                        }
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(state.gridMinCellWidthDp.dp),
+                            state = gridState,
+                            contentPadding = PaddingValues(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (event.key) {
+                                        Key.DirectionDown -> moveGridVertical(1, requestFocus = !searchFocused)
+                                        Key.DirectionUp -> moveGridVertical(-1, requestFocus = !searchFocused)
+                                        Key.DirectionLeft -> if (!searchFocused) moveSelection(-1, requestFocus = true) else false
+                                        Key.DirectionRight -> if (!searchFocused) moveSelection(1, requestFocus = true) else false
+                                        else -> false
+                                    }
+                                },
+                        ) {
+                            itemsIndexed(results, key = { _, app -> app.id }) { _, app ->
+                                val menuKey = "grid:${app.id}"
+                                val itemRequester = remember(app.id) { FocusRequester() }
+                                SideEffect { resultFocusRequesters[app.id] = itemRequester }
+                                DisposableEffect(app.id) {
+                                    onDispose { resultFocusRequesters.remove(app.id) }
                                 }
-                            },
-                    ) {
-                        itemsIndexed(results, key = { _, app -> app.id }) { _, app ->
-                            val menuKey = "grid:${app.id}"
-                            Box(Modifier.animateItem()) {
-                                AppButton(
-                                    app = app,
-                                    loader = iconLoader,
-                                    iconSize = AppGridIconSize,
-                                    showLabel = true,
-                                    selected = app.id == effectiveSelectedId,
-                                    pinned = app.id in pinnedIdSet,
-                                    onPinned = onPinned,
-                                    onUnpinned = onUnpinned,
-                                    onMovePinned = onMovePinned,
-                                    menuOpen = openMenuKey == menuKey,
-                                    onMenuOpenChange = { open -> openMenuKey = if (open) menuKey else null },
-                                    onFocused = { selectedAppId = app.id },
-                                    onClick = { onSelect(app) },
-                                )
+                                Box(Modifier.animateItem()) {
+                                    AppButton(
+                                        app = app,
+                                        loader = iconLoader,
+                                        iconSize = AppGridIconSize,
+                                        showLabel = true,
+                                        selected = app.id == effectiveSelectedId,
+                                        pinned = app.id in pinnedIdSet,
+                                        onPinned = onPinned,
+                                        onUnpinned = onUnpinned,
+                                        onMovePinned = onMovePinned,
+                                        menuOpen = openMenuKey == menuKey,
+                                        onMenuOpenChange = { open -> openMenuKey = if (open) menuKey else null },
+                                        focusRequester = itemRequester,
+                                        onFocused = {
+                                            selectedAppId = app.id
+                                            focusedMenuKey = menuKey
+                                        },
+                                        onClick = { onSelect(app) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -651,6 +767,7 @@ internal fun AppButton(
     onMovePinned: ((DesktopApp, Int) -> Unit)? = null,
     menuOpen: Boolean = false,
     onMenuOpenChange: (Boolean) -> Unit = {},
+    focusRequester: FocusRequester = remember { FocusRequester() },
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
@@ -708,6 +825,7 @@ internal fun AppButton(
                         scaleY = hoverScale
                     }
                     .then(secondaryClickModifier)
+                    .focusRequester(focusRequester)
                     .onFocusChanged { state ->
                         if (state.isFocused) onFocused()
                     }
@@ -831,6 +949,7 @@ internal fun AppListRow(
     onMovePinned: ((DesktopApp, Int) -> Unit)? = null,
     menuOpen: Boolean = false,
     onMenuOpenChange: (Boolean) -> Unit = {},
+    focusRequester: FocusRequester = remember { FocusRequester() },
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
@@ -894,6 +1013,7 @@ internal fun AppListRow(
                 .background(bgColor, RoundedCornerShape(20.dp))
                 .hoverable(hoverInteraction)
                 .then(secondaryClickModifier)
+                .focusRequester(focusRequester)
                 .onFocusChanged { state -> if (state.isFocused) onFocused() }
                 .then(clickModifier)
                 .padding(horizontal = 14.dp, vertical = 10.dp),

@@ -9,6 +9,8 @@
         <option name="modules">
           <set>
             <option value="$PROJECT_DIR$" />
+            <option value="$PROJECT_DIR$/fcitx5" />
+            <option value="$PROJECT_DIR$/ime" />
             <option value="$PROJECT_DIR$/kons-api" />
             <option value="$PROJECT_DIR$/kons-base" />
             <option value="$PROJECT_DIR$/kons-lib" />

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -75,6 +76,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -115,7 +119,6 @@ import uk.yurin.kons.resources.ic_chevron_left
 import uk.yurin.kons.resources.ic_chevron_right
 import uk.yurin.kons.resources.ic_close
 import uk.yurin.kons.resources.ic_expand_more
-import uk.yurin.kons.resources.ic_keyboard
 import uk.yurin.kons.resources.ic_notifications
 import uk.yurin.kons.resources.ic_notifications_off
 import uk.yurin.kons.resources.ic_power_settings_new
@@ -126,10 +129,16 @@ import uk.yurin.kons.resources.ic_swap_horiz
 import uk.yurin.kons.window.WindowSlot
 import uk.yurin.kons.shell.interaction.ShellDragState
 import uk.yurin.kons.shell.interaction.shellInputGate
+import uk.yurin.kons.shell.inputmethod.InputMethodOwner
+import uk.yurin.kons.shell.inputmethod.imePresentation
+import uk.yurin.kons.inputmethod.ui.imeHitRegion
+import uk.yurin.kons.inputmethod.ui.imeNoFocus
+import uk.yurin.kons.shell.inputmethod.LocalShellInputMethod
 import uk.yurin.kons.shell.layout.LayoutKind
 import uk.yurin.kons.shell.layout.icon
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
+import uk.yurin.kons.shell.ui.shellFocusTrap
 import uk.yurin.kons.shell.workspace.MaxWorkspaces
 import uk.yurin.kons.shell.workspace.WindowManagerState
 import uk.yurin.kons.shell.workspace.Workspace
@@ -176,7 +185,6 @@ internal fun TopBar(
     onSelectApplet: (AppletSpec<*>?) -> Unit = {},
     notifications: NotificationHost? = null,
     onOpenNotifications: () -> Unit = {},
-    onOpenShortcuts: (() -> Unit)? = null,
     keybinds: KeybindHost? = null,
     onExit: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -320,19 +328,19 @@ internal fun TopBar(
 
         var rightClusterWidthPx by remember { mutableIntStateOf(0) }
         val rightClusterWidthDp = with(density) { rightClusterWidthPx.toDp() }
-        // The right cluster (expand button plus optional applet chips) is a real Row
+        // The right cluster (notification button plus optional applet chips) is a real Row
         // aligned at TopEnd; the workspace strip stops before it. Until that Row is
         // measured, reserve a conservative width so the strip can never cover it and
         // swallow its first click.
         val rightReservedCompact = 4.dp + when {
             rightClusterWidthPx > 0 -> rightClusterWidthDp
-            topbarApplets.isNotEmpty() -> 40.dp + minOf(outputWidth / 2f, 140.dp * topbarApplets.size)
-            else -> 40.dp
+            topbarApplets.isNotEmpty() -> 68.dp + minOf(outputWidth / 2f, 140.dp * topbarApplets.size)
+            else -> 68.dp
         }
-        val stripWidthCompact = (outputWidth - 52.dp - rightReservedCompact).coerceAtLeast(32.dp)
+        val stripWidthCompact = (outputWidth - 82.dp - rightReservedCompact).coerceAtLeast(32.dp)
         val stripWidthExpanded = innerWidth.coerceAtLeast(32.dp)
 
-        val stripX = lerp(52.dp, 16.dp, p)
+        val stripX = lerp(82.dp, 16.dp, p)
         val stripY = lerp(8.dp, 68.dp, p)
         val stripWidth = lerp(stripWidthCompact, stripWidthExpanded, p).coerceAtLeast(0.dp)
         val stripHeight = lerp(28.dp, cardHeight, p).coerceAtLeast(0.dp)
@@ -528,13 +536,34 @@ internal fun TopBar(
                         Modifier
                     },
                 )
+                .shellFocusTrap(enabled = expanded)
                 .onKeyEvent { event ->
                     if (!expanded || event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                    if (event.key == Key.Escape) {
-                        onExpandedChange(false)
-                        true
-                    } else {
-                        false
+                    val unmodified = !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+                    when {
+                        event.key == Key.Escape -> {
+                            onExpandedChange(false)
+                            true
+                        }
+                        unmodified && event.key == Key.N -> {
+                            if (wm.workspaces.size < MaxWorkspaces && wm.addWorkspace()) {
+                                wm.workspaces.lastOrNull()?.let { ws ->
+                                    keyboardTargetWorkspaceId = ws.id
+                                    wm.activate(ws.id)
+                                    focusSerial++
+                                }
+                            }
+                            true
+                        }
+                        unmodified -> {
+                            val index = event.key.workspaceIndex() ?: return@onKeyEvent false
+                            val workspace = wm.workspaces.getOrNull(index) ?: return@onKeyEvent true
+                            keyboardTargetWorkspaceId = workspace.id
+                            wm.activate(workspace.id)
+                            indicatorRequesters[workspace.id]?.let { runCatching { it.requestFocus() } }
+                            true
+                        }
+                        else -> false
                     }
                 },
         ) {
@@ -588,12 +617,10 @@ internal fun TopBar(
                         }
                     }
 
-                    Row(
+                    Box(
                         Modifier
-                            .align(Alignment.TopEnd)
-                            .height(TopBarHeight)
-                            .zIndex(1f)
-                            .onSizeChanged { rightClusterWidthPx = it.width }
+                            .offset(x = 50.dp, y = 8.dp)
+                            .size(28.dp)
                             .graphicsLayer { alpha = compactAlpha }
                             .then(
                                 if (!isCompactEndpoint) {
@@ -604,8 +631,7 @@ internal fun TopBar(
                                     Modifier
                                 },
                             ),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        contentAlignment = Alignment.Center,
                     ) {
                         if (isCompactEndpoint) {
                             TooltipIconButton(
@@ -625,42 +651,56 @@ internal fun TopBar(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        topbarApplets.forEach { kind ->
-                            key(kind) {
-                                CompactAppletSlot(
-                                    applets = applets,
-                                    spec = kind,
-                                    isNarrow = isNarrow,
-                                    isCompactEndpoint = isCompactEndpoint,
-                                    popoverOpen = isCompactEndpoint && selectedApplet == kind,
-                                    onToggle = {
-                                        if (isCompactEndpoint) {
-                                            onSelectApplet(if (selectedApplet == kind) null else kind)
-                                        }
-                                    },
-                                    onPositioned = { rect -> chipAnchorBounds[kind] = rect },
-                                )
-                            }
-                        }
-                        if (onOpenShortcuts != null) {
-                            if (isCompactEndpoint) {
-                                TooltipIconButton(
-                                    icon = Res.drawable.ic_keyboard,
-                                    label = "Keyboard shortcuts",
-                                    onClick = {
-                                        onSelectApplet(null)
-                                        onOpenShortcuts()
-                                    },
-                                    modifier = Modifier.size(28.dp).testTag("topbar-shortcuts-button"),
-                                    iconSize = 18.dp,
-                                )
-                            } else {
-                                ShellIcon(
-                                    Res.drawable.ic_keyboard,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                    }
+
+                    Row(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .height(TopBarHeight)
+                            .zIndex(1f)
+                            .onSizeChanged { rightClusterWidthPx = it.width }
+                            .graphicsLayer { alpha = compactAlpha }
+                            .then(
+                                if (!isCompactEndpoint) {
+                                    Modifier
+                                        .focusProperties { canFocus = false }
+                                        .clearAndSetSemantics {}
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val chipStripScroll = rememberScrollState()
+                        val rightExtras = 76.dp
+                        val maxChipStripWidth = minOf(
+                            (outputWidth - 190.dp - rightExtras).coerceAtLeast(72.dp),
+                            (outputWidth - 440.dp - rightExtras).coerceAtLeast(outputWidth * 0.40f),
+                        ).coerceAtLeast(0.dp)
+                        Row(
+                            Modifier
+                                .widthIn(max = maxChipStripWidth)
+                                .horizontalScroll(chipStripScroll, enabled = isCompactEndpoint),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            topbarApplets.forEach { kind ->
+                                key(kind) {
+                                    CompactAppletSlot(
+                                        applets = applets,
+                                        spec = kind,
+                                        isNarrow = isNarrow,
+                                        isCompactEndpoint = isCompactEndpoint,
+                                        popoverOpen = isCompactEndpoint && selectedApplet == kind,
+                                        onToggle = {
+                                            if (isCompactEndpoint) {
+                                                onSelectApplet(if (selectedApplet == kind) null else kind)
+                                            }
+                                        },
+                                        onPositioned = { rect -> chipAnchorBounds[kind] = rect },
+                                    )
+                                }
                             }
                         }
                         NotificationTopBarChip(
@@ -711,14 +751,7 @@ internal fun TopBar(
                                     }
                                     true
                                 }
-                                else -> {
-                                    val index = event.key.workspaceIndex() ?: return@onKeyEvent false
-                                    val workspace = wm.workspaces.getOrNull(index) ?: return@onKeyEvent true
-                                    keyboardTargetWorkspaceId = workspace.id
-                                    wm.activate(workspace.id)
-                                    indicatorRequesters[workspace.id]?.let { runCatching { it.requestFocus() } }
-                                    true
-                                }
+                                else -> false
                             }
                         },
                     horizontalArrangement = Arrangement.spacedBy(indicatorSpacing),
@@ -908,12 +941,12 @@ internal fun TopBar(
         val openApplet = selectedApplet
         val anchor = openApplet?.let { chipAnchorBounds[it] }
         if (openApplet != null && isCompactEndpoint && anchor != null) {
-            val popupWidth = minOf(280.dp, (outputWidth - 16.dp).coerceAtLeast(0.dp))
+            val popupWidth = minOf(openApplet.popoverWidth, (outputWidth - 16.dp).coerceAtLeast(0.dp))
             val anchorBottomDp = with(density) { anchor.bottom.toDp() }
             val anchorRightDp = with(density) { anchor.right.toDp() }
             val popoverTop = maxOf(anchorBottomDp, TopBarHeight) + 4.dp
             val availableBelow = outputHeight - popoverTop - 8.dp
-            val popupHeight = minOf(280.dp, availableBelow)
+            val popupHeight = minOf(openApplet.popoverHeight, availableBelow)
             if (popupWidth > 0.dp && popupHeight > 0.dp) {
                 val left = (anchorRightDp - popupWidth)
                     .coerceIn(8.dp, (outputWidth - popupWidth - 8.dp).coerceAtLeast(8.dp))
@@ -952,23 +985,35 @@ private fun CompactAppletPopover(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val preservesEditorFocus = spec.preservesEditorFocus
+    val imeHost = LocalShellInputMethod.current
+    val imeRegion = remember { Any() }
     val focusRequester = remember { FocusRequester() }
     val enterProgress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         enterProgress.animateTo(1f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
     }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { focusRequester.requestFocus() }
+    if (!preservesEditorFocus) {
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { focusRequester.requestFocus() }
+        }
     }
     val p = enterProgress.value
+    val imeGuard = if (preservesEditorFocus) Modifier.imeHitRegion(imeHost, imeRegion).imeNoFocus() else Modifier
+    val sizeModifier = if (spec.wrapPopoverHeight) {
+        Modifier.width(width).heightIn(max = height)
+    } else {
+        Modifier.size(width = width, height = height)
+    }
     Surface(
         shape = MaterialTheme.shapes.largeIncreased,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 8.dp,
         modifier = modifier
-            .size(width = width, height = height)
+            .imePresentation(InputMethodOwner.Applet(spec))
+            .then(sizeModifier)
             .graphicsLayer {
                 alpha = p
                 val s = 0.94f + 0.06f * p
@@ -977,20 +1022,29 @@ private fun CompactAppletPopover(
                 transformOrigin = TransformOrigin(0.85f, 0f)
             }
             .testTag("applet-popover-surface")
-            .focusRequester(focusRequester)
-            .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                    onDismiss()
-                    true
+            .shellFocusTrap(enabled = !preservesEditorFocus)
+            .then(if (preservesEditorFocus) imeGuard else Modifier)
+            .then(
+                if (preservesEditorFocus) {
+                    Modifier
                 } else {
-                    false
-                }
-            }
-            .focusable(),
+                    Modifier
+                        .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                                onDismiss()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        .focusable()
+                },
+            ),
     ) {
         applets.RenderFull(
             spec = spec,
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (spec.wrapPopoverHeight) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
         )
     }
 }
@@ -1085,7 +1139,7 @@ private fun WorkspaceIndicator(
                 if (
                     expandedTarget && selfFocused &&
                     event.type == KeyEventType.KeyDown &&
-                    (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                    (event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar)
                 ) {
                     onActivateAndClose()
                     true
@@ -1226,10 +1280,17 @@ private fun CompactAppletSlot(
     onToggle: () -> Unit,
     onPositioned: (Rect) -> Unit,
 ) {
+    val imeHost = LocalShellInputMethod.current
+    val imeRegion = remember { Any() }
+    // Editor-preserving applets count as IM surface, so taps on the chip never
+    // take the active editor's keyboard focus or dismiss it as a background press.
+    val imeGuard = if (spec.preservesEditorFocus) Modifier.imeHitRegion(imeHost, imeRegion).imeNoFocus() else Modifier
     Box(
-        Modifier.onGloballyPositioned { coords ->
-            onPositioned(coords.boundsInRoot())
-        },
+        Modifier
+            .testTag("topbar-applet-${spec.id}")
+            .onGloballyPositioned { coords ->
+                onPositioned(coords.boundsInRoot())
+            },
     ) {
         AppletChip(
             applets = applets,
@@ -1238,6 +1299,7 @@ private fun CompactAppletSlot(
             enabled = isCompactEndpoint,
             popoverOpen = popoverOpen,
             onClick = onToggle,
+            modifier = if (isCompactEndpoint) imeGuard else Modifier,
         )
     }
 }
@@ -1250,6 +1312,7 @@ private fun AppletChip(
     enabled: Boolean,
     popoverOpen: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val containerColor by animateColorAsState(
         targetValue = if (popoverOpen) {
@@ -1275,7 +1338,7 @@ private fun AppletChip(
             shape = MaterialTheme.shapes.medium,
             color = containerColor,
             contentColor = contentColor,
-            modifier = Modifier
+            modifier = modifier
                 .height(32.dp)
                 .semantics {
                     role = Role.Button
@@ -1290,7 +1353,7 @@ private fun AppletChip(
             shape = MaterialTheme.shapes.medium,
             color = containerColor,
             contentColor = contentColor,
-            modifier = Modifier.height(32.dp),
+            modifier = modifier.height(32.dp),
         ) {
             AppletChipContent(applets = applets, spec = spec, isNarrow = isNarrow)
         }
@@ -1299,14 +1362,21 @@ private fun AppletChip(
 
 @Composable
 private fun AppletChipContent(applets: AppletHost, spec: AppletSpec<*>, isNarrow: Boolean) {
+    val chipLabel = if (!isNarrow) applets.RenderCompactLabel(spec) else ""
     Row(
-        Modifier.padding(horizontal = 10.dp),
+        Modifier.padding(horizontal = if (chipLabel.isEmpty()) 8.dp else 10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         applets.RenderCompact(spec = spec, modifier = Modifier.size(18.dp))
-        if (!isNarrow) {
-            Text(spec.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        if (chipLabel.isNotEmpty()) {
+            Text(
+                text = chipLabel,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp),
+            )
         }
     }
 }
@@ -1473,7 +1543,6 @@ private fun LayoutParameterControls(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier.width(240.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
             verticalAlignment = Alignment.CenterVertically,
         ) {

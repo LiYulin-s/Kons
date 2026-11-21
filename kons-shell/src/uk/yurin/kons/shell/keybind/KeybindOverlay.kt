@@ -30,11 +30,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,16 +54,20 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import uk.yurin.kons.keybind.KeybindHost
+import uk.yurin.kons.keybind.label
 import uk.yurin.kons.keybind.primaryHint
 import uk.yurin.kons.keybind.shortLabel
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_close
 import uk.yurin.kons.resources.ic_keyboard
+import uk.yurin.kons.resources.ic_search
 import uk.yurin.kons.resources.ic_settings
 import uk.yurin.kons.shell.ui.MenuShortcutBadge
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
+import uk.yurin.kons.shell.ui.keyboardScrollable
+import uk.yurin.kons.shell.ui.shellFocusTrap
 
 /**
  * Full keyboard shortcut cheat sheet modal listing all shell action groups and live bindings.
@@ -76,9 +85,13 @@ internal fun ShortcutCheatSheetModal(
     val focusRequester = remember { FocusRequester() }
     val scrimInteraction = remember { MutableInteractionSource() }
     val panelAlpha = if (reduceTransparency) 1f else 0.96f
+    var filterQuery by remember { mutableStateOf("") }
+    val listScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(open) {
         if (open) {
+            filterQuery = ""
             withFrameNanos { }
             runCatching { focusRequester.requestFocus() }
         }
@@ -119,15 +132,21 @@ internal fun ShortcutCheatSheetModal(
                         onClick = {},
                     )
                     .testTag("shortcut-cheat-sheet-modal")
+                    .shellFocusTrap(enabled = open)
                     .focusRequester(focusRequester)
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                            onClose()
+                            if (filterQuery.isNotEmpty()) {
+                                filterQuery = ""
+                            } else {
+                                onClose()
+                            }
                             true
                         } else {
                             false
                         }
                     }
+                    .keyboardScrollable(listScroll, scope, handleArrows = true)
                     .focusable(),
             ) {
                 Column(Modifier.fillMaxSize()) {
@@ -171,16 +190,46 @@ internal fun ShortcutCheatSheetModal(
                             onClick = onClose,
                         )
                     }
+                    OutlinedTextField(
+                        value = filterQuery,
+                        onValueChange = { filterQuery = it },
+                        placeholder = { Text("Filter shortcuts") },
+                        leadingIcon = { ShellIcon(Res.drawable.ic_search, null, Modifier.size(18.dp)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 10.dp)
+                            .testTag("shortcut-sheet-filter"),
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                     Column(
                         Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(listScroll)
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        val grouped = keybinds.entries.groupBy { it.group }
+                        val query = filterQuery.trim()
+                        val filteredEntries = if (query.isEmpty()) {
+                            keybinds.entries
+                        } else {
+                            keybinds.entries.filter { entry ->
+                                entry.label.contains(query, ignoreCase = true) ||
+                                    entry.group.contains(query, ignoreCase = true) ||
+                                    keybinds.chords(entry.id).any { it.label().contains(query, ignoreCase = true) }
+                            }
+                        }
+                        if (filteredEntries.isEmpty()) {
+                            Text(
+                                text = "No matching shortcuts",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
+                        val grouped = filteredEntries.groupBy { it.group }
                         grouped.forEach { (groupLabel, actions) ->
                             if (actions.isNotEmpty()) {
                                 SectionTitle(groupLabel)

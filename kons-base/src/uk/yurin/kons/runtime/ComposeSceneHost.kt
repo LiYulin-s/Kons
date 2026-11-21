@@ -23,6 +23,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.lang.foreign.Arena
 import kotlinx.coroutines.Job
+import uk.yurin.kons.inputmethod.InputMethodPlatform
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.text.input.PlatformTextInputService
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skiko.SkikoRenderDelegate
 import uk.yurin.wlroots.ffm.allocateCString
@@ -35,8 +38,11 @@ import uk.yurin.wlroots.ffm.generated.WlrootsNative as C
  * application; window placement, stacking and protocol policy stay in
  * [ComposeHostCallbacks]. Every method runs on the compositor thread.
  */
-@OptIn(InternalComposeUiApi::class)
-class ComposeSceneHost(private val callbacks: ComposeHostCallbacks) : SkikoRenderDelegate, AutoCloseable {
+@OptIn(InternalComposeUiApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+class ComposeSceneHost(
+    private val callbacks: ComposeHostCallbacks,
+    private val inputMethodPlatform: InputMethodPlatform,
+) : SkikoRenderDelegate, AutoCloseable {
     private val arena = Arena.ofShared()
     private val cursorNames = listOf("default", "pointer", "text", "crosshair").associateWith { arena.allocateCString(it) }
     private var cursorName = "default"
@@ -52,6 +58,9 @@ class ComposeSceneHost(private val callbacks: ComposeHostCallbacks) : SkikoRende
     private val platform = object : PlatformContext by PlatformContext.Empty() {
         override val windowInfo: WindowInfo get() = info
         override val measureDrawLayerBounds: Boolean get() = true
+        override val textInputService: PlatformTextInputService get() = inputMethodPlatform.textInputService
+        override suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing =
+            inputMethodPlatform.startInputMethod(request)
         override fun setPointerIcon(pointerIcon: PointerIcon) {
             cursorName = when (pointerIcon) {
                 PointerIcon.Hand -> "pointer"
@@ -97,6 +106,7 @@ class ComposeSceneHost(private val callbacks: ComposeHostCallbacks) : SkikoRende
         callbacks.backend.assertThread()
         scene.measureAndLayout()
         callbacks.afterLayout()
+        inputMethodPlatform.afterLayout()
     }
 
     fun updateModifiers(value: PointerKeyboardModifiers) { modifiers = value }
@@ -111,6 +121,7 @@ class ComposeSceneHost(private val callbacks: ComposeHostCallbacks) : SkikoRende
         recomposer.performFrame(nanoTime)
         scene.measureAndLayout()
         callbacks.afterLayout()
+        inputMethodPlatform.afterLayout()
         scene.draw(canvas.asComposeCanvas())
         callbacks.drawOverlay(canvas, nanoTime)
     }

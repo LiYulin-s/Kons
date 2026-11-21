@@ -87,6 +87,7 @@ import uk.yurin.kons.shell.appearance.WallpaperPreferences
 import uk.yurin.kons.shell.appearance.WallpaperRenderer
 import uk.yurin.kons.shell.applets.BuiltInApplets
 import uk.yurin.kons.shell.applets.brightness.BrightnessApplet
+import uk.yurin.kons.shell.applets.inputmethod.InputMethodApplet
 import uk.yurin.kons.shell.applets.screenshot.ScreenshotApplet
 import uk.yurin.kons.shell.applets.screenshot.ScreenshotPreferences
 import uk.yurin.kons.shell.chrome.TopBarHeight
@@ -172,19 +173,26 @@ class AppletModelTest {
     @Test
     fun moveOrderThenToggleConfigPreservesNewOrder() {
         val host = AppletHost(BuiltInApplets, null)
-        assertEquals(listOf(BrightnessApplet, ScreenshotApplet), host.orderedApplets)
+        assertEquals(BuiltInApplets, host.orderedApplets)
+        val tail = BuiltInApplets.drop(2)
 
         assertTrue(host.moveOrder(ScreenshotApplet, -1))
-        assertEquals(listOf(ScreenshotApplet, BrightnessApplet), host.orderedApplets)
+        assertEquals(listOf(ScreenshotApplet, BrightnessApplet) + tail, host.orderedApplets)
 
         host.setPlacement(ScreenshotApplet, host.placement(ScreenshotApplet).copy(inTopbar = false))
         assertEquals(
-            listOf(ScreenshotApplet, BrightnessApplet),
+            listOf(ScreenshotApplet, BrightnessApplet) + tail,
             host.orderedApplets,
             "changing topbar placement must not revert the moved order",
         )
-        assertEquals(listOf(BrightnessApplet), host.topbarApplets)
-        assertEquals(listOf(ScreenshotApplet, BrightnessApplet), host.drawerApplets)
+        assertEquals(
+            (listOf(BrightnessApplet) + tail).filter { host.placement(it).inTopbar },
+            host.topbarApplets,
+        )
+        assertEquals(
+            listOf(ScreenshotApplet, BrightnessApplet) + tail,
+            host.drawerApplets,
+        )
     }
 
     @Test
@@ -659,6 +667,10 @@ class AppletModelTest {
             }
             fun clickText(text: String) = click(text) { it.hasText(text) }
             fun clickTag(tag: String) = click(tag) { it.hasTag(tag) }
+            fun clickToggle(label: String) = click(label) {
+                (it.hasText(label) || it.hasDescription(label)) &&
+                    it.config.getOrNull(SemanticsProperties.ToggleableState) != null
+            }
             fun clickChip(label: String) = click("$label topbar chip") {
                 it.hasDescription(label) && it.config.getOrNull(SemanticsProperties.StateDescription) != null
             }
@@ -666,7 +678,8 @@ class AppletModelTest {
                 node.hasDescription("Brightness") &&
                     node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null
             fun toggleIs(label: String, state: ToggleableState): Boolean = visibleNodes().any {
-                it.hasText(label) && it.config.getOrNull(SemanticsProperties.ToggleableState) == state
+                (it.hasText(label) || it.hasDescription(label)) &&
+                    it.config.getOrNull(SemanticsProperties.ToggleableState) == state
             }
             fun dndIs(state: ToggleableState): Boolean =
                 visibleNodes().singleOrNull { it.hasTag("dnd-toggle") }?.let {
@@ -895,11 +908,15 @@ class AppletModelTest {
             }
             clickTag("capture-screen-tile")
             await("screenshot PNG written into notification history without a shade toast") {
+                val notification = session.notifications.items.singleOrNull { it.summary == "Screenshot saved" }
                 session.screenCapture.lastCapture != null &&
                     !session.screenCapture.isCapturing &&
                     session.notificationHost.activePopups.any { it.summary == "Screenshot saved" } &&
-                    session.notifications.items.any { it.summary == "Screenshot saved" } &&
-                    semanticNodes().none { it.hasTag("notification-toast-overlay") }
+                    notification != null &&
+                    semanticNodes().let { nodes ->
+                        nodes.any { it.hasTag("notification-card-${notification.id}") } &&
+                            nodes.none { it.hasTag("notification-toast-overlay") }
+                    }
             }
             val firstCapture = onOwner { assertNotNull(session.screenCapture.lastCapture) }
             val firstPopups = onOwner { session.notificationHost.activePopups }
@@ -991,6 +1008,7 @@ class AppletModelTest {
             clickTag("topbar-notifications-button")
             clickTag("open-settings-button")
             clickTag("nav-applets")
+            clickTag("applet-settings-toggle-${BrightnessApplet.id}")
             val workspaceName = onOwner { session.wm.workspaces.first { it.id == session.wm.activeWorkspaceId }.name }
             clickText("Add to $workspaceName")
             await("brightness applet placed in active workspace") { session.wm.appletPlacements(BrightnessApplet).size == 1 }
@@ -1115,15 +1133,16 @@ class AppletModelTest {
                         }
                         awaitIdle("$variant applet settings")
                         preserveComposed("$variant-settings-enabled-header.png")
-                        clickText("Brightness enabled")
+                        clickToggle("Brightness enabled")
                         await("$variant disabled configuration card header") {
                             toggleIs("Brightness enabled", ToggleableState.Off) &&
                                 visibleNodes().any { it.hasText("Disabled") }
                         }
                         awaitIdle("$variant disabled applet")
                         preserveComposed("$variant-settings-mixed-headers.png")
-                        clickText("Brightness enabled")
+                        clickToggle("Brightness enabled")
                         await("$variant Brightness restored") { toggleIs("Brightness enabled", ToggleableState.On) }
+                        clickTag("applet-settings-toggle-${ScreenshotApplet.id}")
                         val scrollPosition = onOwner { surfaceBounds("notification-shade-surface").center }
                         scrollShadeUntil("$variant settings bottom", scrollPosition, 1.0) {
                             visibleNodes().any { it.hasText("Notify after capture") }

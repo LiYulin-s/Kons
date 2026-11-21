@@ -17,7 +17,7 @@ internal class ShellActions(
     val navigation: ShellNavigationState,
     val focusManager: FocusManager,
 ) {
-    val overlayOwnsFocus: Boolean get() = navigation.panelOpen || session.portal.ownsFocus
+    val overlayOwnsFocus: Boolean get() = navigation.ownsKeyboardFocus || session.portal.ownsFocus
 
     fun launch(app: DesktopApp) {
         session.focus.launchApp(

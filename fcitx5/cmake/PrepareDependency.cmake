@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.24)
+file(READ "${KONS_LOCK}" lock)
+string(JSON expected_commit GET "${lock}" repositories "${KONS_PROJECT}" commit)
+if(NOT DEFINED KONS_MODULE)
+    get_filename_component(KONS_MODULE "${KONS_LOCK}" DIRECTORY)
+endif()
+
+function(check_commit directory expected)
+    if(EXISTS "${directory}/.git")
+        execute_process(COMMAND "${KONS_GIT}" -C "${directory}" rev-parse HEAD
+            OUTPUT_VARIABLE actual OUTPUT_STRIP_TRAILING_WHITESPACE
+            RESULT_VARIABLE result ERROR_VARIABLE diagnostics)
+        if(NOT result EQUAL 0 OR NOT actual STREQUAL expected)
+            message(FATAL_ERROR "${directory}: expected commit ${expected}, got '${actual}': ${diagnostics}")
+        endif()
+        if(NOT KONS_PIN_ONLY)
+            file(CONFIGURE OUTPUT "${directory}/.kons-source-commit" CONTENT "${expected}\n" @ONLY)
+        endif()
+    elseif(EXISTS "${directory}/.kons-source-commit")
+        # The corresponding-source archive omits Git internals, but retains the
+        # verified base commit marker and the exact applied patches.
+        file(STRINGS "${directory}/.kons-source-commit" actual LIMIT_COUNT 1)
+        if(NOT actual STREQUAL expected)
+            message(FATAL_ERROR "${directory}: source archive pin ${actual} differs from ${expected}")
+        endif()
+    else()
+        message(FATAL_ERROR "${directory}: neither a pinned Git checkout nor a Kons corresponding-source tree")
+    endif()
+endfunction()
+
+check_commit("${KONS_SOURCE}" "${expected_commit}")
+if(KONS_PROJECT STREQUAL "libime")
+    string(JSON kenlm_commit GET "${lock}" repositories libime submodules src/libime/core/kenlm commit)
+    if(EXISTS "${KONS_SOURCE}/.git" AND NOT KONS_PIN_ONLY)
+        execute_process(COMMAND "${KONS_GIT}" -C "${KONS_SOURCE}" submodule update --init -- src/libime/core/kenlm
+            RESULT_VARIABLE result)
+        if(NOT result EQUAL 0)
+            message(FATAL_ERROR "Unable to initialize libime's pinned kenlm submodule")
+        endif()
+    endif()
+    check_commit("${KONS_SOURCE}/src/libime/core/kenlm" "${kenlm_commit}")
+endif()
+
+string(JSON patch_count ERROR_VARIABLE no_patches LENGTH "${lock}" repositories "${KONS_PROJECT}" patches)
+if(NOT no_patches)
+    math(EXPR patch_last "${patch_count} - 1")
+    foreach(index RANGE 0 ${patch_last})
+        string(JSON relative_patch GET "${lock}" repositories "${KONS_PROJECT}" patches ${index})
+        set(patch "${KONS_MODULE}/${relative_patch}")
+        if(NOT EXISTS "${patch}")
+            message(FATAL_ERROR "Required private native patch is missing: ${patch}")
+        endif()
+        set(apply_command "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${KONS_SOURCE}"
+            "GIT_CONFIG_NOSYSTEM=1" "${KONS_GIT}" apply --whitespace=nowarn)
+        execute_process(COMMAND ${apply_command} --check "${patch}"
+            WORKING_DIRECTORY "${KONS_SOURCE}" RESULT_VARIABLE result ERROR_VARIABLE diagnostics)
+        if(result EQUAL 0)
+            execute_process(COMMAND ${apply_command} "${patch}"
+                WORKING_DIRECTORY "${KONS_SOURCE}" RESULT_VARIABLE result ERROR_VARIABLE diagnostics)
+            if(NOT result EQUAL 0)
+                message(FATAL_ERROR "Failed to apply ${patch}: ${diagnostics}")
+            endif()
+        else()
+            execute_process(COMMAND ${apply_command} --reverse --check "${patch}"
+                WORKING_DIRECTORY "${KONS_SOURCE}" RESULT_VARIABLE reverse_result ERROR_VARIABLE reverse_diagnostics)
+            if(NOT reverse_result EQUAL 0)
+                message(FATAL_ERROR "${patch} neither applies cleanly nor is already applied. Source files are preserved.\n${diagnostics}\n${reverse_diagnostics}")
+            endif()
+        endif()
+    endforeach()
+endif()
+# The prebuild path checks both the base pin and the exact patch state. It must
+# not rely on ExternalProject's patch stamp, which can survive a reverted tree.
+# It intentionally skips archive preparation and its large-file hashes.
+if(KONS_PIN_ONLY)
+    return()
+endif()
+
+function(prepare_data index)
+    string(JSON owner GET "${lock}" data ${index} project)
+    if(NOT owner STREQUAL KONS_PROJECT)
+        return()
+    endif()
+    string(JSON archive GET "${lock}" data ${index} file)
+    string(JSON url GET "${lock}" data ${index} url)
+    string(JSON expected GET "${lock}" data ${index} sha256)
+    string(JSON directory GET "${lock}" data ${index} buildDirectory)
+    file(MAKE_DIRECTORY "${KONS_DOWNLOADS}")
+    file(LOCK "${KONS_DOWNLOADS}/.${archive}.lock" GUARD FUNCTION TIMEOUT 1800)
+    set(cached "${KONS_DOWNLOADS}/${archive}")
+    if(EXISTS "${cached}")
+        file(SHA256 "${cached}" actual)
+        if(NOT actual STREQUAL expected)
+            message(FATAL_ERROR "Cached data ${cached}: expected SHA-256 ${expected}, got ${actual}. Refusing to use or overwrite it.")
+        endif()
+    else()
+        message(STATUS "Downloading checksum-pinned ${url}")
+        file(DOWNLOAD "${url}" "${cached}.part"
+            EXPECTED_HASH "SHA256=${expected}" TLS_VERIFY ON
+            TIMEOUT 1800 INACTIVITY_TIMEOUT 60 SHOW_PROGRESS STATUS status)
+        list(GET status 0 code)
+        if(NOT code EQUAL 0)
+            message(FATAL_ERROR "Required data download failed: ${url}: ${status}")
+        endif()
+        file(RENAME "${cached}.part" "${cached}")
+    endif()
+    # Keep upstream's own download, extraction, dictionary compiler and checksum
+    # rules intact. Their expected archive is preseeded from the verified cache;
+    # even the two older upstream HTTP URLs therefore use this HTTPS download.
+    file(MAKE_DIRECTORY "${KONS_BINARY}/${directory}")
+    file(COPY_FILE "${cached}" "${KONS_BINARY}/${directory}/${archive}" ONLY_IF_DIFFERENT)
+endfunction()
+string(JSON data_count LENGTH "${lock}" data)
+math(EXPR data_last "${data_count} - 1")
+foreach(index RANGE 0 ${data_last})
+    prepare_data(${index})
+endforeach()

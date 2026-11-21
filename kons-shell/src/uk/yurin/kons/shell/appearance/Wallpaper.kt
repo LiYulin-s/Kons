@@ -155,7 +155,7 @@ internal val Wallpaper: WallpaperSpec<WallpaperPreferences> = wallpaper(
                 TextButton(
                     onClick = { onSet(state.copy(imagePath = null)) },
                     modifier = Modifier.testTag("wallpaper-restore-preset"),
-                ) { Text("恢复预设") }
+                ) { Text("Restore preset") }
             }
             BuiltInWallpaperPresets.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

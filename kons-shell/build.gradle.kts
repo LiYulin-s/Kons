@@ -1,6 +1,8 @@
 import org.gradle.api.tasks.Copy
+import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.testing.Test
 import java.nio.file.Path
 
 plugins {
@@ -53,6 +55,8 @@ application {
 }
 
 dependencies {
+    implementation(project(":ime"))
+    implementation(project(":fcitx5"))
     implementation(project(":kons-api"))
     implementation(project(":kons-base"))
     implementation(project(":kons-lib"))
@@ -75,11 +79,47 @@ dependencies {
     testImplementation(libs.datastore.core)
     testImplementation(libs.datastore.preferences.core)
     testImplementation(libs.dbus.java.core)
+    testImplementation(libs.ktor.client.mock)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 tasks.test {
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djava.awt.headless=true")
+}
+
+// The helper is a private native distribution, never a system Fcitx daemon.
+// Development JVMs use an explicit prefix; installed JVMs resolve libexec next
+// to their JAR directory, so no build-machine path enters the launcher scripts.
+val fcitxRuntime = project(":fcitx5").layout.buildDirectory.dir("runtime")
+val fcitxSourcesArchive = project(":fcitx5").layout.buildDirectory.file("distributions/kons-fcitx5-sources.tar.gz")
+tasks.withType<Test>().configureEach {
+    dependsOn(":fcitx5:stageFcitxRuntime")
+    inputs.dir(fcitxRuntime)
+    systemProperty("kons.fcitx.home", fcitxRuntime.get().asFile.absolutePath)
+}
+tasks.named<JavaExec>("run") {
+    dependsOn(":fcitx5:stageFcitxRuntime")
+    systemProperty("kons.fcitx.home", fcitxRuntime.get().asFile.absolutePath)
+}
+distributions {
+    main {
+        contents {
+            from(fcitxRuntime) {
+                into("libexec/kons-fcitx5")
+            }
+            from(rootProject.files("LICENSE", "THIRD_PARTY_NOTICES")) {
+                into("share/licenses/kons")
+            }
+            from(fcitxSourcesArchive) {
+                into("share/kons/source")
+            }
+        }
+    }
+}
+for (taskName in listOf("installDist", "distZip", "distTar")) {
+    tasks.named(taskName) {
+        dependsOn(":fcitx5:stageFcitxRuntime", ":fcitx5:sourceDist")
+    }
 }
 
 val portalPrefix = providers.gradleProperty("portalPrefix").orElse("/usr/local").map {

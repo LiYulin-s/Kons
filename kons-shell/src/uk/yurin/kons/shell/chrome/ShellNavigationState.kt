@@ -28,9 +28,18 @@ internal class ShellNavigationState(
     var shortcutSheetOpen by mutableStateOf(false)
     var selectedTopbarApplet by mutableStateOf<AppletSpec<*>?>(null)
     var previewMenuWindow by mutableStateOf<WindowId?>(null)
+    /** Any visible shell panel: an open drawer, top-bar popover, sheet or shade. */
     val panelOpen: Boolean
         get() = activeDrawer != ActiveDrawer.None || selectedTopbarApplet != null ||
             shortcutSheetOpen || notificationShade.isVisible
+
+    /**
+     * Panels that actually own the keyboard focus. A popover of an applet that
+     * preserves editor focus is visible chrome but never a focus owner.
+     */
+    val ownsKeyboardFocus: Boolean
+        get() = activeDrawer != ActiveDrawer.None || shortcutSheetOpen || notificationShade.isVisible ||
+            selectedTopbarApplet?.let { !it.preservesEditorFocus } == true
 
     private fun select(drawer: ActiveDrawer, applet: AppletSpec<*>?) {
         if (drawer != ActiveDrawer.Right) notificationShade.request(ShadeStage.Closed)
@@ -141,6 +150,30 @@ internal class ShellNavigationState(
         settingsBackStack.add(SettingsRoute.Home)
         settingsBackStack.add(SettingsRoute.Keybinds)
         openNotificationShade(ShadeStage.Controls)
+    }
+
+    fun toggleControlCenter() {
+        if (activeDrawer == ActiveDrawer.Right &&
+            settingsBackStack.lastOrNull() == SettingsRoute.ControlCenter &&
+            notificationShade.requestedStage == ShadeStage.Controls
+        ) {
+            closeDrawer(ActiveDrawer.Right)
+        } else {
+            resetNotificationRoute()
+            openNotificationShade(ShadeStage.Controls)
+        }
+    }
+
+    fun toggleSettings() {
+        if (activeDrawer == ActiveDrawer.Right &&
+            settingsBackStack.lastOrNull() == SettingsRoute.Home
+        ) {
+            closeDrawer(ActiveDrawer.Right)
+        } else {
+            resetNotificationRoute()
+            settingsBackStack.add(SettingsRoute.Home)
+            openNotificationShade(ShadeStage.Controls)
+        }
     }
 }
 
