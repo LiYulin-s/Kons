@@ -42,7 +42,7 @@ export JAVA_HOME=/usr/lib/jvm/java-27-openjdk
 WLR_BACKENDS=wayland WLR_RENDERER=gles2 ./gradlew :kons-shell:run
 ```
 
-By default `kons-shell` launches with `-XX:+UseG1GC -Xmx512m` (override via `KONS_SHELL_OPTS` if needed). Both `:kons-shell:run` and the installed `bin/kons-shell` launcher automatically enable OpenJDK AOTCache (`-XX:AOTCache=.../kons-shell.aot`), trained with the same GC and heap settings. To disable AOTCache at build time (for example, in environments without headless EGL/GLES) pass `-PkonsAotCache=false`; to disable it at runtime, set `KONS_DISABLE_AOT_CACHE=1`.
+By default `kons-shell` launches with `-XX:+UseG1GC -Xmx512m` (override via `KONS_SHELL_OPTS` if needed). Both `:kons-shell:run` and the installed `bin/kons-shell` launcher automatically enable OpenJDK AOTCache (`-XX:AOTCache=.../kons-shell.aot`), trained with the same GC and heap settings. If a packaged AOTCache is absent or invalidated (for example after a JDK update or custom JVM flags), `bin/kons-shell` automatically retrains a machine-local cache in the background and saves it under `${XDG_CACHE_HOME:-$HOME/.cache}/Kons/<hash>/kons-shell.aot` (control with `KONS_AOT_RETRAIN=async|sync|off`). To disable AOTCache at build time (for example, in environments without headless EGL/GLES) pass `-PkonsAotCache=false`; to disable it at runtime, set `KONS_DISABLE_AOT_CACHE=1`.
 
 Kons prints the new `WAYLAND_DISPLAY` socket name on startup. Launch Wayland clients against it from another terminal in the same `XDG_RUNTIME_DIR` (without passing `DISPLAY`):
 

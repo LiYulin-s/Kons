@@ -92,7 +92,11 @@ fun sha256(file: File): String {
 
 fun runNativeCommand(vararg command: String, workDir: File? = null) {
     val process = ProcessBuilder(*command)
-        .apply { if (workDir != null) directory(workDir) }
+        .apply {
+            if (workDir != null) directory(workDir)
+            // Keep outer packaging DESTDIR from redirecting private meson install prefixes.
+            environment().remove("DESTDIR")
+        }
         .redirectErrorStream(true)
         .start()
     val output = process.inputStream.bufferedReader().readText()

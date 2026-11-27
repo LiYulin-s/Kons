@@ -97,6 +97,11 @@ val compileFcitxNative by tasks.registering(Exec::class) {
 
     // External projects build sequentially; each inner Ninja invocation has the
     // same bounded parallelism. No host installation or daemon is used.
+    // Clear DESTDIR so packaging invocations such as `DESTDIR=... ./gradlew :kons-shell:installPortal`
+    // never redirect the private internal prefix into the outer staging root.
+    doFirst {
+        environment.remove("DESTDIR")
+    }
     commandLine("cmake", "--build", nativeCmake.get().asFile.absolutePath, "--parallel", nativeJobs.get())
 }
 

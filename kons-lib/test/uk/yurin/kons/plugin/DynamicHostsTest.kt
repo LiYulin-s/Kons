@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.builtins.serializer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -58,8 +60,12 @@ class DynamicHostsTest {
             assertEquals(listOf("builtin", "plugin.tray"), host.registeredApplets.map { it.id })
 
             host.setPlacement(pluginApplet, AppletPlacementConfig(enabled = true, inTopbar = false, inDrawer = true, order = 0))
-            // Wait for store write by writing a barrier.
-            store.writeRaw("barrier", "1")
+            // Wait for the async DataStore write to commit before unloading.
+            withTimeout(5_000) {
+                while (store.raw("applet.config.plugin.tray") == null) {
+                    yield()
+                }
+            }
 
             // Unload plugin applet.
             val removed = host.setDynamicApplets(emptyList())

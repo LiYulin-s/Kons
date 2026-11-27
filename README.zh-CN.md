@@ -42,7 +42,7 @@ export JAVA_HOME=/usr/lib/jvm/java-27-openjdk
 WLR_BACKENDS=wayland WLR_RENDERER=gles2 ./gradlew :kons-shell:run
 ```
 
-`kons-shell` 默认以 `-XX:+UseG1GC -Xmx512m` 参数启动（可通过 `KONS_SHELL_OPTS` 覆盖）。`:kons-shell:run` 与安装后的 `bin/kons-shell` 启动脚本会自动开启 OpenJDK AOTCache（`-XX:AOTCache=.../kons-shell.aot`），训练期与运行期保持相同的 GC 与堆参数。如需在构建期跳过 AOTCache 生成（例如无 EGL/GLES 的构建环境），可传入 `-PkonsAotCache=false`；如需在运行期临时禁用，可设置 `KONS_DISABLE_AOT_CACHE=1`。
+`kons-shell` 默认以 `-XX:+UseG1GC -Xmx512m` 参数启动（可通过 `KONS_SHELL_OPTS` 覆盖）。`:kons-shell:run` 与安装后的 `bin/kons-shell` 启动脚本会自动开启 OpenJDK AOTCache（`-XX:AOTCache=.../kons-shell.aot`），训练期与运行期保持相同的 GC 与堆参数。若预置 AOTCache 缺失或因 JDK 升级、自定义 JVM 参数等原因失效，`bin/kons-shell` 会在后台自动按当前环境哈希重新训练并保存到 `${XDG_CACHE_HOME:-$HOME/.cache}/Kons/<hash>/kons-shell.aot`（可通过 `KONS_AOT_RETRAIN=async|sync|off` 控制）。如需在构建期跳过 AOTCache 生成（例如无 EGL/GLES 的构建环境），可传入 `-PkonsAotCache=false`；如需在运行期临时禁用，可设置 `KONS_DISABLE_AOT_CACHE=1`。
 
 启动后日志会打印新的 `WAYLAND_DISPLAY` 名称。在同一个 `XDG_RUNTIME_DIR` 下的另一个终端里将其传入客户端即可接入 Kons（不要传入 `DISPLAY`）：
 

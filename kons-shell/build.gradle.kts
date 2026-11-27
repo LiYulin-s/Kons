@@ -245,20 +245,41 @@ startScriptsTask.configure {
     doLast {
         val script = unixScript
         val content = script.readText()
-        val marker = """exec "${'$'}JAVACMD" "${'$'}@""""
-        check(marker in content) { "Unexpected Gradle Unix start script format in $script" }
-        val snippet = """
-            |# Enable OpenJDK AOTCache automatically when the companion archive is present.
-            |if [ -z "${'$'}{KONS_DISABLE_AOT_CACHE:-}" ] && [ -f "${'$'}APP_HOME/lib/kons-shell.aot" ]; then
+        val setMarker = "set -- \\\n        -classpath \"${'$'}CLASSPATH\" \\"
+        val execMarker = """exec "${'$'}JAVACMD" "${'$'}@""""
+        check(setMarker in content) { "Unexpected Gradle Unix start script classpath setup in $script" }
+        check(execMarker in content) { "Unexpected Gradle Unix start script exec marker in $script" }
+        val modeSnippet = """
+            |# Inspect application mode before Gradle prepends JVM and classpath arguments.
+            |KONS_AOT_SKIP=0
+            |KONS_AOT_ALLOW_RETRAIN=1
+            |for _kons_arg do
+            |    case "${'$'}_kons_arg" in
+            |        --aot-train) KONS_AOT_SKIP=1; KONS_AOT_ALLOW_RETRAIN=0 ;;
+            |        -h|--help|--activate-portal) KONS_AOT_ALLOW_RETRAIN=0 ;;
+            |    esac
+            |done
+            |
+            |$setMarker
+        """.trimMargin()
+        val aotSnippet = """
+            |# Resolve OpenJDK AOTCache, automatically retraining into ${'$'}{XDG_CACHE_HOME:-${'$'}HOME/.cache}/Kons/<hash> when stale or absent.
+            |if [ -r "${'$'}APP_HOME/libexec/kons-aot.sh" ]; then
+            |    . "${'$'}APP_HOME/libexec/kons-aot.sh"
+            |elif [ -z "${'$'}{KONS_DISABLE_AOT_CACHE:-}" ] && [ "${'$'}{KONS_AOT_SKIP:-0}" != "1" ] && [ -f "${'$'}APP_HOME/lib/kons-shell.aot" ]; then
             |    case " ${'$'}DEFAULT_JVM_OPTS ${'$'}JAVA_OPTS ${'$'}KONS_SHELL_OPTS " in
             |        *"-XX:AOTCache"*|*"-XX:AOTCacheOutput"*|*"-XX:AOTMode=off"*|*"-XX:AOTMode=record"*|*"-XX:AOTMode=create"*) ;;
             |        *) set -- "-XX:AOTCache=${'$'}APP_HOME/lib/kons-shell.aot" "${'$'}@" ;;
             |    esac
             |fi
             |
-            |$marker
+            |$execMarker
         """.trimMargin()
-        script.writeText(content.replace(marker, snippet))
+        script.writeText(
+            content
+                .replace(setMarker, modeSnippet)
+                .replace(execMarker, aotSnippet)
+        )
     }
 }
 
