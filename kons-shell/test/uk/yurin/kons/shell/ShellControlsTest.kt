@@ -87,7 +87,14 @@ import uk.yurin.kons.shell.keybind.ShortcutCheatSheetModal
 import uk.yurin.kons.shell.launcher.AppButton
 import uk.yurin.kons.shell.launcher.Launcher
 import uk.yurin.kons.shell.launcher.LauncherKind
+import uk.yurin.kons.keybind.KeyChord
+import uk.yurin.kons.keybind.BindingKey
+import uk.yurin.kons.keybind.Keycap
+import uk.yurin.kons.keybind.KeycapChord
+import uk.yurin.kons.keybind.SpecialKey
 import uk.yurin.kons.shell.preview.ShellPreview
+import uk.yurin.kons.shell.ui.Kbd
+import uk.yurin.kons.shell.ui.KbdChord
 import uk.yurin.kons.shell.settings.SettingsPanel
 import uk.yurin.kons.shell.settings.SettingsRoute
 import uk.yurin.kons.shell.settings.SettingsState
@@ -1344,6 +1351,36 @@ class ShellControlsTest {
             )
             scene.click(customizeBtn.boundsInRoot.center)
             assertTrue(openedSettings)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun kbdAndKbdChordRenderTypedSpecialKeysWithAccessibleSemantics() {
+        val modArrow = KeycapChord(listOf(Keycap.Special(SpecialKey.Mod), Keycap.Special(SpecialKey.ArrowLeft)))
+        val superF10 = KeyChord(BindingKey.F10, KeyModifiers.Super)
+        val scene = testShellScene(360, 160, shell) {
+            MaterialTheme {
+                Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    KbdChord(chord = superF10)
+                    KbdChord(chord = modArrow)
+                    Kbd(key = SpecialKey.ArrowRight)
+                }
+            }
+        }
+        try {
+            scene.frame()
+            val root = scene.root()
+            assertNotNull(findText(root, "Super+F10"))
+            assertNotNull(findDescription(root, "Super + F10"))
+            assertNotNull(findText(root, "Mod+←"))
+            assertNotNull(findDescription(root, "Mod + Left arrow"))
+            assertNotNull(findDescription(root, "Right arrow"))
+            assertNull(findText(root, "Super"), "Merged KbdChord semantics must not leak standalone modifier keycaps")
+            assertNull(findText(root, "F10"))
+            assertNull(findText(root, "←"), "Arrow keys render vector icons rather than raw Unicode arrow text")
+            assertNull(findText(root, "→"))
         } finally {
             scene.close()
         }

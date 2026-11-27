@@ -3,7 +3,6 @@ package uk.yurin.kons.shell.appearance
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +51,7 @@ import org.jetbrains.skia.Gradient
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Shader
 import org.jetbrains.skia.Surface
+import uk.yurin.kons.wallpaper.WallpaperHost
 import uk.yurin.kons.wallpaper.WallpaperSpec
 import uk.yurin.kons.wallpaper.wallpaper
 import kotlinx.coroutines.currentCoroutineContext
@@ -203,7 +202,7 @@ internal fun WallpaperPicture(
     Box(modifier.fillMaxSize()) {
         Crossfade(
             targetState = current,
-            animationSpec = tween(durationMillis = 360),
+            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
             modifier = Modifier.fillMaxSize(),
             label = "wallpaperCrossfade",
         ) { target ->
@@ -214,13 +213,21 @@ internal fun WallpaperPicture(
             }
         }
         current?.error?.let { error ->
-            Text(
-                error,
-                color = Color.White,
-                modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
-                    .background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
-                    .padding(12.dp).testTag("wallpaper-image-error"),
-            )
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp)
+                    .testTag("wallpaper-image-error"),
+            ) {
+                Text(
+                    error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 }
@@ -309,6 +316,24 @@ internal fun rememberWallpaperBitmap(spec: WallpaperMesh): ImageBitmap =
     remember(spec) { WallpaperRenderer.render(spec) }
 
 @Composable
+internal fun WallpaperContent(
+    wallpaperHost: WallpaperHost<*>,
+    darkTheme: Boolean,
+    onThemeColor: (Color) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxSize()) {
+        wallpaperHost.RenderActiveContent(onThemeColor = onThemeColor, modifier = Modifier.fillMaxSize())
+        val scrim by animateFloatAsState(
+            targetValue = if (darkTheme) 0.14f else 0.04f,
+            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+            label = "wallpaperScrim",
+        )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)))
+    }
+}
+
+@Composable
 internal fun <S> WallpaperContent(
     wallpaper: WallpaperSpec<S>,
     state: S,
@@ -320,7 +345,7 @@ internal fun <S> WallpaperContent(
         wallpaper.Content(state = state, onThemeColor = onThemeColor, modifier = Modifier.fillMaxSize())
         val scrim by animateFloatAsState(
             targetValue = if (darkTheme) 0.14f else 0.04f,
-            animationSpec = tween(250),
+            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
             label = "wallpaperScrim",
         )
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)))
@@ -334,26 +359,21 @@ private fun WallpaperPresetCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        animationSpec = tween(180),
-        label = "presetBorder",
-    )
     val containerColor by animateColorAsState(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(180),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "presetContainer",
     )
     Surface(
         onClick = onClick,
         selected = selected,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = containerColor,
-        border = BorderStroke(if (selected) 2.dp else 0.dp, borderColor),
+        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = modifier.semantics { role = Role.RadioButton },
     ) {
         Row(

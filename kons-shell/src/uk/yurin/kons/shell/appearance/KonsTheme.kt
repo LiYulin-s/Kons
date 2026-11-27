@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.materialkolor.material3.DynamicMaterialExpressiveTheme
+import uk.yurin.kons.wallpaper.WallpaperHost
 import uk.yurin.kons.wallpaper.WallpaperSpec
 import uk.yurin.kons.shell.settings.SettingsState
 
@@ -25,13 +26,41 @@ internal val LocalMonetSeed = staticCompositionLocalOf { FallbackSeed }
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+internal fun KonsTheme(
+    wallpaperHost: WallpaperHost<*>,
+    settings: SettingsState,
+    content: @Composable (onThemeColor: (Color) -> Unit) -> Unit,
+) {
+    KonsThemeForKey(
+        bindingKey = wallpaperHost.activeStateKey,
+        settings = settings,
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 internal fun <S> KonsTheme(
     wallpaper: WallpaperSpec<S>,
     state: S,
     settings: SettingsState,
     content: @Composable (onThemeColor: (Color) -> Unit) -> Unit,
 ) {
-    val reported = remember(wallpaper, state) { mutableStateOf(FallbackSeed) }
+    KonsThemeForKey(
+        bindingKey = wallpaper to state,
+        settings = settings,
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun KonsThemeForKey(
+    bindingKey: Any,
+    settings: SettingsState,
+    content: @Composable (onThemeColor: (Color) -> Unit) -> Unit,
+) {
+    val reported = remember(bindingKey) { mutableStateOf(FallbackSeed) }
     val onThemeColor = remember(reported) { { color: Color -> reported.value = color } }
     val seed = if (settings.dynamicColor) reported.value else FallbackSeed
     CompositionLocalProvider(LocalMonetSeed provides seed) {

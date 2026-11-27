@@ -1,6 +1,5 @@
 package uk.yurin.kons.shell.portal.dialog
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -35,7 +34,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -66,6 +64,7 @@ import uk.yurin.kons.apps.AppIconLoader
 import uk.yurin.kons.shell.inputmethod.InputMethodOwner
 import uk.yurin.kons.shell.inputmethod.imePresentation
 import uk.yurin.kons.shell.launcher.AppIconFallback
+import uk.yurin.kons.shell.ui.keyboardScrollable
 
 /** Bounded in-scene surface shared by portal pages; neither scrim nor focus loss cancels a request. */
 @Composable
@@ -102,7 +101,7 @@ internal fun PortalDialogSurface(
             if (modal) {
                 Box(
                     Modifier.fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.42f))
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
                         .testTag("portal-modal-scrim")
                         .pointerInput(identity) {
                             awaitPointerEventScope {
@@ -114,11 +113,9 @@ internal fun PortalDialogSurface(
                 )
             }
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 8.dp,
                 shadowElevation = 12.dp,
                 modifier = Modifier
                     .imePresentation(InputMethodOwner.Portal(identity))
@@ -160,8 +157,15 @@ internal fun PortalDialogSurface(
             ) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val scroll = rememberScrollState()
+                    val scope = rememberCoroutineScope()
                     if (maxHeight < 200.dp) {
-                        Column(Modifier.fillMaxWidth().verticalScroll(scroll).testTag("portal-dialog-scroll")) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .keyboardScrollable(scroll, scope)
+                                .verticalScroll(scroll)
+                                .testTag("portal-dialog-scroll"),
+                        ) {
                             header()
                             Column(
                                 Modifier.fillMaxWidth().padding(20.dp),
@@ -174,7 +178,10 @@ internal fun PortalDialogSurface(
                         Column(Modifier.fillMaxWidth()) {
                             header()
                             Column(
-                                Modifier.weight(1f, fill = preferredHeight != null).fillMaxWidth()
+                                Modifier
+                                    .weight(1f, fill = preferredHeight != null)
+                                    .fillMaxWidth()
+                                    .keyboardScrollable(scroll, scope)
                                     .verticalScroll(scroll)
                                     .testTag("portal-dialog-scroll")
                                     .padding(20.dp),

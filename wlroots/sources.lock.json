@@ -1,0 +1,14 @@
+{
+  "$comment": "Pinned upstream wlroots source for private in-tree builds; keeps Kons insulated from host wlroots ABI churn.",
+  "formatVersion": 1,
+  "wlroots": {
+    "repository": "https://gitlab.freedesktop.org/wlroots/wlroots.git",
+    "archiveUrl": "https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/947202125f7ba03a8f2d0b3aad25c393fe103ed5/wlroots-947202125f7ba03a8f2d0b3aad25c393fe103ed5.tar.gz",
+    "commit": "947202125f7ba03a8f2d0b3aad25c393fe103ed5",
+    "version": "0.21.0-dev",
+    "soname": "libwlroots-0.21.so",
+    "includeSubdir": "wlroots-0.21",
+    "sha256": "4225c31c04522d367709a418886ef049c73c4d418aa3e7ea7d0499c3b6715daf",
+    "license": "MIT"
+  }
+}

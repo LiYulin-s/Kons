@@ -4,9 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,7 +38,6 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -53,6 +50,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +72,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -93,7 +93,10 @@ import uk.yurin.kons.applet.AppletHost
 import uk.yurin.kons.applet.AppletPlacementConfig
 import uk.yurin.kons.applet.AppletSpec
 import uk.yurin.kons.keybind.KeybindHost
+import uk.yurin.kons.launcher.LauncherHost
 import uk.yurin.kons.notification.NotificationHost
+import uk.yurin.kons.plugin.PluginHost
+import uk.yurin.kons.plugin.PluginLoadState
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_add
 import uk.yurin.kons.resources.ic_apps
@@ -110,6 +113,7 @@ import uk.yurin.kons.resources.ic_notifications
 import uk.yurin.kons.resources.ic_notifications_off
 import uk.yurin.kons.resources.ic_palette
 import uk.yurin.kons.resources.ic_settings
+import uk.yurin.kons.resources.ic_tune
 import uk.yurin.kons.resources.ic_widgets
 import uk.yurin.kons.shell.appearance.LocalMonetSeed
 import uk.yurin.kons.shell.appearance.Wallpaper
@@ -118,11 +122,14 @@ import uk.yurin.kons.shell.inputmethod.InputMethodSettings
 import uk.yurin.kons.shell.interaction.shellInputGate
 import uk.yurin.kons.shell.keybind.KeybindSettings
 import uk.yurin.kons.shell.keybind.ShellAction
+import uk.yurin.kons.shell.plugins.SettingsPluginsScreen
+import uk.yurin.kons.wallpaper.WallpaperHost
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
 import uk.yurin.kons.shell.ui.TooltipIconToggleButton
+import uk.yurin.kons.shell.ui.keyboardScrollable
 import uk.yurin.kons.shell.workspace.AppletPlacement
 import uk.yurin.kons.shell.workspace.SlotId
 
@@ -176,6 +183,11 @@ internal sealed interface SettingsRoute : NavKey {
     @Serializable
     data object InputMethods : SettingsRoute {
         override val title: String get() = "Input methods"
+    }
+
+    @Serializable
+    data object Plugins : SettingsRoute {
+        override val title: String get() = "Plugins"
     }
 
     @Serializable
@@ -248,6 +260,9 @@ internal fun SettingsPanel(
     controlsInteractive: Boolean = true,
     onExpandControls: () -> Unit = {},
     onCollapseControls: (() -> Unit)? = null,
+    plugins: PluginHost? = null,
+    launcherHost: LauncherHost<*>? = null,
+    wallpaperHost: WallpaperHost<*>? = null,
 ) {
     if (backStack.isEmpty()) {
         backStack.add(SettingsRoute.Home)
@@ -307,6 +322,8 @@ internal fun SettingsPanel(
                 .focusable(enabled = interactive),
         ) {
             val showHeader = onClose != null || backStack.size > 1
+            val headerEffectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            val headerSpatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntSize>()
             AnimatedVisibility(
                 modifier = Modifier
                     .layout { measurable, constraints ->
@@ -323,8 +340,8 @@ internal fun SettingsPanel(
                     }
                     .clipToBounds(),
                 visible = showHeader,
-                enter = fadeIn(tween(180)) + expandVertically(tween(200, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = FastOutSlowInEasing)),
+                enter = fadeIn(headerEffectsSpec) + expandVertically(headerSpatialSpec),
+                exit = fadeOut(headerEffectsSpec) + shrinkVertically(headerSpatialSpec),
             ) {
                 SettingsAdaptiveHeader(
                     currentRoute = currentRoute,
@@ -351,6 +368,8 @@ internal fun SettingsPanel(
             }
 
             val navZIndex = remember { floatArrayOf(0f) }
+            val navSpatialSpec = MaterialTheme.motionScheme.fastEffectsSpec<IntOffset>()
+            val navEffectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
             NavDisplay(
                 backStack = backStack,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -358,22 +377,22 @@ internal fun SettingsPanel(
                 transitionSpec = {
                     ContentTransform(
                         targetContentEnter = slideInHorizontally(
-                            animationSpec = tween(240, easing = FastOutSlowInEasing),
-                        ) { it / 4 } + fadeIn(tween(200)),
+                            animationSpec = navSpatialSpec,
+                        ) { it / 4 } + fadeIn(navEffectsSpec),
                         initialContentExit = slideOutHorizontally(
-                            animationSpec = tween(240, easing = FastOutSlowInEasing),
-                        ) { -it / 4 } + fadeOut(tween(150)),
+                            animationSpec = navSpatialSpec,
+                        ) { -it / 4 } + fadeOut(navEffectsSpec),
                         targetContentZIndex = ++navZIndex[0],
                     )
                 },
                 popTransitionSpec = {
                     ContentTransform(
                         targetContentEnter = slideInHorizontally(
-                            animationSpec = tween(240, easing = FastOutSlowInEasing),
-                        ) { -it / 4 } + fadeIn(tween(200)),
+                            animationSpec = navSpatialSpec,
+                        ) { -it / 4 } + fadeIn(navEffectsSpec),
                         initialContentExit = slideOutHorizontally(
-                            animationSpec = tween(240, easing = FastOutSlowInEasing),
-                        ) { it / 4 } + fadeOut(tween(150)),
+                            animationSpec = navSpatialSpec,
+                        ) { it / 4 } + fadeOut(navEffectsSpec),
                         targetContentZIndex = ++navZIndex[0],
                     )
                 },
@@ -396,6 +415,9 @@ internal fun SettingsPanel(
                             settings = settings,
                             applets = applets,
                             appletPlacements = appletPlacements,
+                            plugins = plugins,
+                            launcherHost = launcherHost,
+                            wallpaperHost = wallpaperHost,
                             onNavigate = ::navigateTo,
                             modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
                         )
@@ -405,6 +427,7 @@ internal fun SettingsPanel(
                         SettingsAppearanceScreen(
                             settings = settings,
                             onSettingsChange = onSettingsChange,
+                            wallpaperHost = wallpaperHost,
                             modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
                         )
                     }
@@ -426,6 +449,7 @@ internal fun SettingsPanel(
                         val isActiveScene = currentRoute == SettingsRoute.Launcher
                         SettingsLauncherScreen(
                             launcherConfigurator = launcherConfigurator,
+                            launcherHost = launcherHost,
                             modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
                         )
                     }
@@ -442,6 +466,15 @@ internal fun SettingsPanel(
                         InputMethodSettings(
                             modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
                         )
+                    }
+                    entry<SettingsRoute.Plugins> {
+                        val isActiveScene = currentRoute == SettingsRoute.Plugins
+                        if (plugins != null) {
+                            SettingsPluginsScreen(
+                                plugins = plugins,
+                                modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
+                            )
+                        }
                     }
                     entry<SettingsRoute.Credits> {
                         val isActiveScene = currentRoute == SettingsRoute.Credits
@@ -504,13 +537,14 @@ private fun SettingsAdaptiveHeader(
                 Modifier.weight(1f).heightIn(min = 40.dp).then(dragModifier),
                 contentAlignment = Alignment.CenterStart,
             ) {
+                val titleFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                 AnimatedContent(
                     targetState = title,
                     modifier = Modifier.fillMaxWidth(),
                     transitionSpec = {
                         ContentTransform(
-                            targetContentEnter = fadeIn(tween(180)),
-                            initialContentExit = fadeOut(tween(120)),
+                            targetContentEnter = fadeIn(titleFadeSpec),
+                            initialContentExit = fadeOut(titleFadeSpec),
                         )
                     },
                     label = "subpageTitle",
@@ -583,11 +617,19 @@ private fun SettingsHomeScreen(
     settings: SettingsState,
     applets: AppletHost,
     appletPlacements: (AppletSpec<*>) -> List<AppletPlacement>,
+    plugins: PluginHost?,
+    launcherHost: LauncherHost<*>?,
+    wallpaperHost: WallpaperHost<*>?,
     onNavigate: (SettingsRoute) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         KonsHeroCard()
@@ -597,7 +639,14 @@ private fun SettingsHomeScreen(
             SettingsNavigationTile(
                 icon = Res.drawable.ic_palette,
                 title = "Appearance",
-                subtitle = "${settings.wallpaperKind.label} · ${settings.paletteStyle.name}",
+                subtitle = run {
+                    val wallpaperName = if (wallpaperHost != null && wallpaperHost.activeId != wallpaperHost.builtIn.id) {
+                        wallpaperHost.activeSpec.label
+                    } else {
+                        settings.wallpaperKind.label
+                    }
+                    "$wallpaperName · ${settings.paletteStyle.name}"
+                },
                 onClick = { onNavigate(SettingsRoute.Appearance) },
                 testTag = "nav-appearance",
             )
@@ -616,7 +665,11 @@ private fun SettingsHomeScreen(
             SettingsNavigationTile(
                 icon = Res.drawable.ic_apps,
                 title = "Launcher",
-                subtitle = "${settings.launcher.kind.label} view · ${if (settings.launcher.showPinned) "Pinned strip on" else "Pinned strip off"}",
+                subtitle = if (launcherHost != null && launcherHost.activeId != launcherHost.builtIn.id) {
+                    "${launcherHost.activeLabel} (plugin)"
+                } else {
+                    "${settings.launcher.kind.label} view · ${if (settings.launcher.showPinned) "Pinned strip on" else "Pinned strip off"}"
+                },
                 onClick = { onNavigate(SettingsRoute.Launcher) },
                 testTag = "nav-launcher",
             )
@@ -636,6 +689,22 @@ private fun SettingsHomeScreen(
                 onClick = { onNavigate(SettingsRoute.InputMethods) },
                 testTag = "nav-input-methods",
             )
+            if (plugins != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                val activeCount = plugins.records.count { it.state is PluginLoadState.Loaded }
+                val pendingCount = plugins.records.count { it.state is PluginLoadState.BlockedByTrust }
+                SettingsNavigationTile(
+                    icon = Res.drawable.ic_tune,
+                    title = "Plugins",
+                    subtitle = when {
+                        plugins.records.isEmpty() -> "JAR extensions & trust policy"
+                        pendingCount > 0 -> "$activeCount active · $pendingCount untrusted"
+                        else -> "$activeCount active of ${plugins.records.size}"
+                    },
+                    onClick = { onNavigate(SettingsRoute.Plugins) },
+                    testTag = "nav-plugins",
+                )
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             SettingsNavigationTile(
                 icon = Res.drawable.ic_dashboard,
@@ -652,12 +721,18 @@ private fun SettingsHomeScreen(
 private fun SettingsAppearanceScreen(
     settings: SettingsState,
     onSettingsChange: (SettingsState) -> Unit,
+    wallpaperHost: WallpaperHost<*>? = null,
     modifier: Modifier = Modifier,
 ) {
     val seed = LocalMonetSeed.current
     val scheme = MaterialTheme.colorScheme
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SectionTitle("Theme")
@@ -711,12 +786,26 @@ private fun SettingsAppearanceScreen(
         }
 
         SectionTitle("Wallpaper")
+        if (wallpaperHost != null && wallpaperHost.wallpapers.size > 1) {
+            SettingsCardGroup {
+                ProviderSelectorList(
+                    items = wallpaperHost.wallpapers.map { it.id to it.label },
+                    selectedId = wallpaperHost.activeId,
+                    onSelect = wallpaperHost::select,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
         SettingsCardGroup {
             Box(Modifier.padding(12.dp)) {
-                Wallpaper.Configurator(
-                    state = settings.wallpaperKind,
-                    onSet = { onSettingsChange(settings.copy(wallpaperKind = it)) },
-                )
+                if (wallpaperHost != null) {
+                    wallpaperHost.RenderActiveConfigurator()
+                } else {
+                    Wallpaper.Configurator(
+                        state = settings.wallpaperKind,
+                        onSet = { onSettingsChange(settings.copy(wallpaperKind = it)) },
+                    )
+                }
             }
         }
     }
@@ -734,8 +823,13 @@ private fun SettingsAppletsScreen(
     onMoveAppletOrder: (AppletSpec<*>, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         AppletConfiguratorList(
@@ -754,15 +848,77 @@ private fun SettingsAppletsScreen(
 @Composable
 private fun SettingsLauncherScreen(
     launcherConfigurator: @Composable () -> Unit,
+    launcherHost: LauncherHost<*>? = null,
+    modifier: Modifier = Modifier,
+) {
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    Column(
+        modifier
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (launcherHost != null && launcherHost.launchers.size > 1) {
+            SectionTitle("Launcher provider")
+            SettingsCardGroup {
+                ProviderSelectorList(
+                    items = launcherHost.launchers.map { it.id to it.label },
+                    selectedId = launcherHost.activeId,
+                    onSelect = launcherHost::select,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+        SettingsCardGroup {
+            Box(Modifier.padding(16.dp)) {
+                if (launcherHost != null) {
+                    launcherHost.RenderActiveConfigurator()
+                } else {
+                    launcherConfigurator()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderSelectorList(
+    items: List<Pair<String, String>>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier.selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        SettingsCardGroup {
-            Box(Modifier.padding(16.dp)) {
-                launcherConfigurator()
+        items.forEach { (id, label) ->
+            val selected = id == selectedId
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                    )
+                    .selectable(
+                        selected = selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(id) },
+                    )
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = selected, onClick = null)
+                Text(
+                    label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                )
             }
         }
     }
@@ -774,8 +930,13 @@ private fun SettingsKeybindsScreen(
     onOpenShortcuts: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         KeybindSettings(host = keybinds, onOpenShortcuts = onOpenShortcuts)
@@ -840,7 +1001,7 @@ private fun AppletPlacementCard(
     val config = applets.placement(kind)
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "appletAccordionChevron",
     )
     val headerColor by animateColorAsState(
@@ -926,12 +1087,11 @@ private fun AppletPlacementCard(
                             contentDescription = "${kind.label} enabled"
                         },
                     )
-                    IconButton(
-                        onClick = onToggleExpanded,
+                    Box(
                         modifier = Modifier
                             .size(36.dp)
                             .testTag("applet-settings-toggle-${kind.id}")
-                            .semantics {
+                            .semantics(mergeDescendants = true) {
                                 contentDescription = if (expanded) {
                                     "Collapse ${kind.label} settings"
                                 } else {
@@ -939,6 +1099,7 @@ private fun AppletPlacementCard(
                                 }
                                 stateDescription = if (expanded) "Expanded" else "Collapsed"
                             },
+                        contentAlignment = Alignment.Center,
                     ) {
                         ShellIcon(
                             Res.drawable.ic_expand_more,
@@ -954,8 +1115,10 @@ private fun AppletPlacementCard(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+                enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                    expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()),
+                exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                    shrinkVertically(MaterialTheme.motionScheme.fastEffectsSpec()),
             ) {
                 Column(
                     Modifier
@@ -989,7 +1152,6 @@ private fun AppletPlacementCard(
                         }
                         FilledTonalButton(
                             onClick = onAddApplet,
-                            shape = MaterialTheme.shapes.large,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                         ) {
                             Row(
@@ -1054,7 +1216,7 @@ private fun AppletPlacementRow(
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth(),
     ) {

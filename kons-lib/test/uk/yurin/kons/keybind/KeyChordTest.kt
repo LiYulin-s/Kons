@@ -64,4 +64,30 @@ class KeyChordTest {
         val failures = runCatching { KeyChord(BindingKey.A, 16) }.isFailure
         assertEquals(true, failures)
     }
+
+    @Test
+    fun typedKeycapChordsMapModifiersAndSpecialKeysExhaustively() {
+        val chord = KeyChord(
+            BindingKey.DirectionLeft,
+            KeyModifiers.Ctrl or KeyModifiers.Super or KeyModifiers.Alt or KeyModifiers.Shift,
+        ).toKeycapChord()
+        assertEquals(
+            KeycapChord(
+                listOf(
+                    Keycap.Special(SpecialKey.Ctrl),
+                    Keycap.Special(SpecialKey.Super),
+                    Keycap.Special(SpecialKey.Alt),
+                    Keycap.Special(SpecialKey.Shift),
+                    Keycap.Special(SpecialKey.ArrowLeft),
+                ),
+            ),
+            chord,
+        )
+        assertEquals("Ctrl+Super+Alt+Shift+←", chord.shortLabel())
+        assertEquals("Ctrl + Super + Alt + Shift + Left arrow", chord.spokenLabel())
+        assertEquals(Keycap.Special(SpecialKey.Escape), BindingKey.Escape.toKeycap())
+        assertEquals(Keycap.Special(SpecialKey.Space), BindingKey.Spacebar.toKeycap())
+        assertEquals(Keycap.Literal("F10"), BindingKey.F10.toKeycap())
+        assertEquals("Super+F10", KeyChord(BindingKey.F10, KeyModifiers.Super).shortLabel())
+    }
 }

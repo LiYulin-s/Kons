@@ -10,12 +10,16 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import uk.yurin.kons.layout.ActiveLayout
 import uk.yurin.kons.layout.FocusTransition
 import uk.yurin.kons.applet.AppletSpec
 import uk.yurin.kons.layout.LayoutGeometryContext
+import uk.yurin.kons.layout.LayoutRegistry
+import uk.yurin.kons.layout.createDefaultActiveLayout
 import uk.yurin.kons.window.WindowId
 import uk.yurin.kons.shell.layout.Layout
 import uk.yurin.kons.shell.layout.LayoutKind
+import uk.yurin.kons.shell.layout.builtInLayoutRegistry
 
 @JvmInline
 internal value class WorkspaceId(val value: Int)
@@ -63,8 +67,11 @@ internal data class Workspace(
     val id: WorkspaceId,
     val name: String,
     val slots: List<WorkspaceEntry>,
-    val layout: Layout = Layout.MainSub(),
+    val activeLayout: ActiveLayout<*> = LayoutKind.MainSub.spec.createDefaultActiveLayout(),
 ) {
+    val layout: Layout
+        get() = activeLayout.state as? Layout ?: Layout.MainSub()
+
     val windows: List<WindowId>
         get() = slots.mapNotNull { (it.content as? WorkspaceContent.Window)?.windowId }
 }
@@ -128,7 +135,10 @@ internal fun directionalNeighborIndex(rects: List<DpRect>, from: Int, direction:
 
 /** Shell-owned membership, focus and geometry. Native inventory enters only through [sync]. */
 @Stable
-internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
+internal class WindowManagerState(
+    initialWorkspaceCount: Int = 4,
+    val layoutRegistry: LayoutRegistry = builtInLayoutRegistry(),
+) {
     init {
         require(initialWorkspaceCount >= 1) { "At least one workspace is required" }
     }
@@ -136,7 +146,12 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
     private var arrangement by mutableStateOf(
         WorkspaceArrangement(
             workspaces = (1..initialWorkspaceCount).map { index ->
-                Workspace(WorkspaceId(index), "Workspace $index", emptyList())
+                Workspace(
+                    WorkspaceId(index),
+                    "Workspace $index",
+                    emptyList(),
+                    layoutRegistry.defaultLayoutSpec.createDefaultActiveLayout(),
+                )
             },
             activeWorkspaceId = WorkspaceId(1),
             minimized = emptySet(),
@@ -158,6 +173,7 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
 
     val workspaces: List<Workspace> get() = arrangement.workspaces
     val activeWorkspaceId: WorkspaceId get() = arrangement.activeWorkspaceId
+    val activeLayout: ActiveLayout<*> get() = activeWorkspace().activeLayout
     val layout: Layout get() = activeWorkspace().layout
     val minimized: Set<WindowId> get() = arrangement.minimized
     val maximizedSlot: SlotId? get() = arrangement.maximizedSlot
@@ -267,20 +283,50 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
     }
 
     fun selectLayout(kind: LayoutKind) {
+        selectLayout(kind.id)
+    }
+
+    fun selectLayout(id: String) {
         val active = activeWorkspace()
-        if (active.layout.kind == kind) return
-        replaceWorkspace(active.copy(layout = kind.create()))
+        if (active.activeLayout.id == id) return
+        val spec = layoutRegistry.find(id) ?: return
+        replaceWorkspace(active.copy(activeLayout = spec.createDefaultActiveLayout()))
+    }
+
+    fun cycleLayout(step: Int) {
+        selectLayout(layoutRegistry.nextId(activeLayout.id, step))
     }
 
     fun setLayout(next: Layout) {
+        setActiveLayout(ActiveLayout(next.spec, next))
+    }
+
+    fun setActiveLayout(next: ActiveLayout<*>) {
         val active = activeWorkspace()
-        if (active.layout.kind != next.kind) return
-        val normalized = next.spec.normalize(layoutGeometryContext(), next)
-        if (normalized != active.layout) replaceWorkspace(active.copy(layout = normalized))
+        if (active.activeLayout.id != next.id) return
+        val normalized = next.normalized(layoutGeometryContext())
+        if (normalized != active.activeLayout) replaceWorkspace(active.copy(activeLayout = normalized))
+    }
+
+    /** Resets any workspace whose layout belongs to an unloaded plugin back to the default built-in layout. */
+    fun reconcileAvailableLayouts() {
+        val base = arrangement
+        var changed = false
+        val updated = base.workspaces.map { workspace ->
+            if (layoutRegistry.contains(workspace.activeLayout.id)) {
+                workspace
+            } else {
+                changed = true
+                workspace.copy(activeLayout = layoutRegistry.defaultLayoutSpec.createDefaultActiveLayout())
+            }
+        }
+        if (changed) {
+            publishArrangement(base.copy(workspaces = updated))
+        }
     }
 
     fun setNiriFirstVisible(index: Int) {
-        val spec = activeWorkspace().layout as? Layout.Niri ?: return
+        val spec = activeWorkspace().activeLayout.state as? Layout.Niri ?: return
         setLayout(spec.copy(firstVisible = index))
     }
 
@@ -289,7 +335,7 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
 
     private fun Workspace.withIncoming(incoming: List<WorkspaceEntry>): List<WorkspaceEntry> {
         val focusedIndex = focusedSlot?.let { id -> slots.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
-        val insertAt = layout.spec.insertIncomingIndex(layout, slots.size, focusedIndex).coerceIn(0, slots.size)
+        val insertAt = activeLayout.insertIncomingIndex(slots.size, focusedIndex).coerceIn(0, slots.size)
         return slots.subList(0, insertAt) + incoming + slots.subList(insertAt, slots.size)
     }
 
@@ -400,7 +446,7 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
         val slots = activeSlots()
         if (focusedSlot != id) {
             val from = focusedSlot?.let(slots::indexOf)?.takeIf { it >= 0 }
-            publishFocusTransition(active.layout.focusTransition(active.layout, from, slots.indexOf(id), slots.size))
+            publishFocusTransition(active.activeLayout.focusTransition(from, slots.indexOf(id), slots.size))
         }
         focusedSlot = id
         if (requestFocus) {
@@ -409,8 +455,8 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
             slotFocusRequest = null
         }
         val focusedIndex = slots.indexOf(id)
-        val updatedLayout = active.layout.spec.onFocusSlot(layoutGeometryContext(), active.layout, focusedIndex)
-        if (updatedLayout != active.layout) setLayout(updatedLayout)
+        val updatedLayout = active.activeLayout.onFocusSlot(layoutGeometryContext(), focusedIndex)
+        if (updatedLayout != active.activeLayout) setActiveLayout(updatedLayout)
     }
 
     /** Reveals the target without disturbing its own or another workspace's exclusive mode. */
@@ -465,7 +511,7 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
     }
 
     private fun slotRects(slots: List<SlotId>): List<DpRect> =
-        layout.suggestedSlotRects(layout, slots.size, viewport, windowGap)
+        activeLayout.suggestedSlotRects(slots.size, viewport, windowGap)
 
     private fun hasSpecialSlot(slots: Collection<SlotId>): Boolean =
         fullscreenSlot?.let { it in slots } == true || maximizedSlot?.let { it in slots } == true
@@ -480,7 +526,7 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
     }
 
     private fun clampNiriScroll() {
-        setLayout(activeWorkspace().layout)
+        setActiveLayout(activeWorkspace().activeLayout)
     }
 
     fun minimize(id: WindowId) {
@@ -576,7 +622,7 @@ internal class WindowManagerState(initialWorkspaceCount: Int = 4) {
                     fromNumber = (fromIndex + 1).coerceAtLeast(1),
                     toNumber = toIndex + 1,
                     toName = targetWorkspace.name,
-                    layoutLabel = targetWorkspace.layout.label,
+                    layoutLabel = targetWorkspace.activeLayout.label,
                     slotCount = slotCount,
                     direction = direction,
                 )

@@ -42,13 +42,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -407,15 +410,41 @@ private fun CollapsedGridRow(
                     }
                 }
                 val isExpanded = expandedCellId == cell.id
+                val focusManager = LocalFocusManager.current
+                val intraCellExitTrap = remember(cell.id) { booleanArrayOf(false) }
 
                 Box(
                     modifier = Modifier
                         .weight(cell.spanCols.toFloat())
                         .bringIntoViewRequester(cellBringIntoView)
                         .focusRequester(cellRequester)
+                        .focusProperties {
+                            onExit = {
+                                if (intraCellExitTrap[0]) cancelFocusChange()
+                            }
+                        }
+                        .focusGroup()
                         .onKeyEvent { event ->
                             if (!controlsActive || event.type != KeyEventType.KeyDown) {
                                 return@onKeyEvent false
+                            }
+                            if (row.cells.size == 1 &&
+                                (event.key == Key.DirectionLeft || event.key == Key.DirectionRight)
+                            ) {
+                                val direction = if (event.key == Key.DirectionRight) {
+                                    FocusDirection.Next
+                                } else {
+                                    FocusDirection.Previous
+                                }
+                                val movedWithinCell = try {
+                                    intraCellExitTrap[0] = true
+                                    focusManager.moveFocus(direction)
+                                } finally {
+                                    intraCellExitTrap[0] = false
+                                }
+                                if (movedWithinCell) {
+                                    return@onKeyEvent true
+                                }
                             }
                             onArrowKey(placed, event.key)
                         },

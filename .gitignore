@@ -2,8 +2,9 @@
 .gradle/
 .kotlin
 build/
-# Downloaded by :skiko on first build (pinned, SHA-256 verified); never source.
+# Downloaded by :skiko and :wlroots on first build (pinned, SHA-256 verified); never source.
 skiko/dependencies/
+wlroots/dependencies/
 # IDE local state; the committed .idea project files stay tracked.
 .idea/workspace.xml
 .idea/shelf/

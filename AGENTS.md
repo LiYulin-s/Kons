@@ -26,10 +26,10 @@ The separate `wlroots` module owns protocols/lifecycles; `skiko` owns rendering.
 
 ## Development Commands
 
-Run from the repository root with JDK 25 selected:
+Run from the repository root with JDK 27 selected:
 
 ```sh
-export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
+export JAVA_HOME=/usr/lib/jvm/java-27-openjdk
 
 ./gradlew build
 # Routine tests: prevent inherited environment variables enabling native scenarios.
@@ -63,10 +63,10 @@ Unset native opt-ins for focused tests too. No CLI lint/formatter task is config
 
 ## Runtime/Tooling Preferences
 
-- Target Linux x86_64, JDK 25 and wlroots 0.21. Use the checked-in Gradle wrapper and version catalog. Gradle toolchain auto-download is disabled; select a local JDK 25 via `JAVA_HOME`.
-- Native builds require C/C++, CMake, Ninja, pkg-config, curl and the development libraries listed in README, including EGL/GLES, Wayland, X11 and dbus-1. Headless rendering still needs real EGL/GLES; X11 is a link dependency, not an AWT backend.
+- Target Linux x86_64, JDK 27 and a privately built pinned wlroots 0.21 (`wlroots/sources.lock.json`). Use the checked-in Gradle wrapper and version catalog. Gradle toolchain auto-download is disabled; select a local JDK 27 via `JAVA_HOME`. `kons-shell` runs with `-XX:+UseG1GC -Xmx512m` by default; OpenJDK AOTCache (`kons-shell.aot`) is trained with the same JVM flags via `:kons-shell:generateAotCache` and enabled automatically for `:kons-shell:run` and packaged distributions (opt out with `-PkonsAotCache=false` at build time or `KONS_DISABLE_AOT_CACHE=1` at runtime).
+- Native builds require C/C++, CMake, Meson (`>= 1.3`), Ninja, pkg-config, curl and the development libraries listed in README, including Wayland/libdrm/libinput/seatd/libdisplay-info/hwdata, EGL/GLES/GBM, X11 and dbus-1. No system `wlroots` package is required; `:wlroots` compiles and embeds its own `libwlroots-0.21.so`. Headless rendering still needs real EGL/GLES; X11 is a link dependency, not an AWT backend.
 - Preserve root Compose/Skiko substitutions and ABI alignment. Do not add upstream Skiko/AWT runtimes or use `publishToMavenLocal`. Compose still brings local Skiko/wlroots transitively into API dependency resolution; do not claim its resolved graph is native-free.
-- jextract provisioning belongs to its Gradle plugin. Change `wlroots/src/main/c/wlroots.h` and `jextract.args`, not generated Java; installed runtime libraries must match the generation headers.
+- jextract provisioning belongs to its Gradle plugin. Change `wlroots/src/main/c/wlroots.h` and `jextract.args`, not generated Java; `:wlroots:compileWlrootsNative` produces both the headers fed to `jextract` and the bundled `libwlroots-0.21.so` loaded by `WlrootsLibrary`.
 - Explicitly select nested Wayland or headless backends for QA; do not seize DRM from an existing desktop. Nested runs retain the parent's `XDG_RUNTIME_DIR`/display socket. Clients use the **new** `WAYLAND_DISPLAY` printed by Kons.
 
 ## Testing & QA

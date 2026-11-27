@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.yurin.kons.shell.applets.power
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -22,14 +22,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -60,6 +65,7 @@ import uk.yurin.kons.scope.PowerState
 import uk.yurin.kons.shell.ui.QuickControlTile
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.ShellIcon
+import uk.yurin.kons.shell.ui.keyboardScrollable
 
 internal val LocalShellExit = staticCompositionLocalOf<(() -> Unit)?> { null }
 
@@ -184,10 +190,23 @@ private fun PowerFullPanel(
 ) {
     var pendingAction by remember { mutableStateOf<PendingPowerAction?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    var hadPendingAction by remember { mutableStateOf(false) }
+    val panelFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(pendingAction) {
+        if (hadPendingAction && pendingAction == null) {
+            withFrameNanos { }
+            runCatching { panelFocusRequester.requestFocus() }
+        }
+        hadPendingAction = pendingAction != null
+    }
 
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .focusRequester(panelFocusRequester)
+            .focusGroup()
             .onPreviewKeyEvent { event ->
                 if (pendingAction != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                     pendingAction = null
@@ -196,7 +215,8 @@ private fun PowerFullPanel(
                     false
                 }
             }
-            .verticalScroll(rememberScrollState())
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -230,7 +250,7 @@ private fun PowerFullPanel(
 
         if (state.hasBattery) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -350,8 +370,13 @@ private fun PowerConfirmCard(
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val cancelFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(action) {
+        withFrameNanos { }
+        runCatching { cancelFocusRequester.requestFocus() }
+    }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -367,7 +392,10 @@ private fun PowerConfirmCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                OutlinedButton(onClick = onCancel) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.focusRequester(cancelFocusRequester),
+                ) {
                     Text("Cancel")
                 }
                 Spacer(Modifier.width(8.dp))

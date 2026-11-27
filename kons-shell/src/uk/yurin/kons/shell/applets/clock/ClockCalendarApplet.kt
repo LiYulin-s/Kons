@@ -26,6 +26,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,7 @@ import uk.yurin.kons.resources.ic_calendar_today
 import uk.yurin.kons.resources.ic_schedule
 import uk.yurin.kons.shell.ui.QuickControlTile
 import uk.yurin.kons.shell.ui.ShellIcon
+import uk.yurin.kons.shell.ui.keyboardScrollable
 
 internal val LocalWallClock = compositionLocalOf<() -> ZonedDateTime> { { ZonedDateTime.now() } }
 
@@ -152,10 +154,13 @@ private fun ClockCalendarFullView(
         initialDisplayedMonthMillis = todayUtcMillis,
     )
 
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

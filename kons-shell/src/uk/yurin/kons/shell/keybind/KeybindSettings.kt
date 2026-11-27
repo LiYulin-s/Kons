@@ -2,13 +2,12 @@ package uk.yurin.kons.shell.keybind
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,6 +41,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -51,6 +52,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.painterResource
 import uk.yurin.kons.resources.Res
@@ -62,9 +65,13 @@ import kotlinx.coroutines.launch
 import uk.yurin.kons.keybind.BindingKey
 import uk.yurin.kons.keybind.KeyChord
 import uk.yurin.kons.keybind.KeybindHost
+import uk.yurin.kons.keybind.SpecialKey
 import uk.yurin.kons.keybind.label
 import uk.yurin.kons.keybind.KeyModifiers
+import uk.yurin.kons.shell.ui.KbdChordAlternatives
+import uk.yurin.kons.shell.ui.KbdTone
 import uk.yurin.kons.shell.ui.SectionTitle
+import uk.yurin.kons.shell.ui.keycapIcon
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
 
@@ -80,6 +87,7 @@ internal fun KeybindSettings(
     onOpenShortcuts: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val filterFocusRequester = remember { FocusRequester() }
     var editing by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<List<KeyChord>>(emptyList()) }
     var filterQuery by remember { mutableStateOf("") }
@@ -94,8 +102,27 @@ internal fun KeybindSettings(
             onValueChange = { filterQuery = it },
             placeholder = { Text("Filter shortcuts") },
             leadingIcon = { ShellIcon(Res.drawable.ic_search, null, Modifier.size(18.dp)) },
+            trailingIcon = if (filterQuery.isNotEmpty()) {
+                {
+                    TooltipIconButton(
+                        icon = Res.drawable.ic_close,
+                        label = "Clear filter",
+                        onClick = {
+                            filterQuery = ""
+                            runCatching { filterFocusRequester.requestFocus() }
+                        },
+                        iconSize = 18.dp,
+                        modifier = Modifier.testTag("keybind-settings-filter-clear"),
+                    )
+                }
+            } else {
+                null
+            },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag("keybind-settings-filter"),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(filterFocusRequester)
+                .testTag("keybind-settings-filter"),
         )
         Row(
             Modifier.fillMaxWidth(),
@@ -117,7 +144,7 @@ internal fun KeybindSettings(
         }
         host.message?.let { message ->
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.fillMaxWidth(),
@@ -153,7 +180,7 @@ internal fun KeybindSettings(
             if (entries.isEmpty()) return@forEach
             SectionTitle(groupLabel)
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = MaterialTheme.shapes.largeIncreased,
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -163,16 +190,34 @@ internal fun KeybindSettings(
                         val expanded = editing == entry.id
                         val cardColor by animateColorAsState(
                             targetValue = if (expanded) {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                                MaterialTheme.colorScheme.secondaryContainer
                             } else {
                                 Color.Transparent
                             },
-                            animationSpec = tween(180),
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                             label = "keybindRowColor",
+                        )
+                        val rowContentColor by animateColorAsState(
+                            targetValue = if (expanded) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "keybindRowContentColor",
+                        )
+                        val rowIconColor by animateColorAsState(
+                            targetValue = if (expanded) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "keybindRowIconColor",
                         )
                         val chevronRotation by animateFloatAsState(
                             targetValue = if (expanded) 180f else 0f,
-                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                             label = "keybindChevron",
                         )
                         Column(Modifier.fillMaxWidth()) {
@@ -187,7 +232,8 @@ internal fun KeybindSettings(
                                 },
                                 enabled = editable,
                                 color = cardColor,
-                                shape = RoundedCornerShape(16.dp),
+                                contentColor = rowContentColor,
+                                shape = MaterialTheme.shapes.large,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 4.dp, vertical = 2.dp)
@@ -215,23 +261,21 @@ internal fun KeybindSettings(
                                         Icon(
                                             painterResource(Res.drawable.ic_expand_more),
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = rowIconColor,
                                             modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
                                         )
                                     }
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (chords.isEmpty()) {
-                                            Text(
-                                                "Disabled",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        } else {
-                                            chords.forEach { chord -> ChordToken(chord) }
-                                        }
+                                    if (chords.isEmpty()) {
+                                        Text(
+                                            "Disabled",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = rowIconColor,
+                                        )
+                                    } else {
+                                        KbdChordAlternatives(
+                                            chords = chords,
+                                            tone = if (expanded) KbdTone.Tonal else KbdTone.Neutral,
+                                        )
                                     }
                                 }
                             }
@@ -289,24 +333,6 @@ internal fun KeybindSettings(
     }
 }
 
-/** One key chord rendered as small tonal tokens, e.g. `Super` `←`. */
-@Composable
-private fun ChordToken(chord: KeyChord) {
-    val label = chord.label()
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-        )
-    }
-}
-
 @Composable
 internal fun ChordEditor(
     draft: List<KeyChord>,
@@ -320,7 +346,7 @@ internal fun ChordEditor(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
             ) {
                 ChordRow(
                     chord = chord,
@@ -335,7 +361,6 @@ internal fun ChordEditor(
         FilledTonalButton(
             onClick = { onDraftChange(draft + KeyChord(BindingKey.A)) },
             enabled = enabled,
-            shape = RoundedCornerShape(14.dp),
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -353,7 +378,7 @@ internal fun ChordEditor(
             )
         } else if (draft.any { it.modifiers == 0 }) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.fillMaxWidth(),
@@ -384,10 +409,10 @@ private fun ChordRow(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        ModifierChip("Ctrl", KeyModifiers.Ctrl, chord, enabled, onChange)
-        ModifierChip("Alt", KeyModifiers.Alt, chord, enabled, onChange)
-        ModifierChip("Super", KeyModifiers.Super, chord, enabled, onChange)
-        ModifierChip("Shift", KeyModifiers.Shift, chord, enabled, onChange)
+        ModifierChip(SpecialKey.Ctrl, KeyModifiers.Ctrl, chord, enabled, onChange)
+        ModifierChip(SpecialKey.Alt, KeyModifiers.Alt, chord, enabled, onChange)
+        ModifierChip(SpecialKey.Super, KeyModifiers.Super, chord, enabled, onChange)
+        ModifierChip(SpecialKey.Shift, KeyModifiers.Shift, chord, enabled, onChange)
         KeyPicker(chord.key, enabled, inlineKeyPicker) { onChange(chord.copy(key = it)) }
         TooltipIconButton(
             icon = Res.drawable.ic_close,
@@ -399,18 +424,25 @@ private fun ChordRow(
     }
 }
 
-/** Toggleable tonal chip; keeps the Checkbox role and state used by the editor tests. */
+/** Toggleable tactile keycap modifier chip; keeps the Checkbox role and state used by editor tests. */
 @Composable
 private fun ModifierChip(
-    label: String,
+    key: SpecialKey,
     bit: Int,
     chord: KeyChord,
     enabled: Boolean,
     onChange: (KeyChord) -> Unit,
 ) {
     val checked = chord.modifiers and bit != 0
+    val shape = MaterialTheme.shapes.extraSmall
+    val borderColor = if (checked) {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+    val icon = key.keycapIcon()
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = shape,
         color = if (checked) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
@@ -421,7 +453,9 @@ private fun ModifierChip(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
+            .clip(shape)
             .semantics(mergeDescendants = true) {}
             .toggleable(
                 value = checked,
@@ -432,11 +466,26 @@ private fun ModifierChip(
                 onChange(chord.copy(modifiers = modifiers))
             },
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
+        Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-        )
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            Text(
+                key.shortLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+            )
+        }
     }
 }
 

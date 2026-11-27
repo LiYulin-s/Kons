@@ -5,7 +5,7 @@ if(NOT DEFINED SKIA_DIR)
     message(FATAL_ERROR "SKIA_DIR must point at the extracted JetBrains Skia m150 release")
 endif()
 if(NOT DEFINED JAVA_HOME)
-    message(FATAL_ERROR "JAVA_HOME must point at JDK 25")
+    message(FATAL_ERROR "JAVA_HOME must point at JDK 27")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)

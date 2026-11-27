@@ -30,10 +30,22 @@ import uk.yurin.kons.capture.LocalCaptureService
 import uk.yurin.kons.display.DisplayEffectsHost
 import uk.yurin.kons.inputmethod.InputMethodHost
 import uk.yurin.kons.inputmethod.rememberInputMethodHost
+import uk.yurin.kons.launcher.LauncherHost
+import uk.yurin.kons.layout.LayoutRegistry
 import uk.yurin.kons.lyrics.host.LyricsHost
 import uk.yurin.kons.mpris.MediaArtworkLoader
 import uk.yurin.kons.mpris.MprisHost
+import uk.yurin.kons.plugin.PluginHost
+import uk.yurin.kons.plugin.ReservedComponentIds
+import uk.yurin.kons.shell.appearance.Wallpaper
+import uk.yurin.kons.shell.appearance.WallpaperPreferences
 import uk.yurin.kons.shell.inputmethod.InputMethodPreferenceState
+import uk.yurin.kons.shell.keybind.ShellAction
+import uk.yurin.kons.shell.launcher.Launcher
+import uk.yurin.kons.shell.launcher.LauncherState
+import uk.yurin.kons.shell.layout.LayoutKind
+import uk.yurin.kons.shell.layout.builtInLayoutRegistry
+import uk.yurin.kons.wallpaper.WallpaperHost
 import uk.yurin.kons.notification.DbusNotificationService
 import uk.yurin.kons.notification.NotificationHost
 import uk.yurin.kons.notification.NotificationsAdapter
@@ -69,6 +81,10 @@ internal class ShellSession(
     val store: ShellStateStore,
     val settings: SettingsHost,
     val applets: AppletHost,
+    val layoutRegistry: LayoutRegistry,
+    val launcherHost: LauncherHost<LauncherState>,
+    val wallpaperHost: WallpaperHost<WallpaperPreferences>,
+    val plugins: PluginHost,
     val notificationHost: NotificationHost,
     val notifications: NotificationsAdapter,
     val notificationService: DbusNotificationService,
@@ -108,6 +124,7 @@ internal class ShellSession(
             if (previous == null) failure = error else if (previous !== error) previous.addSuppressed(error)
         }
         for (resource in listOf<AutoCloseable>(
+            plugins,
             lyrics,
             media,
             system,
@@ -125,6 +142,11 @@ internal class ShellSession(
             }
         }
         closingScope.launch {
+            try {
+                plugins.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            }
             try {
                 lyrics.awaitClosed()
             } catch (error: Throwable) {
@@ -188,7 +210,8 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
     val scope = rememberCoroutineScope()
     val inputMethod = rememberInputMethodHost(scope)
     val session = remember(wlroots, graphics, windows, scope, portalPlatform, capture, inputMethod, startPortalEagerly) {
-        val wm = WindowManagerState()
+        val layoutRegistry = builtInLayoutRegistry()
+        val wm = WindowManagerState(layoutRegistry = layoutRegistry)
         val persistenceScope = CoroutineScope(
             scope.coroutineContext + Dispatchers.IO + SupervisorJob(scope.coroutineContext[Job]),
         )
@@ -207,6 +230,20 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
         )
         val store = ShellStateStore(scope = persistenceScope)
         val settings = SettingsHost(store, scope)
+        val launcherHost = LauncherHost(Launcher, settings.launcherPreferences, store.preferences)
+        val wallpaperHost = WallpaperHost(Wallpaper, settings.wallpaperPreferences, store.preferences)
+        val plugins = PluginHost(
+            parentScope = scope,
+            store = store.preferences,
+            dirs = dirs,
+            reservedIds = ReservedComponentIds(
+                applets = BuiltInApplets.mapTo(HashSet()) { it.id },
+                layouts = LayoutKind.entries.mapTo(HashSet()) { it.id },
+                launchers = setOf(Launcher.id),
+                wallpapers = setOf(Wallpaper.id),
+                keybinds = ShellAction.entries.mapTo(HashSet()) { it.id },
+            ),
+        )
         val notificationHost = NotificationHost(scope)
         val notifications = NotificationsAdapter(notificationHost)
         val appLauncher = AppLauncher(configureEnvironment = { environment ->
@@ -229,6 +266,10 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
             store = store,
             settings = settings,
             applets = AppletHost(BuiltInApplets, store.preferences),
+            layoutRegistry = layoutRegistry,
+            launcherHost = launcherHost,
+            wallpaperHost = wallpaperHost,
+            plugins = plugins,
             notificationHost = notificationHost,
             notifications = notifications,
             notificationService = DbusNotificationService(notificationHost, scope),
@@ -300,6 +341,9 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
     LaunchedEffect(session) {
         try {
             session.applets.hydrate()
+            session.launcherHost.hydrate()
+            session.wallpaperHost.hydrate()
+            session.plugins.hydrateAndScan()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {

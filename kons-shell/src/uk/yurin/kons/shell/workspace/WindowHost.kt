@@ -62,6 +62,7 @@ import kotlinx.coroutines.launch
 import uk.yurin.kons.applet.AppletHost
 import uk.yurin.kons.apps.DesktopApp
 import uk.yurin.kons.keybind.KeybindHost
+import uk.yurin.kons.launcher.LauncherHost
 import uk.yurin.kons.launcher.LauncherSpec
 import uk.yurin.kons.layout.LayoutConstraintException
 import uk.yurin.kons.layout.SlotLayout
@@ -118,8 +119,8 @@ internal class WorkspaceLayoutCoordinator(private val wm: WindowManagerState) {
         if (available.isEmpty() || area.width <= 0.dp || area.height <= 0.dp) return emptyMap()
         val special = render.fullscreenSlot ?: render.maximizedSlot
         if (special != null && special in available) return mapOf(special to area.toIntRect(density))
-        val plan = render.layout.planSlots(
-            render.layout, available.map { children.getValue(it) }, area, render.windowGap, density,
+        val plan = render.activeLayout.planSlots(
+            available.map { children.getValue(it) }, area, render.windowGap, density,
         )
         if (plan !is SlotPlan.Ready) return emptyMap()
         return available.mapIndexed { index, id -> id to plan.rects[index] }.toMap()
@@ -196,6 +197,7 @@ internal fun <S> WorkspaceArea(
     onMoveSlotToWorkspace: (SlotId, WorkspaceId) -> Boolean = wm::moveSlotToWorkspace,
     overlayOpen: Boolean = false,
     onPlacedWindows: (List<WindowId>) -> Unit = {},
+    launcherHost: LauncherHost<*>? = null,
 ) {
     val windowFlow = LocalWindows.current
     val windows by windowFlow.collectAsState()
@@ -292,7 +294,7 @@ internal fun <S> WorkspaceArea(
                             entry, workspaceId, wm, render, coordinator, appearance, area, drag,
                             byWindow, previewMenuWindow, launcher, launcherState, applets, keybinds, launches,
                             onPickApp, onOpenApplets, onDismissLaunch,
-                            onMoveSlotToWorkspace, overlayOpen, focusTargets,
+                            onMoveSlotToWorkspace, overlayOpen, focusTargets, launcherHost,
                         )
                     }
                 }
@@ -327,6 +329,7 @@ private fun <S> WorkspaceEntrySurface(
     onMoveToWorkspace: (SlotId, WorkspaceId) -> Boolean,
     overlayOpen: Boolean,
     focusTargets: MutableMap<SlotId, () -> Unit>,
+    launcherHost: LauncherHost<*>? = null,
 ) {
     val id = entry.id
     val content = wm.entry(id)?.content ?: entry.content
@@ -409,7 +412,7 @@ private fun <S> WorkspaceEntrySurface(
         WorkspaceContent.Launcher -> when (phase) {
             is ShellLaunchPhase.Launching -> phase.app.name
             is ShellLaunchPhase.Failed -> phase.app.name
-            else -> launcher.label
+            else -> launcherHost?.activeLabel ?: launcher.label
         }
     }
     val contentKey: Any = when (content) {
@@ -507,7 +510,7 @@ private fun <S> WorkspaceEntrySurface(
                 }
                 native(
                     state = WindowState(
-                        sizing = if (special || !render.layout.spec.respectWindowHintsInTiledSlot) WindowSizing.LayoutBounds else WindowSizing.RespectHints,
+                        sizing = if (special || !render.activeLayout.respectWindowHintsInTiledSlot) WindowSizing.LayoutBounds else WindowSizing.RespectHints,
                         configuration = WindowConfiguration(
                             maximized = wm.maximizedSlot == id, fullscreen = wm.fullscreenSlot == id,
                             tiled = !special,
@@ -531,6 +534,7 @@ private fun <S> WorkspaceEntrySurface(
                     onDismiss = onDismissLaunch,
                     modifier = Modifier.fillMaxSize().then(ShellContentSizing),
                     dragHandle = contentDragHandle, actions = { contentActions() },
+                    launcherHost = launcherHost,
                 )
             }
         }

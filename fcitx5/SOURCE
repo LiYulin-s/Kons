@@ -11,7 +11,7 @@ retained in those sources and in share/licenses. A binary must not be published
 without its matching source archive.
 
 Build the native runtime and corresponding-source archive from a Kons checkout:
-  export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
+  export JAVA_HOME=/usr/lib/jvm/java-27-openjdk
   ./gradlew :fcitx5:stageFcitxRuntime :fcitx5:sourceDist :kons-shell:installDist
 
 The source task writes fcitx5/build/distributions/kons-fcitx5-sources.tar.gz.

@@ -10,15 +10,21 @@ import uk.yurin.kons.keybind.BindingKey
 import uk.yurin.kons.keybind.KeyChord
 import uk.yurin.kons.keybind.KeyModifiers
 import uk.yurin.kons.keybind.KeybindDispatcher
+import uk.yurin.kons.keybind.KeybindEntry
 import uk.yurin.kons.keybind.KeybindHost
 import uk.yurin.kons.keybind.KeybindSpec
 import uk.yurin.kons.keybind.keybinds
 import uk.yurin.kons.keybind.modChords
 import uk.yurin.kons.keybind.toEntry
+import uk.yurin.kons.launcher.LauncherHost
 import uk.yurin.kons.launcher.LauncherSpec
+import uk.yurin.kons.layout.LayoutSpec
 import uk.yurin.kons.layout.LayoutStateController
+import uk.yurin.kons.layout.bindActiveLayoutKeybinds
+import uk.yurin.kons.plugin.PluginHost
 import uk.yurin.kons.preferences.PreferenceStore
 import uk.yurin.kons.scope.ShellScope
+import uk.yurin.kons.wallpaper.WallpaperHost
 import uk.yurin.kons.wallpaper.WallpaperSpec
 import uk.yurin.kons.window.WindowSlot
 import uk.yurin.kons.shell.appearance.Wallpaper
@@ -238,14 +244,19 @@ internal class ShellKeybinds(
     settings: SettingsHost,
     store: PreferenceStore?,
     private val toggleShortcutSheet: () -> Unit = {},
-    launcherSpec: LauncherSpec<LauncherState> = Launcher,
-    wallpaperSpec: WallpaperSpec<WallpaperPreferences> = Wallpaper,
+    private val launcherSpec: LauncherSpec<LauncherState> = Launcher,
+    private val wallpaperSpec: WallpaperSpec<WallpaperPreferences> = Wallpaper,
     private val toggleControlCenter: () -> Unit = {},
     private val openSettings: () -> Unit = {},
+    private val launcherHost: LauncherHost<*>? = null,
+    private val wallpaperHost: WallpaperHost<*>? = null,
+    private val pluginHost: PluginHost? = null,
 ) {
     private val coreCommands = coreShellKeybinds { executeShellAction(it) }
     private val launcherCommands = launcherSpec.bindKeybinds(settings.launcherPreferences)
     private val wallpaperCommands = wallpaperSpec.bindKeybinds(settings.wallpaperPreferences)
+    private val staticAppletIds = applets.registeredApplets.mapTo(HashSet()) { it.id }
+    private val staticLayoutIds = LayoutKind.entries.mapTo(HashSet()) { it.id }
 
     val host = KeybindHost(
         entries = buildList {
@@ -264,35 +275,74 @@ internal class ShellKeybinds(
         store = store,
     )
 
-    private val fixedHandlers: Map<String, KeybindSpec> = buildMap {
+    private val coreHandlers: Map<String, KeybindSpec> = buildMap {
         coreCommands.forEach { put(it.id, it) }
-        putAll(applets.keybinds)
         launcherCommands.forEach { put(it.id, it) }
         wallpaperCommands.forEach { put(it.id, it) }
     }
 
-    private data class LayoutBindingIdentity(val workspaceId: WorkspaceId, val kind: LayoutKind)
+    private data class LayoutBindingIdentity(val workspaceId: WorkspaceId, val layoutId: String)
 
     private val activeLayoutBinding by derivedStateOf(structuralEqualityPolicy()) {
-        LayoutBindingIdentity(wm.activeWorkspaceId, wm.layout.kind)
+        LayoutBindingIdentity(wm.activeWorkspaceId, wm.activeLayout.id)
     }
     private val handlers by derivedStateOf {
         val identity = activeLayoutBinding
+        val activeSpec = wm.layoutRegistry.find(identity.layoutId) ?: wm.activeLayout.spec
         buildMap {
-            putAll(fixedHandlers)
-            for (command in identity.kind.spec.bindKeybinds(layoutController(identity.workspaceId, identity.kind))) {
+            putAll(coreHandlers)
+            putAll(applets.keybinds)
+            launcherHost?.keybinds?.let(::putAll)
+            wallpaperHost?.keybinds?.let(::putAll)
+            pluginHost?.activeKeybinds?.forEach { owned -> put(owned.spec.id, owned.spec) }
+            for (command in bindLayoutCommands(identity.workspaceId, activeSpec)) {
                 put(command.id, command)
             }
         }
     }
     private val enabledOwnerIds by derivedStateOf {
-        applets.enabledOwnerIds + launcherSpec.id + wallpaperSpec.id
+        buildSet {
+            addAll(applets.enabledOwnerIds)
+            add(launcherHost?.activeId ?: launcherSpec.id)
+            add(wallpaperHost?.activeId ?: wallpaperSpec.id)
+            pluginHost?.activeKeybinds?.forEach { add(it.ownerId) }
+        }
     }
     private var dispatcherScope: ShellScope? = null
     private var dispatcher: KeybindDispatcher? = null
 
+    /** Synchronizes plugin-provided component and standalone keybinds into [KeybindHost]. */
+    fun syncDynamicCatalog(): List<String> {
+        val dynamic = buildList<KeybindEntry> {
+            for (applet in applets.registeredApplets) {
+                if (applet.id in staticAppletIds) continue
+                applets.boundKeybinds(applet).forEach { add(it.toEntry(ownerId = applet.id)) }
+            }
+            for (spec in wm.layoutRegistry.layouts) {
+                if (spec.id in staticLayoutIds) continue
+                for (command in bindLayoutCommands(wm.activeWorkspaceId, spec)) {
+                    add(command.toEntry(ownerId = spec.id, label = "${spec.label}: ${command.label}"))
+                }
+            }
+            launcherHost?.launchers?.forEach { spec ->
+                if (spec.id != launcherSpec.id) {
+                    launcherHost.boundKeybinds(spec).forEach { add(it.toEntry(ownerId = spec.id)) }
+                }
+            }
+            wallpaperHost?.wallpapers?.forEach { spec ->
+                if (spec.id != wallpaperSpec.id) {
+                    wallpaperHost.boundKeybinds(spec).forEach { add(it.toEntry(ownerId = spec.id)) }
+                }
+            }
+            pluginHost?.activeKeybinds?.forEach { owned ->
+                add(owned.spec.toEntry(ownerId = owned.ownerId))
+            }
+        }
+        return host.setDynamicEntries(dynamic)
+    }
+
     fun matchActionId(event: KeyEvent): String? =
-        host.matchActionId(event, enabledOwnerIds, activeLayoutBinding.kind.id)
+        host.matchActionId(event, enabledOwnerIds, activeLayoutBinding.layoutId)
 
     fun dispatchMatched(actionId: String, scope: ShellScope): Boolean {
         val currentDispatcher = if (dispatcherScope === scope) {
@@ -305,6 +355,26 @@ internal class ShellKeybinds(
         }
         return currentDispatcher.dispatchMatched(actionId)
     }
+
+    private fun bindLayoutCommands(workspaceId: WorkspaceId, spec: LayoutSpec<*>): List<KeybindSpec> =
+        spec.bindActiveLayoutKeybinds(
+            readTarget = {
+                if (wm.activeWorkspaceId != workspaceId) {
+                    throw CancellationException("Layout command target is no longer active")
+                }
+                val active = wm.workspaces.firstOrNull { it.id == workspaceId }?.activeLayout
+                if (active == null || active.id != spec.id) {
+                    throw CancellationException("Layout command target is no longer active")
+                }
+                active
+            },
+            writeTarget = { next ->
+                if (wm.activeWorkspaceId != workspaceId) {
+                    throw CancellationException("Layout command target is no longer active")
+                }
+                wm.setActiveLayout(next)
+            },
+        )
 
     /** A suspended command must never drift into a different workspace or layout. */
     internal fun layoutController(
@@ -398,8 +468,6 @@ internal class ShellKeybinds(
     }
 
     private fun cycleLayout(step: Int) {
-        val kinds = LayoutKind.entries
-        val next = (wm.layout.kind.ordinal + step).mod(kinds.size)
-        wm.selectLayout(kinds[next])
+        wm.cycleLayout(step)
     }
 }

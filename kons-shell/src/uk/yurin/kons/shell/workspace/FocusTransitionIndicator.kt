@@ -1,7 +1,6 @@
 package uk.yurin.kons.shell.workspace
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideIn
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,8 +71,10 @@ internal fun BoxScope.FocusTransitionIndicator(wm: WindowManagerState) {
     }
     AnimatedVisibility(
         visible = transition != null,
-        enter = fadeIn(tween(120)) + slideIn(tween(FocusTransitionMillis.toInt())) { from },
-        exit = fadeOut(tween(160)) + slideOut(tween(160)) { IntOffset(-from.x, -from.y) },
+        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+            slideIn(MaterialTheme.motionScheme.fastSpatialSpec()) { from },
+        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+            slideOut(MaterialTheme.motionScheme.fastSpatialSpec()) { IntOffset(-from.x, -from.y) },
         modifier = Modifier.align(alignment).padding(16.dp),
     ) {
         when (current) {
@@ -90,7 +90,7 @@ internal fun BoxScope.FocusTransitionIndicator(wm: WindowManagerState) {
                 }
             }
             is FocusTransition.Ordered -> Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 shadowElevation = 3.dp,

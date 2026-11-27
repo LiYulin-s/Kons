@@ -7,7 +7,6 @@ import androidx.compose.ui.unit.DpSize
 import uk.yurin.kons.scope.WindowManagement
 import uk.yurin.kons.scope.WindowSummary
 import uk.yurin.kons.scope.WorkspaceSummary
-import uk.yurin.kons.shell.layout.LayoutKind
 import uk.yurin.kons.shell.workspace.WindowManagerState
 import uk.yurin.kons.window.WindowId
 import uk.yurin.kons.window.WindowSlot
@@ -34,8 +33,8 @@ internal class WindowManagementImpl(
             WorkspaceSummary(
                 id = workspace.id.value,
                 name = workspace.name,
-                layoutId = workspace.layout.kind.id,
-                layoutLabel = workspace.layout.label,
+                layoutId = workspace.activeLayout.id,
+                layoutLabel = workspace.activeLayout.label,
                 slotCount = workspace.slots.size,
                 active = workspace.id == state.activeWorkspaceId,
             )
@@ -53,7 +52,7 @@ internal class WindowManagementImpl(
     override fun setWindowGap(gap: Dp) = state.setWindowGap(gap)
     override fun activateWorkspace(index: Int) = state.activateWorkspaceIndex(index)
     override fun cycleLayout(step: Int) {
-        state.selectLayout(LayoutKind.entries[(state.layout.kind.ordinal + step).mod(LayoutKind.entries.size)])
+        state.cycleLayout(step)
     }
 
     override fun focusWindow(id: WindowId): Boolean {

@@ -1,7 +1,10 @@
 # Exact system libraries loaded by the generated WlrootsNative class. These
 # are passed through jextract's arg-file support so the generated code keeps
 # using SymbolLookup.libraryLookup with the same sonames as the ABI target.
--l :libwlroots-0.21.so
+# libwlroots-0.21.so is intentionally NOT listed here: Kons builds and embeds a
+# private libwlroots-0.21.so in :wlroots, loaded via WlrootsLibrary.load() and
+# resolved through WlrootsNative's SymbolLookup.loaderLookup() fallback so a
+# host-installed wlroots with an incompatible ABI is never picked up.
 -l :libwayland-server.so.0
 -l :libxkbcommon.so.0
 -l :libEGL.so.1

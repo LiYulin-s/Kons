@@ -25,7 +25,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import uk.yurin.kons.keybind.KeybindHost
-import uk.yurin.kons.keybind.primaryHint
+import uk.yurin.kons.keybind.primaryHintChord
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_close_fullscreen
 import uk.yurin.kons.resources.ic_expand_more
@@ -33,7 +33,7 @@ import uk.yurin.kons.resources.ic_fullscreen
 import uk.yurin.kons.resources.ic_fullscreen_exit
 import uk.yurin.kons.resources.ic_open_in_full
 import uk.yurin.kons.shell.keybind.ShellAction
-import uk.yurin.kons.shell.ui.MenuShortcutBadge
+import uk.yurin.kons.shell.ui.KbdChord
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
 import uk.yurin.kons.shell.workspace.MaxWorkspaces
@@ -58,7 +58,7 @@ internal fun SlotActionsMenu(
     Box(modifier) {
         TooltipIconButton(Res.drawable.ic_expand_more, "$title actions", { expanded = !expanded })
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            val maxHint = keybinds?.primaryHint(ShellAction.ToggleMaximized.id)
+            val maxHint = keybinds?.primaryHintChord(ShellAction.ToggleMaximized.id)
             DropdownMenuItem(
                 text = { Text(if (maximized) "Restore" else "Maximize") },
                 leadingIcon = {
@@ -70,7 +70,7 @@ internal fun SlotActionsMenu(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (maxHint != null) {
-                            MenuShortcutBadge(maxHint)
+                            KbdChord(maxHint)
                         }
                         Checkbox(checked = maximized, onCheckedChange = null)
                     }
@@ -84,7 +84,7 @@ internal fun SlotActionsMenu(
                     onMaximizedChange(!maximized)
                 },
             )
-            val fullHint = keybinds?.primaryHint(ShellAction.ToggleFullscreen.id)
+            val fullHint = keybinds?.primaryHintChord(ShellAction.ToggleFullscreen.id)
             DropdownMenuItem(
                 text = { Text(if (fullscreen) "Exit fullscreen" else "Fullscreen") },
                 leadingIcon = {
@@ -96,7 +96,7 @@ internal fun SlotActionsMenu(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (fullHint != null) {
-                            MenuShortcutBadge(fullHint)
+                            KbdChord(fullHint)
                         }
                         Checkbox(checked = fullscreen, onCheckedChange = null)
                     }
@@ -112,11 +112,11 @@ internal fun SlotActionsMenu(
             )
             HorizontalDivider()
             workspaces.take(MaxWorkspaces).forEachIndexed { index, workspace ->
-                val moveHint = ShellAction.moveToWorkspaceAction(index)?.let { keybinds?.primaryHint(it.id) }
+                val moveHint = ShellAction.moveToWorkspaceAction(index)?.let { keybinds?.primaryHintChord(it.id) }
                 DropdownMenuItem(
                     text = { Text("Move to ${workspace.name}") },
                     trailingIcon = if (moveHint != null) {
-                        { MenuShortcutBadge(moveHint) }
+                        { KbdChord(moveHint) }
                     } else {
                         null
                     },

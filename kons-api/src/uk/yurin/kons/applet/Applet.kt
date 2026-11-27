@@ -90,6 +90,7 @@ class AppletSpec<C : Any> internal constructor(
     val popoverWidth: Dp,
     val popoverHeight: Dp,
     val wrapPopoverHeight: Boolean = false,
+    val flexibleCompactWidth: Boolean = false,
 ) {
     val hasConfigurator: Boolean get() = configuratorRenderer != null
     val hasGrid: Boolean get() = gridContributor != null
@@ -289,6 +290,7 @@ class AppletBuilder<C : Any> internal constructor(
     private var preferredPopoverWidth = 280.dp
     private var preferredPopoverHeight = 280.dp
     private var wrapPopoverHeight = false
+    private var flexibleCompactWidth = false
     private val keybindBindings = KeybindBindings<ComponentPreferences<C>>(id, KeybindActivation.GlobalWhenEnabled)
 
     fun defaultPreferences(provider: () -> C) {
@@ -365,6 +367,14 @@ class AppletBuilder<C : Any> internal constructor(
         wrapPopoverHeight = wrapHeight
     }
 
+    /**
+     * Allows the top-bar compact view to size its width dynamically (for example
+     * a multi-icon system tray strip) instead of being fixed to a single square icon.
+     */
+    fun flexibleCompactWidth(enabled: Boolean = true) {
+        flexibleCompactWidth = enabled
+    }
+
     fun keybinds(group: String = "Applets", block: KeybindsBuilder.(ComponentPreferences<C>) -> Unit) {
         keybindBindings.add(group, block)
     }
@@ -392,6 +402,7 @@ class AppletBuilder<C : Any> internal constructor(
             popoverWidth = preferredPopoverWidth,
             popoverHeight = preferredPopoverHeight,
             wrapPopoverHeight = wrapPopoverHeight,
+            flexibleCompactWidth = flexibleCompactWidth,
         )
     }
 }

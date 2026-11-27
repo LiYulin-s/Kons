@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -43,9 +44,14 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import uk.yurin.kons.applet.AppletHost
 import uk.yurin.kons.applet.AppletPlacementConfig
+import uk.yurin.kons.applet.AppletSpec
+import uk.yurin.kons.scope.PowerState
 import uk.yurin.kons.shell.applets.AppletSlotContent
 import uk.yurin.kons.shell.applets.BuiltInApplets
 import uk.yurin.kons.shell.applets.brightness.BrightnessApplet
+import uk.yurin.kons.shell.applets.inputmethod.InputMethodApplet
+import uk.yurin.kons.shell.applets.power.LocalShellExit
+import uk.yurin.kons.shell.applets.power.PowerApplet
 import uk.yurin.kons.shell.chrome.TopBar
 import uk.yurin.kons.shell.interaction.ShellDragState
 import uk.yurin.kons.shell.interaction.SlotActionsMenu
@@ -738,6 +744,199 @@ class TopBarTest {
             // Underlying workspace remains clickable with no residual scrim
             scene.click(Offset(500f, 400f))
             assertEquals(2, underlyingClicks)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun expandedTopBarHasCloseWorkspacesWithoutExitCompositorAndNavigatesThreeZonesKeyboardFlow() {
+        val wm = WindowManagerState(2)
+        wm.updateViewport(DpSize(1000.dp, 656.dp))
+        val applets = AppletHost(BuiltInApplets, null)
+        val drag = ShellDragState()
+        var expanded by mutableStateOf(true)
+        val shellScope = TestShellScope(owner, wm)
+        val scene = testShellScene(1000, 700, shellScope) {
+            MaterialTheme(motionScheme = MotionScheme.expressive()) {
+                Box(Modifier.fillMaxSize()) {
+                    TopBar(
+                        expanded = expanded,
+                        wm = wm,
+                        windows = emptyList(),
+                        applets = applets,
+                        drag = drag,
+                        reduceTransparency = false,
+                        onExpandedChange = { expanded = it },
+                        onLauncher = {},
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        fun root() = scene.semanticsOwners.single().rootSemanticsNode
+        fun findFocused(node: SemanticsNode): SemanticsNode? {
+            if (node.config.getOrNull(SemanticsProperties.Focused) == true) return node
+            return node.children.firstNotNullOfOrNull(::findFocused)
+        }
+        try {
+            scene.settle()
+            scene.awaitFrame("expanded controls ready") { findButtonDescription(root(), "Close workspaces") != null }
+            assertNull(findButtonDescription(root(), "Exit compositor"))
+            assertNull(findText(root(), "Exit compositor"))
+
+            // Zone 1: workspace 1 -> workspace 2 -> + button -> Enter creates workspace 3
+            assertEquals(WorkspaceId(1), wm.activeWorkspaceId)
+            scene.pressKey(Key.DirectionRight)
+            scene.pressKey(Key.DirectionRight)
+            assertEquals(
+                listOf("New workspace"),
+                findFocused(root())?.config?.getOrNull(SemanticsProperties.ContentDescription),
+            )
+            scene.pressKey(Key.Enter)
+            scene.settle()
+            assertEquals(3, wm.workspaces.size)
+            assertEquals(WorkspaceId(3), wm.activeWorkspaceId)
+            assertTrue(expanded, "creating workspace keeps expanded TopBar open")
+            scene.awaitFrame("new workspace focused") {
+                findTag(root(), "workspace-indicator-3")?.config?.getOrNull(SemanticsProperties.Focused) == true
+            }
+
+            // Delete removes focused workspace 3 and retains neighbor workspace 2 focus
+            scene.pressKey(Key.Delete)
+            scene.settle()
+            assertEquals(2, wm.workspaces.size)
+            scene.awaitFrame("neighbor workspace 2 focused") {
+                findTag(root(), "workspace-indicator-2")?.config?.getOrNull(SemanticsProperties.Focused) == true
+            }
+
+            // Zone 1 -> Zone 2 (LayoutSelector) -> Zone 3 (LayoutParameterControls Slider)
+            scene.pressKey(Key.DirectionDown)
+            assertNull(scene.focusedSliderNode())
+            scene.awaitFrame("layout selector focused") {
+                val focused = findFocused(root()) ?: return@awaitFrame false
+                findText(focused, "Main/Sub") != null || findText(focused, "BSP") != null
+            }
+
+            scene.pressKey(Key.DirectionDown)
+            scene.awaitFrame("parameter slider focused") { scene.focusedSliderNode() != null }
+            val ratioBefore = (wm.layout as Layout.MainSub).mainRatio
+            scene.pressKey(Key.DirectionRight)
+            assertTrue((wm.layout as Layout.MainSub).mainRatio > ratioBefore)
+
+            // Back up Zone 3 -> Zone 2 -> Zone 1
+            scene.pressKey(Key.DirectionUp)
+            assertNull(scene.focusedSliderNode())
+            scene.pressKey(Key.DirectionUp)
+            assertTrue(
+                findTag(root(), "workspace-indicator-2")?.config?.getOrNull(SemanticsProperties.Focused) == true,
+            )
+
+            // Close button collapses expanded drawer
+            scene.click(requireNotNull(findButtonDescription(root(), "Close workspaces")).boundsInRoot.center)
+            scene.settle()
+            assertFalse(expanded)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun compactAppletPopoverAutoFocusesChildCyclesCtrlTabSkippingEditorFocusAndHandlesNestedEscape() {
+        val wm = WindowManagerState(1)
+        wm.updateViewport(DpSize(1000.dp, 656.dp))
+        val applets = AppletHost(BuiltInApplets, null)
+        applets.enabledApplets.forEach { spec ->
+            val inBar = spec == BrightnessApplet || spec == InputMethodApplet || spec == PowerApplet
+            applets.setPlacement(spec, AppletPlacementConfig(enabled = inBar, inTopbar = inBar, inDrawer = false))
+        }
+        val system = TestSystemControls(
+            power = TestPowerControls(
+                PowerState(
+                    available = true,
+                    hasBattery = true,
+                    batteryPercentage = 80.0,
+                    canSuspend = true,
+                    canReboot = true,
+                    canPowerOff = true,
+                ),
+            ),
+        )
+        var selectedApplet by mutableStateOf<AppletSpec<*>?>(null)
+        val shellScope = TestShellScope(owner, wm, system = system)
+        val scene = testShellScene(1000, 700, shellScope) {
+            MaterialTheme(motionScheme = MotionScheme.expressive()) {
+                CompositionLocalProvider(LocalShellExit provides {}) {
+                    Box(Modifier.fillMaxSize()) {
+                        TopBar(
+                            expanded = false,
+                            wm = wm,
+                            windows = emptyList(),
+                            applets = applets,
+                            drag = ShellDragState(),
+                            reduceTransparency = false,
+                            onExpandedChange = {},
+                            onLauncher = {},
+                            selectedApplet = selectedApplet,
+                            onSelectApplet = { selectedApplet = it },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
+        fun root() = scene.semanticsOwners.single().rootSemanticsNode
+        fun sendChord(key: Key, ctrl: Boolean = false, shift: Boolean = false) {
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = ctrl, isShiftPressed = shift))
+            scene.frame()
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp, isCtrlPressed = ctrl, isShiftPressed = shift))
+            scene.frame()
+        }
+        fun popoverHasFocusedChild(): Boolean {
+            val surface = findTag(root(), "applet-popover-surface") ?: return false
+            fun hasFocusedDescendant(node: SemanticsNode): Boolean {
+                if (node != surface && node.config.getOrNull(SemanticsProperties.Focused) == true) return true
+                return node.children.any(::hasFocusedDescendant)
+            }
+            return hasFocusedDescendant(surface)
+        }
+        try {
+            scene.frame()
+            val brightnessChip = requireNotNull(findButtonDescription(root(), "Brightness"))
+            scene.click(brightnessChip.boundsInRoot.center)
+            scene.awaitFrame("brightness popover child focused") {
+                selectedApplet == BrightnessApplet && popoverHasFocusedChild()
+            }
+
+            // Ctrl+Tab cycles to next focusable applet (Power), skipping InputMethod (preservesEditorFocus)
+            sendChord(Key.Tab, ctrl = true)
+            scene.awaitFrame("power popover child focused") {
+                selectedApplet == PowerApplet && popoverHasFocusedChild()
+            }
+
+            // Ctrl+Shift+Tab cycles backward to Brightness
+            sendChord(Key.Tab, ctrl = true, shift = true)
+            scene.awaitFrame("cycled back to brightness") {
+                selectedApplet == BrightnessApplet && popoverHasFocusedChild()
+            }
+
+            // Ctrl+Tab back to Power, trigger Reboot confirmation, verify nested Escape cancels before dismiss
+            sendChord(Key.Tab, ctrl = true)
+            scene.awaitFrame("power popover ready") {
+                selectedApplet == PowerApplet && findText(root(), "Reboot") != null
+            }
+            scene.click(requireNotNull(findText(root(), "Reboot")).boundsInRoot.center)
+            scene.awaitFrame("confirm card open") { findText(root(), "Confirm Reboot") != null }
+
+            scene.pressKey(Key.Escape)
+            scene.awaitFrame("first Escape closes confirm card only") {
+                findText(root(), "Confirm Reboot") == null
+            }
+            assertEquals(PowerApplet, selectedApplet, "inner Escape must not dismiss the outer popover")
+
+            scene.pressKey(Key.Escape)
+            scene.frame(5)
+            assertNull(selectedApplet, "second Escape dismisses the popover")
         } finally {
             scene.close()
         }

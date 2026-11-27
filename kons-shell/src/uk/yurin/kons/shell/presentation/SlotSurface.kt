@@ -1,17 +1,16 @@
 package uk.yurin.kons.shell.presentation
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import uk.yurin.kons.shell.inputmethod.imePresentation
 import uk.yurin.kons.shell.workspace.SlotId
@@ -63,7 +62,7 @@ internal fun SlotFrame(
     overlay: @Composable BoxScope.() -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    val shape = if (fullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
+    val shape = if (fullscreen) RectangleShape else MaterialTheme.shapes.large
     val frameModifier = if (fullscreen) modifier else modifier.shadow(8.dp, shape)
     Box(frameModifier, propagateMinConstraints = true) {
         content()
@@ -74,7 +73,7 @@ internal fun SlotFrame(
                 } else {
                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                 },
-                animationSpec = tween(180),
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                 label = "slotFrameBorder",
             )
             Box(

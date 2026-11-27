@@ -974,4 +974,104 @@ class AppBrowserTest {
             scene.close()
         }
     }
+
+    @Test
+    fun gridAllows2ArrowNavigationAcrossRowsReturnsToSearchAndRedirectsTyping() {
+        val apps = (0..7).map { i -> app("app$i.desktop", if (i == 1) "Finder" else "App $i") }
+        val selected = mutableListOf<DesktopApp>()
+        val searchFocus = FocusRequester()
+        val scene = testShellScene(500, 560, TestShellScope(owner)) {
+            LaunchedEffect(Unit) { searchFocus.requestFocus() }
+            MaterialTheme {
+                AppBrowser(
+                    apps = apps,
+                    pinnedApps = emptyList(),
+                    iconLoader = null,
+                    state = LauncherState(kind = LauncherKind.Grid, gridMinCellWidthDp = 112),
+                    searchFocusRequester = searchFocus,
+                    onSelect = { selected += it },
+                    onDismiss = {},
+                )
+            }
+        }
+        try {
+            scene.frame()
+            fun focusedNode(): SemanticsNode? = scene.semanticsOwners.firstNotNullOfOrNull { owner ->
+                fun search(node: SemanticsNode): SemanticsNode? {
+                    if (node.config.getOrNull(SemanticsProperties.Focused) == true) return node
+                    return node.children.firstNotNullOfOrNull(::search)
+                }
+                search(owner.rootSemanticsNode)
+            }
+            fun searchEditableText(): String? = scene.semanticsOwners.firstNotNullOfOrNull { owner ->
+                findAllDescriptions(owner.rootSemanticsNode, "Search apps")
+                    .firstNotNullOfOrNull { it.config.getOrNull(SemanticsProperties.EditableText)?.text }
+            }
+
+            // Empty query: Right from Search jumps immediately horizontally across Row 0 (index 0 -> 1).
+            scene.pressAndReleaseKey(Key.DirectionRight)
+            scene.frame()
+            assertNotNull(findText(requireNotNull(focusedNode()), "Finder"))
+
+            // Down jumps to Row 1 (1 -> 5), Left moves 5 -> 4, Up jumps to 0, Up from Row 0 returns to Search.
+            scene.pressAndReleaseKey(Key.DirectionDown)
+            scene.frame()
+            assertNotNull(findText(requireNotNull(focusedNode()), "App 5"))
+            scene.pressAndReleaseKey(Key.DirectionLeft)
+            scene.frame()
+            assertNotNull(findText(requireNotNull(focusedNode()), "App 4"))
+            scene.pressAndReleaseKey(Key.DirectionUp)
+            scene.frame()
+            assertNotNull(findText(requireNotNull(focusedNode()), "App 0"))
+            scene.pressAndReleaseKey(Key.DirectionUp)
+            scene.frame()
+            assertTrue(
+                requireNotNull(focusedNode()).config.getOrNull(SemanticsProperties.ContentDescription)
+                    ?.contains("Search apps") == true,
+                "Up from Row 0 returns focus to Search field",
+            )
+
+            // Non-empty query keeps Left/Right for caret movement, while Down enters Grid and unlocks 2D arrows.
+            scene.pressAndReleaseKey(Key.A, 'a'.code)
+            scene.frame()
+            assertEquals("a", searchEditableText())
+            scene.pressAndReleaseKey(Key.DirectionLeft)
+            scene.frame()
+            assertTrue(
+                requireNotNull(focusedNode()).config.getOrNull(SemanticsProperties.ContentDescription)
+                    ?.contains("Search apps") == true,
+                "Left stays inside Search field when query is non-empty",
+            )
+            scene.pressAndReleaseKey(Key.DirectionDown)
+            scene.frame()
+            assertNotNull(findText(requireNotNull(focusedNode()), "App 5"))
+            scene.pressAndReleaseKey(Key.DirectionRight)
+            scene.frame()
+            assertNotNull(findText(requireNotNull(focusedNode()), "App 6"))
+
+            // Typing while focused on a Grid item returns to Search without inserting duplicate characters;
+            // Backspace while focused on a Grid item clears and returns to Search.
+            scene.pressAndReleaseKey(Key.Backspace)
+            scene.frame()
+            assertEquals("", searchEditableText())
+            assertTrue(
+                requireNotNull(focusedNode()).config.getOrNull(SemanticsProperties.ContentDescription)
+                    ?.contains("Search apps") == true,
+            )
+
+            scene.pressAndReleaseKey(Key.DirectionDown)
+            scene.frame()
+            assertNotNull(findText(requireNotNull(focusedNode()), "App 6"))
+            scene.pressAndReleaseKey(Key.F, 'f'.code)
+            scene.frame()
+            scene.pressAndReleaseKey(Key.I, 'i'.code)
+            scene.frame()
+            assertEquals("fi", searchEditableText(), "Type-to-search must insert each key once without AWT double-typing")
+            scene.pressAndReleaseKey(Key.Enter)
+            scene.frame()
+            assertEquals(listOf("Finder"), selected.map { it.name })
+        } finally {
+            scene.close()
+        }
+    }
 }

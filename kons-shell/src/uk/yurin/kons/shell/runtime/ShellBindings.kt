@@ -65,6 +65,9 @@ internal fun rememberShellKeybinds(
             applets = session.applets,
             settings = session.settings,
             store = session.store.preferences,
+            launcherHost = session.launcherHost,
+            wallpaperHost = session.wallpaperHost,
+            pluginHost = session.plugins,
         )
     }
 
@@ -105,6 +108,38 @@ internal fun ShellBindings(
             session.portal.start().exceptionOrNull()?.let { error ->
                 System.err.println("Kons portal backend unavailable: ${error.message}")
             }
+        }
+    }
+    LaunchedEffect(session.plugins.activeApplets) {
+        val removed = session.applets.setDynamicApplets(session.plugins.activeApplets)
+        for (applet in removed) {
+            session.wm.removeApplets(applet)
+            if (navigation.selectedTopbarApplet == applet) {
+                navigation.selectedTopbarApplet = null
+            }
+        }
+        keybinds.syncDynamicCatalog()
+    }
+    LaunchedEffect(session.plugins.activeLayouts) {
+        session.layoutRegistry.setDynamicLayouts(session.plugins.activeLayouts)
+        session.wm.reconcileAvailableLayouts()
+        keybinds.syncDynamicCatalog()
+    }
+    LaunchedEffect(session.plugins.activeLaunchers) {
+        session.launcherHost.setDynamicLaunchers(session.plugins.activeLaunchers)
+        keybinds.syncDynamicCatalog()
+    }
+    LaunchedEffect(session.plugins.activeWallpapers) {
+        session.wallpaperHost.setDynamicWallpapers(session.plugins.activeWallpapers)
+        keybinds.syncDynamicCatalog()
+    }
+    LaunchedEffect(session.plugins.activeKeybinds) {
+        keybinds.syncDynamicCatalog()
+    }
+    val portalWallpaperImage = session.settings.state.wallpaperKind.imagePath
+    LaunchedEffect(portalWallpaperImage) {
+        if (portalWallpaperImage != null && session.wallpaperHost.activeId != session.wallpaperHost.builtIn.id) {
+            session.wallpaperHost.select(session.wallpaperHost.builtIn.id)
         }
     }
     val fullscreen = session.workspaceRender.fullscreenSlot

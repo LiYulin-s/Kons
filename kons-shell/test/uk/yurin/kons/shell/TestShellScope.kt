@@ -72,9 +72,7 @@ internal class TestShellScope(
         notifications = notifications,
     ),
     override val displayEffects: DisplayEffectsHost = DisplayEffectsHost(),
-    override val shortcuts: Shortcuts = object : Shortcuts {
-        override fun hint(actionId: String): String? = null
-    },
+    override val shortcuts: Shortcuts = object : Shortcuts {},
     override val inputMethod: InputMethods = TestInputMethodControls(),
     override val media: MediaControls = TestMediaControls(),
     override val system: SystemControls = TestSystemControls(),

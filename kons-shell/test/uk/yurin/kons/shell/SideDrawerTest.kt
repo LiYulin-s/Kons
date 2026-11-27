@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -47,8 +48,12 @@ import org.jetbrains.skiko.SceneDispatcher
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import uk.yurin.kons.applet.AppletHost
+import uk.yurin.kons.applet.AppletPlacementConfig
+import uk.yurin.kons.applet.AppletSpec
+import uk.yurin.kons.shell.applets.BuiltInApplets
 import uk.yurin.kons.shell.chrome.LeftDrawer
 import uk.yurin.kons.shell.chrome.MorphingLeftDrawer
+import uk.yurin.kons.shell.chrome.computeGalleryRows
 import uk.yurin.kons.shell.interaction.ShellDragState
 import uk.yurin.kons.shell.interaction.onPressDragOrClick
 import uk.yurin.kons.shell.workspace.WindowManagerState
@@ -401,4 +406,155 @@ class SideDrawerTest {
         override fun requestFocus() = true
         override fun requestClose() = true
     }
+
+    @Test
+    fun computeGalleryRowsClustersMultiRowRectsAndFallsBackBeforeLayout() {
+        assertEquals(
+            listOf(listOf("a", "b", "c")),
+            computeGalleryRows(
+                ids = listOf("a", "b", "c"),
+                rects = mapOf("a" to Rect(0f, 0f, 80f, 32f)),
+            ),
+        )
+        val rows = computeGalleryRows(
+            ids = listOf("a", "b", "c", "d"),
+            rects = mapOf(
+                "b" to Rect(100f, 4f, 180f, 36f),
+                "d" to Rect(110f, 48f, 190f, 80f),
+                "a" to Rect(0f, 0f, 80f, 32f),
+                "c" to Rect(0f, 44f, 80f, 76f),
+            ),
+        )
+        assertEquals(listOf(listOf("a", "b"), listOf("c", "d")), rows)
+    }
+
+    @Test
+    fun emptyWindowsLeftDrawerFocusesFirstAppletNavigatesGallery2dAndKeepsOpenWithFeedback() {
+        val wm = WindowManagerState(2)
+        val applets = AppletHost(BuiltInApplets, null)
+        applets.enabledApplets.forEachIndexed { index, spec ->
+            applets.setPlacement(
+                spec,
+                AppletPlacementConfig(enabled = index < 5, inTopbar = false, inDrawer = false),
+            )
+        }
+        val firstApplet = applets.enabledApplets.first()
+        val placements = mutableListOf<Pair<AppletSpec<*>, WorkspaceId?>>()
+        val drag = ShellDragState()
+        var open by mutableStateOf(true)
+        val scene = testShellScene(900, 700, TestShellScope(owner, wm)) {
+            MaterialTheme(motionScheme = MotionScheme.expressive()) {
+                LeftDrawer(
+                    open = open,
+                    wm = wm,
+                    windows = emptyList(),
+                    applets = applets,
+                    drag = drag,
+                    reduceTransparency = false,
+                    onOpen = { open = true },
+                    onClose = { open = false },
+                    onPlaceApplet = { spec, workspaceId -> placements += spec to workspaceId },
+                    onMoveSlotToWorkspace = wm::moveSlotToWorkspace,
+                )
+            }
+        }
+        try {
+            scene.awaitSurface(expandedRect())
+            scene.awaitFrame("initial applet focus") {
+                scene.focused()?.let { focused ->
+                    findInSubtree(focused) {
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { run -> run.text == firstApplet.label } == true
+                    } != null
+                } == true
+            }
+            val emptyPlaceholder = requireNotNull(scene.text("No open windows"))
+            assertNull(emptyPlaceholder.config.getOrNull(SemanticsProperties.Focused))
+
+            scene.pressKey(Key.DirectionRight)
+            val afterRight = requireNotNull(scene.focused())
+            val secondLabel = applets.enabledApplets[1].label
+            assertNotNull(
+                findInSubtree(afterRight) {
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { run -> run.text == secondLabel } == true
+                },
+                "DirectionRight moves to the second gallery applet",
+            )
+
+            val boundsBeforeDown = afterRight.boundsInRoot
+            scene.pressKey(Key.DirectionDown)
+            val afterDown = requireNotNull(scene.focused())
+            assertTrue(
+                afterDown.boundsInRoot.top > boundsBeforeDown.top,
+                "DirectionDown moves to the next gallery row (${boundsBeforeDown.top} -> ${afterDown.boundsInRoot.top})",
+            )
+
+            scene.pressKey(Key.DirectionUp)
+            val afterUp = requireNotNull(scene.focused())
+            assertEquals(boundsBeforeDown.top, afterUp.boundsInRoot.top, 2f)
+
+            scene.pressKey(Key.Enter)
+            scene.awaitFrame("enter placement feedback") { scene.tag("left-drawer-feedback") != null }
+            assertTrue(open, "Enter placement keeps LeftDrawer open")
+            assertEquals(null, placements.last().second)
+
+            scene.pressKey(Key.Two)
+            scene.awaitFrame("workspace 2 placement feedback") {
+                scene.tag("left-drawer-feedback")?.let { banner ->
+                    findInSubtree(banner) {
+                        it.config.getOrNull(SemanticsProperties.Text)
+                            ?.any { run -> run.text.contains("Workspace 2") } == true
+                    } != null
+                } == true
+            }
+            assertTrue(open, "Numbered placement keeps LeftDrawer open")
+            assertEquals(WorkspaceId(2), placements.last().second)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun leftDrawerTabReachesWindowActionsWithoutStoppingOnInnerCloseGrip() {
+        val id = WindowId(1)
+        val wm = WindowManagerState(2)
+        wm.sync(listOf(id))
+        val slot = windowSlot(fixtureHandle(id))
+        val applets = AppletHost(emptyList(), null)
+        val drag = ShellDragState()
+        var open by mutableStateOf(true)
+        val scene = testShellScene(900, 700, TestShellScope(owner, wm, windowsProvider = { listOf(slot) })) {
+            MaterialTheme(motionScheme = MotionScheme.expressive()) {
+                LeftDrawer(
+                    open = open,
+                    wm = wm,
+                    windows = listOf(slot),
+                    applets = applets,
+                    drag = drag,
+                    reduceTransparency = false,
+                    onOpen = { open = true },
+                    onClose = { open = false },
+                    onMoveSlotToWorkspace = wm::moveSlotToWorkspace,
+                )
+            }
+        }
+        try {
+            scene.awaitSurface(expandedRect())
+            scene.awaitFrame("window row focused") { scene.focused() != null }
+            val visitedDescriptions = mutableListOf<String>()
+            repeat(12) {
+                scene.focused()
+                    ?.config
+                    ?.getOrNull(SemanticsProperties.ContentDescription)
+                    ?.forEach { visitedDescriptions += it }
+                scene.pressKey(Key.Tab)
+            }
+            assertFalse("Close window list" in visitedDescriptions, "inner 12dp close grip is excluded from Tab order")
+            assertTrue("Close window" in visitedDescriptions, "window row Close action remains reachable via Tab")
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun findInSubtree(node: SemanticsNode, predicate: (SemanticsNode) -> Boolean): SemanticsNode? =
+        if (predicate(node)) node else node.children.firstNotNullOfOrNull { findInSubtree(it, predicate) }
 }

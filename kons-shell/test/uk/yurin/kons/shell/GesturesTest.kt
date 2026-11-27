@@ -324,7 +324,6 @@ class GesturesTest {
                             activeDrawer = if (expanded) ActiveDrawer.Top else ActiveDrawer.None
                         },
                         onLauncher = {},
-                        onExit = {},
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -383,7 +382,6 @@ class GesturesTest {
                             activeDrawer = if (expanded) ActiveDrawer.Top else ActiveDrawer.None
                         },
                         onLauncher = {},
-                        onExit = {},
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

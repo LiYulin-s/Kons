@@ -20,45 +20,64 @@ import uk.yurin.kons.scope.ShellScope
  * Binds registered definitions to one live preference handle each. A null [store]
  * explicitly selects an in-memory host. Rendering and commands share the same
  * handle; only an explicit preference update is persisted.
+ *
+ * Built-in applets stay fixed; dynamic plugin applets can be added or removed at runtime
+ * via [setDynamicApplets].
  */
 @Stable
 class AppletHost(
     registeredApplets: List<AppletSpec<*>>,
     private val store: PreferenceStore? = null,
 ) {
-    val registeredApplets: List<AppletSpec<*>> = registeredApplets.toList()
-
-    private val applets: Map<String, HostedApplet> = run {
+    private val builtInApplets: List<AppletSpec<*>> = registeredApplets.toList()
+    private val builtInById: Map<String, HostedApplet> = run {
         val ids = HashSet<String>()
-        this.registeredApplets.forEach { spec ->
+        builtInApplets.forEach { spec ->
             require(ids.add(spec.id)) { "Duplicate applet id '${spec.id}'" }
         }
-        this.registeredApplets.associate { spec -> spec.id to bind(spec) }
+        builtInApplets.associate { spec -> spec.id to bind(spec) }
     }
 
-    /** All registered commands, bound once; activation is determined separately. */
-    val keybinds: Map<String, KeybindSpec> = buildMap {
-        applets.values.forEach { applet ->
-            applet.keybinds.forEach { command ->
-                require(put(command.id, command) == null) { "Duplicate action id '${command.id}'" }
+    private var dynamicSpecs by mutableStateOf<List<AppletSpec<*>>>(emptyList())
+    private var appletsById by mutableStateOf<Map<String, HostedApplet>>(builtInById)
+
+    private val allRegistered = derivedStateOf(structuralEqualityPolicy()) {
+        builtInApplets + dynamicSpecs
+    }
+
+    val registeredApplets: List<AppletSpec<*>> get() = allRegistered.value
+
+    private val keybindsState = derivedStateOf {
+        buildMap {
+            appletsById.values.forEach { applet ->
+                applet.keybinds.forEach { command ->
+                    require(put(command.id, command) == null) { "Duplicate action id '${command.id}'" }
+                }
             }
         }
     }
 
+    /** All registered commands, bound once per live applet; activation is determined separately. */
+    val keybinds: Map<String, KeybindSpec> get() = keybindsState.value
+
     private val ordered = derivedStateOf(structuralEqualityPolicy()) {
-        this.registeredApplets.withIndex().sortedWith(
-            compareBy<IndexedValue<AppletSpec<*>>> { registered(it.value.id).placement.order }
+        val currentMap = appletsById
+        allRegistered.value.withIndex().sortedWith(
+            compareBy<IndexedValue<AppletSpec<*>>> { currentMap[it.value.id]?.placement?.order ?: Int.MAX_VALUE }
                 .thenBy { it.index },
         ).map { it.value }
     }
     private val enabled = derivedStateOf(structuralEqualityPolicy()) {
-        ordered.value.filter { registered(it.id).placement.enabled }
+        val currentMap = appletsById
+        ordered.value.filter { currentMap[it.id]?.placement?.enabled == true }
     }
     private val topbar = derivedStateOf(structuralEqualityPolicy()) {
-        enabled.value.filter { registered(it.id).placement.inTopbar }
+        val currentMap = appletsById
+        enabled.value.filter { currentMap[it.id]?.placement?.inTopbar == true }
     }
     private val drawer = derivedStateOf(structuralEqualityPolicy()) {
-        enabled.value.filter { registered(it.id).placement.inDrawer }
+        val currentMap = appletsById
+        enabled.value.filter { currentMap[it.id]?.placement?.inDrawer == true }
     }
     private val owners = derivedStateOf(structuralEqualityPolicy()) {
         enabled.value.mapTo(linkedSetOf()) { it.id }
@@ -70,8 +89,52 @@ class AppletHost(
     val drawerApplets: List<AppletSpec<*>> get() = drawer.value
     val enabledOwnerIds: Set<String> get() = owners.value
 
+    fun contains(id: String): Boolean = id in appletsById
+
     suspend fun hydrate() {
-        applets.values.forEach { it.hydrate() }
+        appletsById.values.toList().forEach { it.hydrate() }
+    }
+
+    /**
+     * Replaces the dynamic (plugin) applet set, hydrating newly added applets from [store]
+     * while preserving persisted settings of unloaded applets on disk.
+     * Returns the list of applets that were removed.
+     */
+    suspend fun setDynamicApplets(specs: List<AppletSpec<*>>): List<AppletSpec<*>> {
+        val seen = HashSet<String>(builtInById.keys)
+        val accepted = ArrayList<AppletSpec<*>>(specs.size)
+        for (spec in specs) {
+            require(seen.add(spec.id)) { "Duplicate applet id '${spec.id}'" }
+            accepted += spec
+        }
+
+        val previousDynamic = dynamicSpecs
+        val previousMap = appletsById
+        val nextMap = LinkedHashMap<String, HostedApplet>(builtInById.size + accepted.size)
+        nextMap.putAll(builtInById)
+
+        val newlyBound = ArrayList<HostedApplet>()
+        for (spec in accepted) {
+            val existing = previousMap[spec.id] as? BoundApplet<*>
+            if (existing != null && existing.spec === spec) {
+                nextMap[spec.id] = existing
+            } else {
+                val created = bind(spec)
+                nextMap[spec.id] = created
+                newlyBound += created
+            }
+        }
+
+        // Hydrate before publishing so newly loaded applets never flash default preferences.
+        for (applet in newlyBound) {
+            applet.hydrate()
+        }
+
+        appletsById = nextMap
+        dynamicSpecs = accepted
+
+        val nextIds = accepted.mapTo(HashSet()) { it.id }
+        return previousDynamic.filter { it.id !in nextIds }
     }
 
     fun placement(spec: AppletSpec<*>): AppletPlacementConfig = registered(spec.id).placement
@@ -111,7 +174,7 @@ class AppletHost(
         modifier: Modifier = Modifier,
         scope: ShellScope = LocalShellScope.current,
     ) {
-        registered(spec.id).RenderCompact(modifier, scope)
+        appletsById[spec.id]?.RenderCompact(modifier, scope)
     }
 
     /** The live chip label; applets without a dynamic label return the catalog label. */
@@ -119,7 +182,7 @@ class AppletHost(
     fun RenderCompactLabel(
         spec: AppletSpec<*>,
         scope: ShellScope = LocalShellScope.current,
-    ): String = registered(spec.id).RenderCompactLabel(scope)
+    ): String = appletsById[spec.id]?.RenderCompactLabel(scope) ?: spec.label
 
     @Composable
     fun RenderFull(
@@ -127,7 +190,7 @@ class AppletHost(
         modifier: Modifier = Modifier,
         scope: ShellScope = LocalShellScope.current,
     ) {
-        registered(spec.id).RenderFull(modifier, scope)
+        appletsById[spec.id]?.RenderFull(modifier, scope)
     }
 
     /** Contributes [spec]'s grid items using its shared preference handle. */
@@ -145,7 +208,7 @@ class AppletHost(
         expanded: Boolean = false,
     ) {
         CompositionLocalProvider(LocalAppletTileExpanded provides expanded) {
-            registered(spec.id).RenderTile(onExpand, modifier, scope)
+            appletsById[spec.id]?.RenderTile(onExpand, modifier, scope)
         }
     }
 
@@ -155,11 +218,11 @@ class AppletHost(
         modifier: Modifier = Modifier,
         scope: ShellScope = LocalShellScope.current,
     ) {
-        registered(spec.id).RenderConfigurator(modifier, scope)
+        appletsById[spec.id]?.RenderConfigurator(modifier, scope)
     }
 
     private fun registered(id: String): HostedApplet =
-        requireNotNull(applets[id]) { "Unknown applet id '$id'" }
+        requireNotNull(appletsById[id]) { "Unknown applet id '$id'" }
 
     private fun <C : Any> bind(spec: AppletSpec<C>): HostedApplet = BoundApplet(spec, store)
 }

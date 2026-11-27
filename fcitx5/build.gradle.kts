@@ -11,7 +11,7 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(25)
+    jvmToolchain(27)
     sourceSets {
         getByName("main") {
             kotlin.srcDir("src")

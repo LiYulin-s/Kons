@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -222,17 +221,22 @@ private fun BluetoothDeviceCard(
     onRemove: () -> Unit,
 ) {
     val container = if (device.connected) {
-        MaterialTheme.colorScheme.primaryContainer
+        MaterialTheme.colorScheme.secondaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val content = if (device.connected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
+        MaterialTheme.colorScheme.onSecondaryContainer
     } else {
         MaterialTheme.colorScheme.onSurface
     }
+    val supporting = if (device.connected) {
+        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = container,
         contentColor = content,
         modifier = Modifier.fillMaxWidth(),
@@ -256,7 +260,7 @@ private fun BluetoothDeviceCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = device.name,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -271,8 +275,8 @@ private fun BluetoothDeviceCard(
                     }.joinToString(" · ")
                     Text(
                         text = details,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = content.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = supporting,
                     )
                 }
             }

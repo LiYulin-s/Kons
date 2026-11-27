@@ -1,13 +1,10 @@
 package uk.yurin.kons.shell.workspace
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,6 +28,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
@@ -65,17 +62,20 @@ internal fun BoxScope.WorkspaceSwitchIndicator(wm: WindowManagerState) {
     val direction = current?.direction ?: 1
     val totalWorkspaces = wm.workspaces.size.coerceAtLeast(1)
 
+    val fadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val slideEnterSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
+    val slideExitSpec = MaterialTheme.motionScheme.fastEffectsSpec<IntOffset>()
     AnimatedVisibility(
         visible = transition != null,
         modifier = Modifier
             .align(Alignment.TopCenter)
             .padding(top = 20.dp)
             .zIndex(8f),
-        enter = fadeIn(tween(150)) + slideInHorizontally(
-            animationSpec = tween(200, easing = FastOutSlowInEasing),
+        enter = fadeIn(fadeSpec) + slideInHorizontally(
+            animationSpec = slideEnterSpec,
         ) { width -> (width / 3) * direction },
-        exit = fadeOut(tween(180)) + slideOutHorizontally(
-            animationSpec = tween(180, easing = FastOutSlowInEasing),
+        exit = fadeOut(fadeSpec) + slideOutHorizontally(
+            animationSpec = slideExitSpec,
         ) { width -> -(width / 4) * direction },
     ) {
         if (current != null) {
@@ -85,12 +85,10 @@ internal fun BoxScope.WorkspaceSwitchIndicator(wm: WindowManagerState) {
                 else -> "${current.slotCount} slots"
             }
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.95f),
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                tonalElevation = 8.dp,
                 shadowElevation = 8.dp,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .testTag("workspace-switch-indicator")
                     .semantics {

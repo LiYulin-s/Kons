@@ -2,9 +2,11 @@ package uk.yurin.kons.keybind
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.input.key.KeyEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
@@ -42,8 +44,9 @@ fun KeybindSpec.toEntry(ownerId: String? = null, label: String = this.label): Ke
 )
 
 /**
- * Persisted per-action overrides over a static command catalog, plus session-only
- * external registrations. Passing null for [store] selects an in-memory host.
+ * Persisted per-action overrides over a static command catalog plus optional
+ * dynamic plugin entries and session-only external registrations. Passing null
+ * for [store] selects an in-memory host.
  * All routing mutations, lease closure and suspending calls belong to the owner
  * thread; persistence resumes on that same thread before changing host state.
  */
@@ -52,19 +55,32 @@ class KeybindHost(
     entries: List<KeybindEntry>,
     private val store: PreferenceStore?,
 ) : Shortcuts {
-    /** The static settings catalog; external actions never appear here. */
-    val entries: List<KeybindEntry> = entries.toList()
-    private val json = Json { ignoreUnknownKeys = true }
-    private val entryById: Map<String, KeybindEntry> = buildMap {
-        for (entry in entries) {
+    private val staticEntries: List<KeybindEntry> = entries.toList()
+    private val staticById: Map<String, KeybindEntry> = buildMap {
+        for (entry in staticEntries) {
             require(entry.id !in this) { "Duplicate keybind action id: ${entry.id}" }
             put(entry.id, entry)
         }
     }
+    private var dynamicEntries by mutableStateOf<List<KeybindEntry>>(emptyList())
+    private var entryById: Map<String, KeybindEntry> = staticById
+    private val allEntries = derivedStateOf(structuralEqualityPolicy()) {
+        staticEntries + dynamicEntries
+    }
+
+    /** The visible settings catalog (core, built-in components, and active plugins); external actions never appear here. */
+    val entries: List<KeybindEntry> get() = allEntries.value
+
+    private val json = Json { ignoreUnknownKeys = true }
     private val externalByOwner = LinkedHashMap<String, ExternalRegistration>()
+
+    /** Persisted overrides for currently unloaded plugin actions, retained across saves. */
+    private var deferredOverrides: Map<String, List<KeyChord>> = emptyMap()
 
     var actionOverrides: Map<String, List<KeyChord>> by mutableStateOf(emptyMap())
         private set
+
+    private var dynamicFallbacks: Set<String> = emptySet()
 
     private var compiledTables: CompiledTables by mutableStateOf(compile(emptyMap()).getOrThrow())
     var ready: Boolean by mutableStateOf(false)
@@ -76,12 +92,17 @@ class KeybindHost(
 
     /** Effective chords for [id]; an empty list means disabled or unknown. */
     fun chords(id: String): List<KeyChord> {
-        entryById[id]?.let { return actionOverrides[id] ?: it.defaultChords }
+        entryById[id]?.let { entry ->
+            if (id in dynamicFallbacks && id !in actionOverrides) return emptyList()
+            return actionOverrides[id] ?: entry.defaultChords
+        }
         for (registration in externalByOwner.values) {
             registration.chords[id]?.let { return it }
         }
         return emptyList()
     }
+
+    override fun chord(actionId: String): KeycapChord? = primaryHintChord(actionId)
 
     override fun hint(actionId: String): String? = primaryHint(actionId)
 
@@ -116,10 +137,99 @@ class KeybindHost(
         } catch (_: Throwable) {
             defaultsWith("Shortcuts could not be loaded; using defaults.")
         }
+        deferredOverrides = loaded.deferred
         actionOverrides = loaded.overrides
         compiledTables = loaded.compiled
         message = loaded.message
         ready = true
+    }
+
+    /**
+     * Updates dynamic (plugin-contributed) keybind entries without breaking core or user shortcuts.
+     * Any dynamic entry whose chords collide with an existing binding is registered unbound and
+     * reported in the returned warning list.
+     */
+    fun setDynamicEntries(dynamic: List<KeybindEntry>): List<String> {
+        val warnings = ArrayList<String>()
+        val accepted = ArrayList<KeybindEntry>(dynamic.size)
+        val seen = HashSet<String>(staticById.keys)
+        for (entry in dynamic) {
+            if (!seen.add(entry.id)) {
+                warnings += "Skipped duplicate plugin shortcut '${entry.id}'."
+                continue
+            }
+            accepted += entry
+        }
+
+        val nextEntryById = LinkedHashMap<String, KeybindEntry>(staticById.size + accepted.size)
+        nextEntryById.putAll(staticById)
+        for (entry in accepted) nextEntryById[entry.id] = entry
+
+        // Move overrides between active and deferred maps as plugins load/unload.
+        val allKnownOverrides = LinkedHashMap<String, List<KeyChord>>(deferredOverrides)
+        allKnownOverrides.putAll(actionOverrides)
+        val nextActiveOverrides = LinkedHashMap<String, List<KeyChord>>()
+        val nextDeferredOverrides = LinkedHashMap<String, List<KeyChord>>()
+        for ((id, chords) in allKnownOverrides) {
+            if (id in nextEntryById) nextActiveOverrides[id] = chords else nextDeferredOverrides[id] = chords
+        }
+
+        // Compile static + external entries first, then layer dynamic entries conflict-safely.
+        val baseOverrides = nextActiveOverrides.filterKeys { it in staticById }
+        val resolvedDynamicOverrides = LinkedHashMap(nextActiveOverrides)
+        val fallbacks = HashSet<String>()
+
+        var runningDynamic = emptyList<KeybindEntry>()
+        var compiled = compile(
+            overrides = baseOverrides,
+            external = externalByOwner,
+            dynamicCatalog = emptyList(),
+            fallbackIds = emptySet(),
+            catalogById = nextEntryById,
+        ).getOrElse {
+            compile(
+                overrides = actionOverrides.filterKeys { it in staticById },
+                external = externalByOwner,
+                dynamicCatalog = emptyList(),
+                fallbackIds = emptySet(),
+                catalogById = nextEntryById,
+            ).getOrThrow()
+        }
+
+        for (entry in accepted) {
+            val candidateDynamic = runningDynamic + entry
+            val attempt = compile(
+                overrides = resolvedDynamicOverrides,
+                external = externalByOwner,
+                dynamicCatalog = candidateDynamic,
+                fallbackIds = fallbacks,
+                catalogById = nextEntryById,
+            )
+            if (attempt.isSuccess) {
+                runningDynamic = candidateDynamic
+                compiled = attempt.getOrThrow()
+            } else {
+                warnings += "Plugin shortcut '${entry.label}' was left unbound: ${attempt.exceptionOrNull()?.message}"
+                resolvedDynamicOverrides.remove(entry.id)
+                fallbacks += entry.id
+                runningDynamic = candidateDynamic
+                compiled = compile(
+                    overrides = resolvedDynamicOverrides,
+                    external = externalByOwner,
+                    dynamicCatalog = runningDynamic,
+                    fallbackIds = fallbacks,
+                    catalogById = nextEntryById,
+                ).getOrThrow()
+            }
+        }
+
+        dynamicEntries = accepted
+        entryById = nextEntryById
+        dynamicFallbacks = fallbacks
+        deferredOverrides = nextDeferredOverrides
+        actionOverrides = resolvedDynamicOverrides
+        compiledTables = compiled
+        return warnings
     }
 
     /**
@@ -133,8 +243,7 @@ class KeybindHost(
     ): Result<Unit> = runCatching {
         val registration = externalRegistration(ownerId, entries, chords)
         compile(actionOverrides, externalByOwner + (ownerId to registration)).getOrThrow()
-        Unit
-    }
+    }.map {}
 
     /**
      * Registers caller-owned, globally unique action IDs until the returned lease
@@ -191,7 +300,6 @@ class KeybindHost(
         if (!ready || saving) return false
         return commit(emptyMap())
     }
-
 
     /** Validate before publishing; rejected candidates never alter stored data. */
     private suspend fun commit(candidate: Map<String, List<KeyChord>>): Boolean {
@@ -261,6 +369,9 @@ class KeybindHost(
     private fun compile(
         overrides: Map<String, List<KeyChord>>,
         external: Map<String, ExternalRegistration> = externalByOwner,
+        dynamicCatalog: List<KeybindEntry> = dynamicEntries,
+        fallbackIds: Set<String> = dynamicFallbacks,
+        catalogById: Map<String, KeybindEntry> = entryById,
     ): Result<CompiledTables> = runCatching {
         val globalChords = LinkedHashMap<KeyChord, KeybindEntry>()
         val layoutChordsByOwner = LinkedHashMap<String, LinkedHashMap<KeyChord, KeybindEntry>>()
@@ -283,12 +394,20 @@ class KeybindHost(
             }
         }
 
-        for (entry in entries) {
+        for (entry in staticEntries) {
             addChords(entry, overrides[entry.id] ?: entry.defaultChords)
+        }
+        for (entry in dynamicCatalog) {
+            val chords = when {
+                entry.id in overrides -> overrides.getValue(entry.id)
+                entry.id in fallbackIds -> emptyList()
+                else -> entry.defaultChords
+            }
+            addChords(entry, chords)
         }
         for (registration in external.values) {
             for (entry in registration.entries) {
-                require(entry.id !in entryById && externalActionIds.add(entry.id)) {
+                require(entry.id !in catalogById && externalActionIds.add(entry.id)) {
                     "Duplicate keybind action id: ${entry.id}"
                 }
                 addChords(entry, registration.chords.getValue(entry.id))
@@ -314,6 +433,7 @@ class KeybindHost(
 
     private class Loaded(
         val overrides: Map<String, List<KeyChord>>,
+        val deferred: Map<String, List<KeyChord>>,
         val compiled: CompiledTables,
         val message: String?,
     )
@@ -322,10 +442,16 @@ class KeybindHost(
         val root = runCatching { json.parseToJsonElement(raw) }.getOrNull() as? JsonObject
             ?: return defaultsWith("Shortcut settings are not a valid JSON object; using defaults.")
         val parsed = LinkedHashMap<String, List<KeyChord>>()
+        val deferred = LinkedHashMap<String, List<KeyChord>>()
         val notes = ArrayList<String>()
+        val externalIds = externalByOwner.values.flatMapTo(HashSet()) { reg -> reg.entries.map { it.id } }
         for ((id, element) in root) {
-            val entry = entryById[id] ?: continue
+            val entry = entryById[id]
             val chords = parseChords(element)
+            if (entry == null) {
+                if (id !in externalIds && chords != null) deferred[id] = chords
+                continue
+            }
             if (chords == null) {
                 notes += "Ignored invalid shortcuts for ${entry.label}; that action uses its default."
             } else {
@@ -334,9 +460,9 @@ class KeybindHost(
         }
         val compiled = compile(parsed).getOrElse { failure ->
             notes += "${failure.message}; all shortcuts use their defaults."
-            return defaultsWith(notes.joinToString(" "))
+            return defaultsWith(notes.joinToString(" "), deferred)
         }
-        return Loaded(parsed, compiled, notes.takeIf { it.isNotEmpty() }?.joinToString(" "))
+        return Loaded(parsed, deferred, compiled, notes.takeIf { it.isNotEmpty() }?.joinToString(" "))
     }
 
     /** null means this action's whole override must fall back. */
@@ -353,10 +479,14 @@ class KeybindHost(
         return chords.distinct()
     }
 
-    private fun defaultsWith(message: String?): Loaded {
+    private fun defaultsWith(
+        message: String?,
+        deferred: Map<String, List<KeyChord>> = emptyMap(),
+    ): Loaded {
         val compiled = compile(emptyMap()).getOrElse {
             return Loaded(
                 actionOverrides,
+                deferred,
                 compiledTables,
                 listOfNotNull(
                     message,
@@ -364,27 +494,31 @@ class KeybindHost(
                 ).joinToString(" "),
             )
         }
-        return Loaded(emptyMap(), compiled, message)
+        return Loaded(emptyMap(), deferred, compiled, message)
     }
 
     private fun encode(overrides: Map<String, List<KeyChord>>): String = buildJsonObject {
+        val externalIds = externalByOwner.values.flatMapTo(HashSet()) { reg -> reg.entries.map { it.id } }
         for (entry in entries) {
             val chords = overrides[entry.id] ?: continue
-            put(
-                entry.id,
-                buildJsonArray {
-                    for (chord in chords) {
-                        add(
-                            json.encodeToJsonElement(
-                                StoredKeyChord.serializer(),
-                                StoredKeyChord(chord.key.name, chord.modifiers),
-                            ),
-                        )
-                    }
-                },
-            )
+            put(entry.id, encodeChords(chords))
+        }
+        for ((id, chords) in deferredOverrides) {
+            if (id in entryById || id in externalIds) continue
+            put(id, encodeChords(chords))
         }
     }.toString()
+
+    private fun encodeChords(chords: List<KeyChord>): JsonArray = buildJsonArray {
+        for (chord in chords) {
+            add(
+                json.encodeToJsonElement(
+                    StoredKeyChord.serializer(),
+                    StoredKeyChord(chord.key.name, chord.modifiers),
+                ),
+            )
+        }
+    }
 
     private companion object {
         const val KeybindingsKey = "keybindings"

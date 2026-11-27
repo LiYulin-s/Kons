@@ -41,9 +41,10 @@ internal fun TooltipIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     iconSize: Dp = 24.dp,
+    tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
 ) {
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(tooltipPosition),
         tooltip = { PlainTooltip { Text(label) } },
         state = rememberTooltipState(),
     ) {
@@ -64,9 +65,10 @@ internal fun TooltipIconToggleButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     iconSize: Dp = 24.dp,
+    tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
 ) {
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(tooltipPosition),
         tooltip = { PlainTooltip { Text(label) } },
         state = rememberTooltipState(),
     ) {

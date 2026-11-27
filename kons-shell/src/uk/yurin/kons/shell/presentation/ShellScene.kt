@@ -82,7 +82,7 @@ internal fun ShellScene(
         LocalMediaArtworkLoader provides session.mediaArtwork,
         LocalShellExit provides session.requestExit,
     ) {
-        KonsTheme(Wallpaper, settings.wallpaperKind, settings) { onThemeColor ->
+        KonsTheme(session.wallpaperHost, settings) { onThemeColor ->
             val seed = LocalMonetSeed.current.convert(ColorSpaces.Srgb)
             val appearance = remember(settings.darkTheme, seed) {
                 PortalAppearance(settings.darkTheme, seed.red.toDouble(), seed.green.toDouble(), seed.blue.toDouble())
@@ -143,7 +143,7 @@ private fun ShellWorkspace(
 ) {
     val settings = session.settings.state
     val fullscreen = session.workspaceRender.fullscreenSlot != null
-    WallpaperContent(Wallpaper, settings.wallpaperKind, settings.darkTheme, onThemeColor)
+    WallpaperContent(session.wallpaperHost, settings.darkTheme, onThemeColor)
     WorkspaceArea(
         wm = session.wm,
         previewMenuWindow = navigation.previewMenuWindow,
@@ -166,6 +166,7 @@ private fun ShellWorkspace(
                 navigation.previewMenuWindow = navigation.previewMenuWindow?.takeIf { it in placed } ?: placed.firstOrNull()
             }
         },
+        launcherHost = session.launcherHost,
     )
 }
 
@@ -198,7 +199,6 @@ private fun BoxScope.ShellChromeLayer(
                 enabled = !session.drag.isActive,
             ),
             keybinds = keybinds.host,
-            onExit = session.requestExit,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -259,6 +259,9 @@ private fun BoxScope.ShellControlCenter(
         onMoveAppletOrder = { applet, delta -> session.applets.moveOrder(applet, delta) },
         onOpenShortcuts = navigation::openShortcuts,
         settingsBackStack = navigation.settingsBackStack,
+        plugins = session.plugins,
+        launcherHost = session.launcherHost,
+        wallpaperHost = session.wallpaperHost,
         modifier = Modifier.fillMaxSize(),
     )
 }

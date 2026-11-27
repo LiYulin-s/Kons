@@ -203,20 +203,20 @@ def assert_test_results(module, classes, started):
 
 def prerequisites(environment, interactive):
     commands = ["dbus-daemon", "dbus-send", "pipewire", "wireplumber", "pw-cli", "pw-dump",
-                "python3", "cc", "pkg-config", "wayland-scanner", "update-desktop-database", "chromium"]
+                "python3", "cc", "meson", "ninja", "pkg-config", "wayland-scanner", "update-desktop-database", "chromium"]
     missing = [command for command in commands if shutil.which(command, path=environment.get("PATH")) is None]
     for executable in ("/usr/lib/xdg-desktop-portal", "/usr/lib/xdg-document-portal", "/usr/lib/xdg-permission-store"):
         if not os.access(executable, os.X_OK):
             missing.append(executable)
     if missing:
         raise SmokeFailure("Missing native portal prerequisites: " + ", ".join(missing))
-    capture(["pkg-config", "--exists", "libpipewire-0.3", "libspa-0.2", "wayland-client", "wlroots-0.21", "egl", "glesv2"], environment)
+    capture(["pkg-config", "--exists", "libpipewire-0.3", "libspa-0.2", "wayland-client", "wayland-server", "libdrm", "pixman-1", "egl", "glesv2", "gbm", "libinput", "libseat", "libdisplay-info", "hwdata"], environment)
     capture(["/usr/bin/python", "-c", "import dbus,gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk,Gio"], environment)
     if not Path(environment.get("JAVA_HOME", ""), "bin/java").is_file():
-        raise SmokeFailure("Select JDK 25 with JAVA_HOME (for example /usr/lib/jvm/java-25-openjdk)")
+        raise SmokeFailure("Select JDK 27 with JAVA_HOME (for example /usr/lib/jvm/java-27-openjdk)")
     version = capture([Path(environment["JAVA_HOME"]) / "bin/java", "--version"], environment).splitlines()[0]
-    if not version.split()[1].split(".")[0].split("-")[0] == "25":
-        raise SmokeFailure(f"JDK 25 is required, selected: {version}")
+    if not version.split()[1].split(".")[0].split("-")[0] == "27":
+        raise SmokeFailure(f"JDK 27 is required, selected: {version}")
 
 
 def isolated_environment(root, prefix, backend, outputs, original):
@@ -326,7 +326,7 @@ def main():
     artifacts.mkdir(parents=True)
     (artifacts.parent / "runner-latest.txt").write_text(str(artifacts) + "\n")
     original = os.environ.copy()
-    original.setdefault("JAVA_HOME", "/usr/lib/jvm/java-25-openjdk")
+    original.setdefault("JAVA_HOME", "/usr/lib/jvm/java-27-openjdk")
     report = {"backend": args.backend, "outputs": args.outputs, "prefix": str(prefix), "status": "running",
               "sandbox": {"executed": False, "reason": "not requested"}, "tests": []}
     root = Path(tempfile.mkdtemp(prefix="kons-portal-smoke-"))

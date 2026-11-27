@@ -1,4 +1,7 @@
+import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.testing.Test
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
@@ -44,5 +47,12 @@ allprojects {
 }
 
 subprojects {
+    // Kotlin 2.4.21 caps bytecode output at JVM 26 while compiling and running
+    // on the JDK 27 toolchain; align KotlinCompile and JavaCompile to 26 across
+    // all modules.
+    tasks.withType<KotlinCompile>().configureEach {
+        compilerOptions.jvmTarget.set(JvmTarget.JVM_26)
+    }
+    tasks.withType<JavaCompile>().configureEach { options.release.set(26) }
     tasks.withType<Test>().configureEach { useJUnitPlatform() }
 }

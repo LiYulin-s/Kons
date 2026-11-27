@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -16,14 +17,21 @@ import androidx.compose.ui.unit.dp
 import uk.yurin.kons.scope.DisplayEffects
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.SettingSwitch
+import uk.yurin.kons.shell.ui.keyboardScrollable
 
 @Composable
 internal fun BrightnessPanel(
     effects: DisplayEffects,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier
+            .fillMaxWidth()
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BrightnessControls(effects)

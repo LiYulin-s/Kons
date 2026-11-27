@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,8 +33,11 @@ import uk.yurin.kons.config.ComponentPreferences
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_photo_camera
 import uk.yurin.kons.scope.ShellScope
+import uk.yurin.kons.shell.ui.KbdChord
+import uk.yurin.kons.shell.ui.KbdTone
 import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
+import uk.yurin.kons.shell.ui.keyboardScrollable
 
 @Composable
 internal fun ScreenshotPanel(
@@ -41,8 +45,14 @@ internal fun ScreenshotPanel(
     scope: ShellScope,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
     Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier
+            .fillMaxWidth()
+            .keyboardScrollable(scrollState, coroutineScope)
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenshotControls(preferences, scope)
@@ -57,7 +67,7 @@ internal fun ScreenshotControls(
 ) {
     val capture = scope.screenCapture
     val latestCapture = capture.lastCapture
-    val hint = scope.shortcuts.hint(ScreenshotApplet.actionId("capture"))
+    val shortcut = scope.shortcuts.chord(ScreenshotApplet.actionId("capture"))
     Column(
         modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -69,7 +79,6 @@ internal fun ScreenshotControls(
                 }
             },
             enabled = !capture.isCapturing,
-            shape = MaterialTheme.shapes.large,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -94,19 +103,8 @@ internal fun ScreenshotControls(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (hint != null) {
-                    Surface(
-                        shape = MaterialTheme.shapes.extraSmall,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ) {
-                        Text(
-                            text = hint,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+                if (shortcut != null) {
+                    KbdChord(chord = shortcut, tone = KbdTone.OnPrimary)
                 }
             }
         }

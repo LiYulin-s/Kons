@@ -15,10 +15,10 @@ group = "uk.yurin.skiko"
 version = "0.150.2-kons.1"
 
 kotlin {
-    jvmToolchain(25)
+    jvmToolchain(27)
 
     compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_25)
+        jvmTarget.set(JvmTarget.JVM_26)
         // The Skia bindings use the internal interop marker for their raw
         // pointer entry points.
         freeCompilerArgs.add("-opt-in=org.jetbrains.skiko.InternalSkikoApi")
@@ -121,7 +121,7 @@ val configureSkikoNative by tasks.registering(Exec::class) {
     val buildDir = nativeBuildDir.get().asFile
     val outputDir = nativeLibrary.get().asFile.parentFile
     val javaHome = project.javaToolchains
-        .launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) }
+        .launcherFor { languageVersion.set(JavaLanguageVersion.of(27)) }
         .get()
         .metadata
         .installationPath

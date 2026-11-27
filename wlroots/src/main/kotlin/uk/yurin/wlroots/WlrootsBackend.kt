@@ -191,6 +191,7 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
         private set
 
     init {
+        WlrootsLibrary.load()
         try {
             configureEnvironment()
             requireRuntimeDirectory()

@@ -16,17 +16,19 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
- * Draws a borderless Material 3 focus state layer (12% content overlay) on custom non-ripple
- * focusables such as drag-or-click surfaces or plain focusable containers.
+ * Draws a Material 3 Expressive focus state layer (12% content overlay) and a 2dp secondary
+ * outline clipped to [shape] on custom focusables such as drag-or-click surfaces or plain containers.
  */
 @Composable
 internal fun Modifier.shellFocusHighlight(
@@ -35,6 +37,7 @@ internal fun Modifier.shellFocusHighlight(
 ): Modifier {
     var focused by remember { mutableStateOf(false) }
     val stateColor = LocalContentColor.current.copy(alpha = 0.12f)
+    val ringColor = MaterialTheme.colorScheme.secondary
     return this
         .onFocusChanged { state ->
             focused = if (includeDescendants) state.hasFocus else state.isFocused
@@ -42,9 +45,12 @@ internal fun Modifier.shellFocusHighlight(
         .drawWithContent {
             drawContent()
             if (focused) {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(outline = outline, color = stateColor)
                 drawOutline(
-                    outline = shape.createOutline(size, layoutDirection, this),
-                    color = stateColor,
+                    outline = outline,
+                    color = ringColor,
+                    style = Stroke(width = 2.dp.toPx()),
                 )
             }
         }

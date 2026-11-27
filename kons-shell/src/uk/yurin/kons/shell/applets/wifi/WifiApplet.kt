@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -23,13 +22,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -191,7 +194,7 @@ private fun WifiFullPanel(
 
         if (state.primaryType == NetworkKind.Ethernet) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.fillMaxWidth(),
@@ -289,17 +292,22 @@ private fun WifiNetworkRow(
     onCancelPassword: () -> Unit,
 ) {
     val container = if (network.connected) {
-        MaterialTheme.colorScheme.primaryContainer
+        MaterialTheme.colorScheme.secondaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val content = if (network.connected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
+        MaterialTheme.colorScheme.onSecondaryContainer
     } else {
         MaterialTheme.colorScheme.onSurface
     }
+    val supporting = if (network.connected) {
+        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = container,
         contentColor = content,
         modifier = Modifier.fillMaxWidth(),
@@ -317,20 +325,20 @@ private fun WifiNetworkRow(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = network.ssid,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     val subtitle = when {
                         busy -> "Connecting…"
-                        network.connected -> "Connected · Tap to disconnect"
+                        network.connected -> "Connected · ${network.strength}%"
                         network.saved -> "Saved · ${network.strength}%"
                         else -> "${network.strength}%"
                     }
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = content.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = supporting,
                     )
                 }
                 if (network.secured) {
@@ -338,6 +346,11 @@ private fun WifiNetworkRow(
                 }
             }
             if (expandedForPassword) {
+                val passwordFocusRequester = remember { FocusRequester() }
+                LaunchedEffect(network.ssid) {
+                    withFrameNanos { }
+                    runCatching { passwordFocusRequester.requestFocus() }
+                }
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -354,6 +367,7 @@ private fun WifiNetworkRow(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(passwordFocusRequester)
                             .onPreviewKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyDown &&
                                     (event.key == Key.Enter || event.key == Key.NumPadEnter)

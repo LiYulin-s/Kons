@@ -376,7 +376,6 @@ class LauncherTest {
                         reduceTransparency = false,
                         onExpandedChange = { expanded = it },
                         onLauncher = {},
-                        onExit = {},
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

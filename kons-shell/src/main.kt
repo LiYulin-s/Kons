@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import uk.yurin.kons.portal.control.activateRunningKonsPortal
 import uk.yurin.kons.runtime.runCompose
 import uk.yurin.kons.shell.preview.ShellPreview
+import uk.yurin.kons.shell.runtime.runAotTraining
 import uk.yurin.kons.shell.runtime.session.runDesktopSession
 
 fun main(args: Array<String>) {
@@ -41,6 +42,7 @@ fun main(args: Array<String>) {
                 exitProcess(1)
             }
         }
+        options.aotTrain -> runAotTraining()
         else -> runCompose { App(ShellPreview.fromEnvironment()) }
     }
 }
@@ -52,6 +54,8 @@ internal data class KonsOptions(
     var session: Boolean = false,
     @Option(longName = "activate-portal", group = "mode", helpText = "Activate the portal backend in an existing Kons process.")
     var activatePortal: Boolean = false,
+    @Option(longName = "aot-train", group = "mode", helpText = "Run a short headless training cycle and exit cleanly for JVM AOTCache generation.")
+    var aotTrain: Boolean = false,
     @Option(shortName = 'h', longName = "help", helpText = "Show command-line usage.")
     var help: Boolean = false,
 )

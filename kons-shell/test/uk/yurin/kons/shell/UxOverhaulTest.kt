@@ -63,6 +63,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import uk.yurin.kons.applet.AppletHost
+import uk.yurin.kons.applet.AppletPlacementConfig
 import uk.yurin.kons.apps.DesktopApp
 import uk.yurin.kons.inputmethod.InputMethodAvailability
 import uk.yurin.kons.inputmethod.InputMethodCommand
@@ -126,6 +127,7 @@ import uk.yurin.kons.shell.settings.SettingsHost
 import uk.yurin.kons.shell.settings.SettingsPanel
 import uk.yurin.kons.shell.settings.SettingsRoute
 import uk.yurin.kons.shell.settings.SettingsState
+import uk.yurin.kons.shell.ui.ControlGrid
 import uk.yurin.kons.shell.workspace.WindowManagerState
 import uk.yurin.kons.shell.workspace.WorkspaceId
 import uk.yurin.kons.window.WindowHandle
@@ -478,6 +480,13 @@ class UxOverhaulTest {
                 abs(gapSlider.center.x - sheet.center.x) < 40f,
                 "Window gap centers near sheet midpoint when Grid has no parameters: slider=${gapSlider.center} sheet=${sheet.center}",
             )
+            // Inline keyboard cheat-sheet footer must be absent from expanded TopBar.
+            assertTrue(
+                findAll(scene.root()) {
+                    it.config.getOrNull(SemanticsProperties.Text)
+                        ?.any { run -> "Navigate" in run.text && "Close" in run.text } == true
+                }.isEmpty(),
+            )
         } finally {
             scene.close()
         }
@@ -708,6 +717,13 @@ class UxOverhaulTest {
             scene.pressKey(Key.Delete)
             assertEquals(1, closeCount1)
 
+            // Inline keyboard cheat-sheet footer must be absent from LeftDrawer.
+            assertTrue(
+                findAll(scene.root()) {
+                    it.config.getOrNull(SemanticsProperties.Text)
+                        ?.any { run -> "Enter Place" in run.text || "Enter Open" in run.text } == true
+                }.isEmpty(),
+            )
             // When no windows remain, LeftDrawer renders clear empty state under Windows section.
             slots = emptyList()
             scene.awaitFrame("Empty window list state") { findText(scene.root(), "No open windows") != null }
@@ -1122,12 +1138,116 @@ class UxOverhaulTest {
             scene.awaitFrame("Wifi expanded in ControlGrid") {
                 findTag(scene.root(), "applet-detail-${WifiApplet.id}") != null
             }
-            repeat(15) { scene.frame() }
+            scene.awaitFrame("Wifi connected subtitle settled") {
+                findText(scene.root(), "Connected · 82%") != null
+            }
+            assertNull(findText(scene.root(), "Connected · Tap to disconnect"))
             dumpPng(scene, "control-center-light.png")
 
             settingsState = settingsState.copy(darkTheme = true)
             repeat(45) { scene.frame() }
             dumpPng(scene, "control-center-dark.png")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun controlGridSingleCellSliderRowArrowRightMovesIntoSlider() {
+        val applets = AppletHost(BuiltInApplets)
+        applets.enabledApplets.forEach { spec ->
+            applets.setPlacement(
+                spec,
+                AppletPlacementConfig(
+                    enabled = spec == BrightnessApplet,
+                    inTopbar = false,
+                    inDrawer = spec == BrightnessApplet,
+                ),
+            )
+        }
+        val scene = testShellScene(360, 400, TestShellScope(scope)) {
+            MaterialTheme(motionScheme = MotionScheme.expressive()) {
+                Box(Modifier.fillMaxSize()) {
+                    ControlGrid(
+                        applets = applets,
+                        drawerApplets = applets.drawerApplets,
+                        expandedCellId = null,
+                        onExpandedCellChange = {},
+                        controlsActive = true,
+                        initialFocusToken = 1,
+                    )
+                }
+            }
+        }
+        fun focusedSlider(): SemanticsNode? = findAll(scene.root()) {
+            it.config.getOrNull(SemanticsProperties.Focused) == true &&
+                it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null
+        }.firstOrNull()
+        try {
+            scene.awaitFrame("initial quick tile focused") {
+                findAll(scene.root()) { it.config.getOrNull(SemanticsProperties.Focused) == true }.isNotEmpty()
+            }
+            assertNull(focusedSlider(), "initial focus lands on the QuickSliderTile toggle, not directly on Slider")
+            scene.pressKey(Key.DirectionRight)
+            scene.awaitFrame("slider receives intra-row focus") { focusedSlider() != null }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun shortcutCheatSheetFocusesFilterOnOpenRevealsClearButtonAndScrollsWhileFocused() {
+        val host = keybindHost()
+        var settingsState by mutableStateOf(SettingsState(darkTheme = false))
+        val scene = testShellScene(760, 560, TestShellScope(scope)) {
+            KonsTheme(Wallpaper, settingsState.wallpaperKind, settingsState) {
+                Box(Modifier.fillMaxSize()) {
+                    ShortcutCheatSheetModal(
+                        open = true,
+                        keybinds = host,
+                        onOpenSettings = {},
+                        onClose = {},
+                    )
+                }
+            }
+        }
+        try {
+            scene.awaitFrame("filter focused on open") {
+                findTag(scene.root(), "shortcut-sheet-filter")
+                    ?.config?.getOrNull(SemanticsProperties.Focused) == true
+            }
+            assertNull(findTag(scene.root(), "shortcut-sheet-filter-clear"))
+            repeat(15) { scene.frame() }
+            dumpPng(scene, "shortcut-cheat-sheet-light.png")
+
+            settingsState = settingsState.copy(darkTheme = true)
+            repeat(45) { scene.frame() }
+            dumpPng(scene, "shortcut-cheat-sheet-dark.png")
+
+            val filterNode = requireNotNull(findTag(scene.root(), "shortcut-sheet-filter"))
+            requireNotNull(filterNode.config.getOrNull(SemanticsActions.SetText)).action?.invoke(
+                AnnotatedString("workspace"),
+            )
+            scene.awaitFrame("clear button shown") {
+                findTag(scene.root(), "shortcut-sheet-filter-clear") != null &&
+                    findText(scene.root(), "Toggle launcher") == null
+            }
+
+            // Re-clear via clicking clear button, then verify PageDown scrolls while filter still has focus.
+            scene.click(requireNotNull(findTag(scene.root(), "shortcut-sheet-filter-clear")).boundsInRoot.center)
+            scene.awaitFrame("filter cleared by button") {
+                findTag(scene.root(), "shortcut-sheet-filter-clear") == null &&
+                    findText(scene.root(), "Toggle launcher") != null
+            }
+
+            scene.pressKey(Key.PageDown)
+            repeat(15) { scene.frame() }
+            val scrollRange = requireNotNull(
+                findAll(scene.root()) { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null }
+                    .firstOrNull()
+                    ?.config?.getOrNull(SemanticsProperties.VerticalScrollAxisRange),
+            )
+            assertTrue(scrollRange.value() > 0f, "PageDown scrolls the shortcut cheat sheet while filter is focused")
         } finally {
             scene.close()
         }

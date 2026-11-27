@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import uk.yurin.kons.apps.AppIconLoader
 import uk.yurin.kons.apps.DesktopApp
 import uk.yurin.kons.launcher.LauncherContext
+import uk.yurin.kons.launcher.LauncherHost
 import uk.yurin.kons.launcher.LauncherSpec
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_close
@@ -46,6 +46,7 @@ internal fun <S> ShellLaunchContent(
     dragHandle: Modifier = Modifier,
     actions: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
+    launcherHost: LauncherHost<*>? = null,
 ) {
     val applications = LocalShellScope.current.applications
     Surface(
@@ -64,17 +65,25 @@ internal fun <S> ShellLaunchContent(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                         )
                     }
-                    launcher.Content(
-                        state = launcherState,
-                        context = LauncherContext(
-                            searchFocusRequester = searchFocusRequester,
-                            dragHandle = dragHandle,
-                            actions = actions,
-                            onSelect = { onSelect(slotId, it) },
-                            onDismiss = { onDismiss(slotId) },
-                        ),
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    val context = LauncherContext(
+                        searchFocusRequester = searchFocusRequester,
+                        dragHandle = dragHandle,
+                        actions = actions,
+                        onSelect = { onSelect(slotId, it) },
+                        onDismiss = { onDismiss(slotId) },
                     )
+                    if (launcherHost != null) {
+                        launcherHost.RenderActiveContent(
+                            context = context,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    } else {
+                        launcher.Content(
+                            state = launcherState,
+                            context = context,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    }
                 }
                 is ShellLaunchPhase.Launching -> LaunchStatus(
                     app = phase.app,
@@ -141,7 +150,7 @@ private fun LaunchStatus(
                 CircularProgressIndicator(modifier = Modifier.size(48.dp))
             } else {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ) {

@@ -9,9 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
@@ -38,14 +40,18 @@ import uk.yurin.kons.apps.AppIconLoader
 import uk.yurin.kons.applet.AppletHost
 import uk.yurin.kons.applet.AppletPlacementConfig
 import uk.yurin.kons.keybind.KeybindHost
+import uk.yurin.kons.launcher.LauncherHost
 import uk.yurin.kons.notification.NotificationHost
 import uk.yurin.kons.applet.AppletSpec
+import uk.yurin.kons.plugin.PluginHost
+import uk.yurin.kons.wallpaper.WallpaperHost
 import uk.yurin.kons.shell.inputmethod.InputMethodOwner
 import uk.yurin.kons.shell.inputmethod.imePresentation
 import uk.yurin.kons.shell.interaction.shellInputGate
 import uk.yurin.kons.shell.settings.SettingsPanel
 import uk.yurin.kons.shell.settings.SettingsRoute
 import uk.yurin.kons.shell.settings.SettingsState
+import uk.yurin.kons.shell.ui.shellFocusHighlight
 import uk.yurin.kons.shell.ui.shellFocusTrap
 import uk.yurin.kons.shell.workspace.AppletPlacement
 import uk.yurin.kons.shell.workspace.SlotId
@@ -80,6 +86,9 @@ internal fun NotificationShade(
     onMoveAppletOrder: (AppletSpec<*>, Int) -> Unit = { kind, delta -> applets.moveOrder(kind, delta) },
     onOpenShortcuts: (() -> Unit)? = null,
     settingsBackStack: NavBackStack<SettingsRoute> = remember { NavBackStack(SettingsRoute.ControlCenter) },
+    plugins: PluginHost? = null,
+    launcherHost: LauncherHost<*>? = null,
+    wallpaperHost: WallpaperHost<*>? = null,
 ) {
     val currentRoute = settingsBackStack.lastOrNull() ?: SettingsRoute.Home
     val allowNotifications = currentRoute == SettingsRoute.ControlCenter
@@ -189,6 +198,9 @@ internal fun NotificationShade(
                         controlsInteractive = fullControlsInteractive,
                         onExpandControls = onExpandControls,
                         onCollapseControls = onCollapseControls,
+                        plugins = plugins,
+                        launcherHost = launcherHost,
+                        wallpaperHost = wallpaperHost,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                     Box(
@@ -211,11 +223,13 @@ internal fun NotificationShade(
                         Box(
                             Modifier
                                 .fillMaxSize()
+                                .clip(MaterialTheme.shapes.medium)
                                 .shellInputGate(interactive, preservePointerInput = true)
+                                .shellFocusHighlight(MaterialTheme.shapes.medium)
                                 .clickable(
                                     enabled = interactive,
                                     interactionSource = gripInteraction,
-                                    indication = null,
+                                    indication = ripple(),
                                     role = Role.Button,
                                     onClickLabel = gripLabel,
                                     onClick = onGripClick,
@@ -226,7 +240,7 @@ internal fun NotificationShade(
                             Box(
                                 Modifier
                                     .size(width = 32.dp, height = 4.dp)
-                                    .background(colors.onSurfaceVariant, RoundedCornerShape(2.dp)),
+                                    .background(colors.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
                             )
                         }
                     }

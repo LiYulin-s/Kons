@@ -4,7 +4,9 @@
  * This header declares the Linux/Wayland/libc surface consumed by
  * uk.yurin.wlroots.ffm.generated.WlrootsNative. It is only an umbrella: it is never
  * compiled into a wrapper library and never provides a shim over wlroots.
- * Every declaration comes from the installed system headers.
+ * wlroots declarations come from the pinned in-tree build in :wlroots; the
+ * remaining Wayland/EGL/GLES2/xkbcommon/pixman/libc declarations come from
+ * installed system headers.
  */
 #ifndef WLROOTS_FFM_HEADER_H
 #define WLROOTS_FFM_HEADER_H

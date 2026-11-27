@@ -9,6 +9,18 @@ Skiko
 The existing skiko subtree retains Apache-2.0 licensing in skiko/LICENSE and
 its attribution in skiko/NOTICE. Neither file is modified by the input-method port.
 
+wlroots
+-------
+Repository: https://gitlab.freedesktop.org/wlroots/wlroots
+Commit: 947202125f7ba03a8f2d0b3aad25c393fe103ed5 (0.21.0-dev)
+License: MIT
+Source pin & checksum: wlroots/sources.lock.json
+
+The `:wlroots` module builds a private `libwlroots-0.21.so` from this pinned
+upstream source tree and embeds it in the `:wlroots` JAR so Kons is insulated
+from host wlroots ABI changes. Upstream's MIT license text is staged into
+binary distributions as `share/licenses/kons/wlroots-LICENSE`.
+
 Fcitx5 for Android source slice
 ------------------------------
 Repository: https://github.com/fcitx5-android/fcitx5-android

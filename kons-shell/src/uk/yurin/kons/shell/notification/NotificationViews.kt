@@ -1,8 +1,6 @@
 package uk.yurin.kons.shell.notification
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -51,6 +49,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -89,11 +89,11 @@ internal fun NotificationToastOverlay(
                 AnimatedVisibility(
                     visible = true,
                     enter = slideInHorizontally(
-                        animationSpec = tween(200, easing = FastOutSlowInEasing),
-                    ) { it / 2 } + fadeIn(tween(160)),
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                    ) { it / 2 } + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
                     exit = slideOutHorizontally(
-                        animationSpec = tween(160, easing = FastOutSlowInEasing),
-                    ) { it / 2 } + fadeOut(tween(120)),
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                    ) { it / 2 } + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
                 ) {
                     // Preserve the popup's placement/animation, but cancel gestures belonging
                     // to a replaced revision instead of reusing its pressed clickable node.
@@ -181,8 +181,10 @@ internal fun NotificationCenterSection(
 
         AnimatedVisibility(
             visible = items.isEmpty(),
-            enter = fadeIn(tween(160)) + expandVertically(tween(180)),
-            exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
+            enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()),
+            exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()),
         ) {
             Surface(
                 shape = MaterialTheme.shapes.largeIncreased,
@@ -381,7 +383,6 @@ internal fun NotificationCard(
                     buttons.forEach { action ->
                         FilledTonalButton(
                             onClick = { onInvokeAction(action.key) },
-                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier.heightIn(min = 32.dp),
                         ) {
                             Text(action.label, style = MaterialTheme.typography.labelMedium)

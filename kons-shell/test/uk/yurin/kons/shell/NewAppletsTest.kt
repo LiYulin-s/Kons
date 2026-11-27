@@ -17,6 +17,9 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -433,6 +436,75 @@ class NewAppletsTest {
             val confirmBtn = assertNotNull(findByText(powerScene.root(), "Confirm Reboot"))
             powerScene.clickNode(confirmBtn)
             assertTrue("reboot" in system.power.actions)
+        } finally {
+            powerScene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun wifiPasswordPromptAndPowerConfirmCancelAutoFocusOnOpen() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val system = TestSystemControls(
+            network = TestNetworkControls(
+                NetworkState(
+                    available = true,
+                    wifiEnabled = true,
+                    networks = listOf(
+                        WifiNetworkSummary("CafeWifi", strength = 70, secured = true, connected = false, saved = false),
+                    ),
+                ),
+            ),
+            power = TestPowerControls(
+                PowerState(
+                    available = true,
+                    canSuspend = true,
+                    canReboot = true,
+                    canPowerOff = true,
+                ),
+            ),
+        )
+        val testScope = TestShellScope(coroutineScope = scope, system = system)
+        val unitPref = testPreferences({ Unit }) { }
+
+        val wifiScene = ImageComposeScene(width = 340, height = 420) {
+            MaterialTheme(motionScheme = MotionScheme.expressive()) {
+                CompositionLocalProvider(LocalShellScope provides testScope) {
+                    WifiApplet.FullView(unitPref, Modifier.fillMaxSize(), testScope)
+                }
+            }
+        }
+        try {
+            wifiScene.pump()
+            val row = assertNotNull(findByText(wifiScene.root(), "CafeWifi"))
+            wifiScene.clickNode(row)
+            wifiScene.pump(frames = 8)
+            val pwNode = assertNotNull(findByText(wifiScene.root(), "Wi-Fi password"))
+            assertEquals(true, pwNode.config.getOrNull(SemanticsProperties.Focused))
+        } finally {
+            wifiScene.close()
+        }
+
+        val powerScene = ImageComposeScene(width = 320, height = 420) {
+            MaterialTheme(motionScheme = MotionScheme.expressive()) {
+                CompositionLocalProvider(LocalShellScope provides testScope) {
+                    PowerApplet.FullView(unitPref, Modifier.fillMaxSize(), testScope)
+                }
+            }
+        }
+        try {
+            powerScene.pump()
+            val rebootBtn = assertNotNull(findByText(powerScene.root(), "Reboot"))
+            powerScene.clickNode(rebootBtn)
+            powerScene.pump(frames = 8)
+            val cancelBtn = assertNotNull(findByText(powerScene.root(), "Cancel"))
+            assertEquals(true, cancelBtn.config.getOrNull(SemanticsProperties.Focused))
+            powerScene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown))
+            powerScene.pump(frames = 2)
+            powerScene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyUp))
+            powerScene.pump(frames = 4)
+            assertFalse("reboot" in system.power.actions)
+            assertEquals(null, findByText(powerScene.root(), "Confirm Reboot"))
         } finally {
             powerScene.close()
             scope.cancel()

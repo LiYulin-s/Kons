@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -20,30 +21,35 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -53,6 +59,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,6 +119,7 @@ import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TileExpandButton
 import uk.yurin.kons.shell.ui.TooltipIconButton
+import uk.yurin.kons.shell.ui.keyboardScrollable
 
 @Composable
 internal fun rememberPlaybackPositionMs(player: MediaPlayerSummary?): Long {
@@ -246,6 +254,7 @@ internal val MediaApplet: AppletSpec<MediaPreferences> = applet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MediaQuickTile(
     session: MediaSessionState,
@@ -313,31 +322,40 @@ private fun MediaQuickTile(
                 )
             }
             if (active != null) {
-                IconButton(
+                TooltipIconButton(
+                    icon = Res.drawable.ic_skip_previous,
+                    label = "Previous",
                     onClick = { onAction { media.previous() } },
                     enabled = active.canGoPrevious,
                     modifier = Modifier.size(36.dp),
+                    iconSize = 20.dp,
+                )
+                val playLabel = if (isPlaying) "Pause" else "Play"
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                    tooltip = { PlainTooltip { Text(playLabel) } },
+                    state = rememberTooltipState(),
                 ) {
-                    ShellIcon(Res.drawable.ic_skip_previous, "Previous", Modifier.size(20.dp))
+                    FilledTonalIconButton(
+                        onClick = { onAction { media.playPause() } },
+                        enabled = if (isPlaying) active.canPause else active.canPlay,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        ShellIcon(
+                            if (isPlaying) Res.drawable.ic_pause else Res.drawable.ic_play_arrow,
+                            playLabel,
+                            Modifier.size(20.dp),
+                        )
+                    }
                 }
-                FilledTonalIconButton(
-                    onClick = { onAction { media.playPause() } },
-                    enabled = if (isPlaying) active.canPause else active.canPlay,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    ShellIcon(
-                        if (isPlaying) Res.drawable.ic_pause else Res.drawable.ic_play_arrow,
-                        if (isPlaying) "Pause" else "Play",
-                        Modifier.size(20.dp),
-                    )
-                }
-                IconButton(
+                TooltipIconButton(
+                    icon = Res.drawable.ic_skip_next,
+                    label = "Next",
                     onClick = { onAction { media.next() } },
                     enabled = active.canGoNext,
                     modifier = Modifier.size(36.dp),
-                ) {
-                    ShellIcon(Res.drawable.ic_skip_next, "Next", Modifier.size(20.dp))
-                }
+                    iconSize = 20.dp,
+                )
             }
             TileExpandButton(
                 expanded = expanded,
@@ -362,7 +380,7 @@ private fun MediaArtworkBox(
     }
     Box(
         modifier = boxModifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
     ) {
@@ -522,6 +540,8 @@ private fun WideMediaLayout(
     val track = active.track
     val isPlaying = active.status == MediaPlaybackStatus.Playing
     val durationMs = ((track?.lengthMicros ?: 0L) / 1_000L).coerceAtLeast(0L)
+    val leftScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     Row(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -531,7 +551,8 @@ private fun WideMediaLayout(
             modifier = Modifier
                 .weight(0.42f)
                 .fillMaxHeight()
-                .verticalScroll(rememberScrollState()),
+                .keyboardScrollable(leftScroll, scope)
+                .verticalScroll(leftScroll),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             PlayerSwitcherRow(session, active, media)
@@ -625,7 +646,7 @@ private fun WideMediaLayout(
         }
 
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.weight(0.58f).fillMaxHeight(),
         ) {
@@ -642,6 +663,7 @@ private fun WideMediaLayout(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NarrowMediaLayout(
     session: MediaSessionState,
@@ -688,31 +710,40 @@ private fun NarrowMediaLayout(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(
+            TooltipIconButton(
+                icon = Res.drawable.ic_skip_previous,
+                label = "Previous",
                 onClick = { onAction { media.previous() } },
                 enabled = active.canGoPrevious,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(36.dp),
+                iconSize = 18.dp,
+            )
+            val playLabel = if (isPlaying) "Pause" else "Play"
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text(playLabel) } },
+                state = rememberTooltipState(),
             ) {
-                ShellIcon(Res.drawable.ic_skip_previous, "Previous", Modifier.size(18.dp))
+                FilledTonalIconButton(
+                    onClick = { onAction { media.playPause() } },
+                    enabled = if (isPlaying) active.canPause else active.canPlay,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    ShellIcon(
+                        if (isPlaying) Res.drawable.ic_pause else Res.drawable.ic_play_arrow,
+                        playLabel,
+                        Modifier.size(18.dp),
+                    )
+                }
             }
-            FilledTonalIconButton(
-                onClick = { onAction { media.playPause() } },
-                enabled = if (isPlaying) active.canPause else active.canPlay,
-                modifier = Modifier.size(34.dp),
-            ) {
-                ShellIcon(
-                    if (isPlaying) Res.drawable.ic_pause else Res.drawable.ic_play_arrow,
-                    if (isPlaying) "Pause" else "Play",
-                    Modifier.size(18.dp),
-                )
-            }
-            IconButton(
+            TooltipIconButton(
+                icon = Res.drawable.ic_skip_next,
+                label = "Next",
                 onClick = { onAction { media.next() } },
                 enabled = active.canGoNext,
-                modifier = Modifier.size(32.dp),
-            ) {
-                ShellIcon(Res.drawable.ic_skip_next, "Next", Modifier.size(18.dp))
-            }
+                modifier = Modifier.size(36.dp),
+                iconSize = 18.dp,
+            )
         }
 
         if (durationMs > 0L) {
@@ -990,9 +1021,13 @@ private fun LyricsSearchView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                ShellIcon(Res.drawable.ic_arrow_back, "Back", Modifier.size(20.dp))
-            }
+            TooltipIconButton(
+                icon = Res.drawable.ic_arrow_back,
+                label = "Back",
+                onClick = onBack,
+                modifier = Modifier.size(36.dp),
+                iconSize = 20.dp,
+            )
             Text("Search lyrics", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             if (lyricsState.isSearching) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -1084,7 +1119,7 @@ private fun SearchResultCard(
     onSelect: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
     ) {
@@ -1135,10 +1170,13 @@ private fun MediaSettingsView(
 ) {
     val prefs = preferences.value
     var newToken by remember { mutableStateOf("") }
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     Column(
         modifier = modifier
-            .verticalScroll(rememberScrollState())
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1147,9 +1185,13 @@ private fun MediaSettingsView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                ShellIcon(Res.drawable.ic_arrow_back, "Back", Modifier.size(20.dp))
-            }
+            TooltipIconButton(
+                icon = Res.drawable.ic_arrow_back,
+                label = "Back",
+                onClick = onBack,
+                modifier = Modifier.size(36.dp),
+                iconSize = 20.dp,
+            )
             Text("Media & Lyrics Settings", style = MaterialTheme.typography.titleSmall)
         }
 
@@ -1185,11 +1227,15 @@ private fun MediaSettingsView(
         ) {
             Text("Font size: ${prefs.fontSizeSp.roundToInt()}sp", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = { preferences.update { it.copy(fontSizeSp = (it.fontSizeSp - 2f).coerceIn(14f, 32f)) } },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.heightIn(min = 36.dp),
                 ) { Text("-") }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = { preferences.update { it.copy(fontSizeSp = (it.fontSizeSp + 2f).coerceIn(14f, 32f)) } },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.heightIn(min = 36.dp),
                 ) { Text("+") }
             }
         }
@@ -1202,9 +1248,21 @@ private fun MediaSettingsView(
             ) {
                 Text("Offset: ${lyricsState.offsetMs}ms", style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedButton(onClick = { lyricsHost.setOffsetMs(lyricsState.offsetMs - 500) }) { Text("-0.5s") }
-                    OutlinedButton(onClick = { lyricsHost.setOffsetMs(0) }) { Text("0") }
-                    OutlinedButton(onClick = { lyricsHost.setOffsetMs(lyricsState.offsetMs + 500) }) { Text("+0.5s") }
+                    FilledTonalButton(
+                        onClick = { lyricsHost.setOffsetMs(lyricsState.offsetMs - 500) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 36.dp),
+                    ) { Text("-0.5s") }
+                    FilledTonalButton(
+                        onClick = { lyricsHost.setOffsetMs(0) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 36.dp),
+                    ) { Text("0") }
+                    FilledTonalButton(
+                        onClick = { lyricsHost.setOffsetMs(lyricsState.offsetMs + 500) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 36.dp),
+                    ) { Text("+0.5s") }
                 }
             }
         }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -174,6 +175,7 @@ internal fun MorphingLeftDrawer(
                                 .onPressDragOrClick(
                                     enabled = interactive,
                                     onClickLabel = closeLabel,
+                                    focusable = false,
                                     onDragStart = { gripDrag = 0f },
                                     onDrag = { _, delta ->
                                         gripDrag -= delta.x
@@ -190,7 +192,7 @@ internal fun MorphingLeftDrawer(
                         ) {
                             Box(
                                 Modifier.size(width = 4.dp, height = 32.dp)
-                                    .background(colors.onSurfaceVariant, RoundedCornerShape(2.dp)),
+                                    .background(colors.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
                             )
                         }
                     }

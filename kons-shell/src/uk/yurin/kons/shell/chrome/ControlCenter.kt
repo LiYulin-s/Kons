@@ -11,9 +11,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +66,7 @@ import uk.yurin.kons.shell.ui.TooltipIconButton
 import uk.yurin.kons.shell.ui.globalGridCellId
 import uk.yurin.kons.shell.ui.keyboardScrollable
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ControlCenter(
     applets: AppletHost,
@@ -194,18 +201,27 @@ internal fun ControlCenter(
                                 Box(Modifier.size(24.dp).shellInputGate(false)) {
                                     applets.RenderCompact(kind, Modifier.fillMaxSize())
                                 }
-                                IconButton(
-                                    onClick = {
-                                        expandedCellId = firstExpandableCellId(applets, kind)
-                                        onExpandControls()
-                                    },
-                                    enabled = compactControlsReady,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .semantics {
-                                            contentDescription = "Open ${kind.label} controls"
+                                val tooltipLabel = "Open ${kind.label} controls"
+                                TooltipBox(
+                                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                                        TooltipAnchorPosition.Below,
+                                    ),
+                                    tooltip = { PlainTooltip { Text(tooltipLabel) } },
+                                    state = rememberTooltipState(),
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            expandedCellId = firstExpandableCellId(applets, kind)
+                                            onExpandControls()
                                         },
-                                ) {}
+                                        enabled = compactControlsReady,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .semantics {
+                                                contentDescription = tooltipLabel
+                                            },
+                                    ) {}
+                                }
                             }
                         }
                     }

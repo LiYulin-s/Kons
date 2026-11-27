@@ -75,6 +75,7 @@ import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
+import uk.yurin.kons.shell.ui.keyboardScrollable
 
 /**
  * Settings → Input methods & keyboard. Reads the required session locals only
@@ -127,11 +128,13 @@ internal fun InputMethodSettings(modifier: Modifier = Modifier) {
         return
     }
 
+    val scrollState = rememberScrollState()
     Column(
         modifier
             .fillMaxSize()
             .testTag("input-method-settings")
-            .verticalScroll(rememberScrollState())
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -527,6 +530,7 @@ private fun InputMethodConfigScreen(
         }
     }
 
+    val configScroll = rememberScrollState()
     Column(
         modifier
             .fillMaxSize()
@@ -541,7 +545,8 @@ private fun InputMethodConfigScreen(
             .focusRequester(screenFocusRequester)
             .focusable()
             .testTag("ime-config-screen")
-            .verticalScroll(rememberScrollState())
+            .keyboardScrollable(configScroll, scope)
+            .verticalScroll(configScroll)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -678,7 +683,6 @@ private fun InputMethodConfigForm(
                 }
             },
             enabled = allowed && !busy && invalid == null,
-            shape = MaterialTheme.shapes.large,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ime-config-apply"),
         ) {
             Text(if (busy) "Saving…" else "Apply")
@@ -852,7 +856,7 @@ private fun ListFieldEditor(field: ListDraft) {
                 }
             }
         }
-        FilledTonalButton(onClick = { field.add() }, shape = MaterialTheme.shapes.large) {
+        FilledTonalButton(onClick = { field.add() }) {
             Text("Add item")
         }
     }
@@ -945,7 +949,7 @@ private fun EnumListFieldEditor(field: EnumListDraft) {
         if (remaining.isNotEmpty()) {
             var open by remember { mutableStateOf(false) }
             Box {
-                FilledTonalButton(onClick = { open = true }, shape = MaterialTheme.shapes.large) {
+                FilledTonalButton(onClick = { open = true }) {
                     Text("Add value")
                 }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {

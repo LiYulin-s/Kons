@@ -4,13 +4,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,6 +37,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -83,12 +82,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -99,11 +102,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -122,6 +128,7 @@ import uk.yurin.kons.resources.ic_search
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
+import uk.yurin.kons.shell.ui.shellFocusHighlight
 
 internal val AppChipIconSize = 44.dp
 internal val AppGridIconSize = 48.dp
@@ -208,7 +215,8 @@ internal fun AppBrowser(
     onMovePinned: ((DesktopApp, Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var query by remember { mutableStateOf("") }
+    var queryField by remember { mutableStateOf(TextFieldValue("")) }
+    val query = queryField.text
     var selectedCategory by remember { mutableStateOf(AppCategory.All) }
     var selectedAppId by remember { mutableStateOf<String?>(null) }
     var openMenuKey by remember { mutableStateOf<String?>(null) }
@@ -216,6 +224,8 @@ internal fun AppBrowser(
     var gridColumns by remember { mutableIntStateOf(1) }
     var searchFocused by remember { mutableStateOf(false) }
     var focusedMenuKey by remember { mutableStateOf<String?>(null) }
+    var focusedResultAppId by remember { mutableStateOf<String?>(null) }
+    var suppressNextTypedCodePoint by remember { mutableIntStateOf(0) }
     var pendingFocusAppId by remember { mutableStateOf<String?>(null) }
     val resultFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     val gridState = rememberLazyGridState()
@@ -263,6 +273,18 @@ internal fun AppBrowser(
     SideEffect {
         if (selectedAppId != effectiveSelectedId) {
             selectedAppId = effectiveSelectedId
+        }
+        val staleFocused = focusedResultAppId
+        if (staleFocused != null && results.none { it.id == staleFocused }) {
+            focusedResultAppId = null
+            val nextId = effectiveSelectedId
+            val immediate = nextId?.let { resultFocusRequesters[it] }
+            if (immediate != null) {
+                runCatching { immediate.requestFocus() }
+            } else {
+                runCatching { searchFocusRequester.requestFocus() }
+                if (nextId != null) pendingFocusAppId = nextId
+            }
         }
     }
 
@@ -354,6 +376,7 @@ internal fun AppBrowser(
         val lastRow = results.lastIndex / cols
         val targetIndex = when {
             rowDelta > 0 && currentRow < lastRow -> minOf(base + cols, results.lastIndex)
+            rowDelta > 0 && searchFocused && requestFocus -> base
             rowDelta < 0 && currentRow > 0 -> (base - cols).coerceAtLeast(0)
             else -> return true
         }
@@ -364,6 +387,26 @@ internal fun AppBrowser(
         val chosen = results.firstOrNull { it.id == effectiveSelectedId } ?: results.firstOrNull() ?: return false
         onSelect(chosen)
         return true
+    }
+
+    fun handleResultTypeToSearch(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown || searchFocused || openMenuKey != null) return false
+        if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
+        if (event.key == Key.Backspace) {
+            val next = query.dropLast(1)
+            queryField = TextFieldValue(next, TextRange(next.length))
+            runCatching { searchFocusRequester.requestFocus() }
+            return true
+        }
+        val cp = event.utf16CodePoint
+        if (cp > 32 && cp != 127 && !Character.isISOControl(cp)) {
+            val next = query + cp.toChar()
+            queryField = TextFieldValue(next, TextRange(next.length))
+            suppressNextTypedCodePoint = cp
+            runCatching { searchFocusRequester.requestFocus() }
+            return true
+        }
+        return false
     }
 
     val mode: Any = when {
@@ -408,9 +451,8 @@ internal fun AppBrowser(
     ) {
         // Material 3 docked SearchBar pill header
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -421,8 +463,8 @@ internal fun AppBrowser(
                 Box(
                     Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f))
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
                         .semantics { contentDescription = "Move launcher" }
                         .then(dragHandle),
                     contentAlignment = Alignment.Center,
@@ -434,9 +476,14 @@ internal fun AppBrowser(
                     )
                 }
                 TextField(
-                    value = query,
+                    value = queryField,
                     onValueChange = { next ->
-                        query = next.filter { it != '\n' && it != '\r' && it != '\t' }
+                        val cleaned = next.text.filter { it != '\n' && it != '\r' && it != '\t' }
+                        queryField = if (cleaned.length == next.text.length) {
+                            next
+                        } else {
+                            TextFieldValue(cleaned, TextRange(cleaned.length))
+                        }
                     },
                     singleLine = true,
                     placeholder = { Text("Search apps") },
@@ -446,7 +493,10 @@ internal fun AppBrowser(
                             TooltipIconButton(
                                 icon = Res.drawable.ic_close,
                                 label = "Clear search",
-                                onClick = { query = "" },
+                                onClick = {
+                                    queryField = TextFieldValue("")
+                                    runCatching { searchFocusRequester.requestFocus() }
+                                },
                                 modifier = Modifier.testTag("clear-search-button"),
                                 iconSize = 18.dp,
                             )
@@ -454,7 +504,7 @@ internal fun AppBrowser(
                     } else {
                         null
                     },
-                    shape = RoundedCornerShape(24.dp),
+                    shape = CircleShape,
                     colors = TextFieldDefaults.colors(
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
@@ -468,10 +518,25 @@ internal fun AppBrowser(
                         .focusRequester(searchFocusRequester)
                         .onFocusChanged { focusState ->
                             searchFocused = focusState.hasFocus
-                            if (focusState.hasFocus) focusedMenuKey = null
+                            if (focusState.hasFocus) {
+                                focusedMenuKey = null
+                                focusedResultAppId = null
+                            }
                         }
                         .semantics { contentDescription = "Search apps" }
                         .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.Unknown &&
+                                suppressNextTypedCodePoint != 0 &&
+                                event.utf16CodePoint == suppressNextTypedCodePoint
+                            ) {
+                                suppressNextTypedCodePoint = 0
+                                return@onPreviewKeyEvent true
+                            }
+                            if ((event.type == KeyEventType.KeyDown || event.type == KeyEventType.KeyUp) &&
+                                suppressNextTypedCodePoint != 0
+                            ) {
+                                suppressNextTypedCodePoint = 0
+                            }
                             when (event.key) {
                                 Key.Enter, Key.NumPadEnter -> {
                                     if (event.type == KeyEventType.KeyDown) {
@@ -488,16 +553,47 @@ internal fun AppBrowser(
                                 }
                                 Key.DirectionDown -> {
                                     if (event.type == KeyEventType.KeyDown) {
-                                        if (state.kind == LauncherKind.Grid) moveGridVertical(1, requestFocus = false)
-                                        else moveSelection(1, requestFocus = false)
+                                        if (state.kind == LauncherKind.Grid) moveGridVertical(1, requestFocus = true)
+                                        else moveSelection(1, requestFocus = true)
                                     } else {
                                         false
                                     }
                                 }
                                 Key.DirectionUp -> {
                                     if (event.type == KeyEventType.KeyDown) {
-                                        if (state.kind == LauncherKind.Grid) moveGridVertical(-1, requestFocus = false)
-                                        else moveSelection(-1, requestFocus = false)
+                                        val cols = gridColumns.coerceAtLeast(1)
+                                        val canMoveUp = if (state.kind == LauncherKind.Grid) {
+                                            selectedIndex >= cols
+                                        } else {
+                                            selectedIndex > 0
+                                        }
+                                        if (canMoveUp) {
+                                            if (state.kind == LauncherKind.Grid) moveGridVertical(-1, requestFocus = true)
+                                            else moveSelection(-1, requestFocus = true)
+                                        }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                Key.DirectionLeft -> {
+                                    if (event.type == KeyEventType.KeyDown &&
+                                        query.isEmpty() &&
+                                        state.kind == LauncherKind.Grid &&
+                                        results.isNotEmpty()
+                                    ) {
+                                        moveSelection(-1, requestFocus = true)
+                                    } else {
+                                        false
+                                    }
+                                }
+                                Key.DirectionRight -> {
+                                    if (event.type == KeyEventType.KeyDown &&
+                                        query.isEmpty() &&
+                                        state.kind == LauncherKind.Grid &&
+                                        results.isNotEmpty()
+                                    ) {
+                                        moveSelection(1, requestFocus = true)
                                     } else {
                                         false
                                     }
@@ -538,8 +634,9 @@ internal fun AppBrowser(
                             selected = effectiveCategory == category,
                             onClick = { selectedCategory = category },
                             label = { Text(category.label, style = MaterialTheme.typography.labelMedium) },
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.testTag("category-chip-${category.name}"),
+                            modifier = Modifier
+                                .testTag("category-chip-${category.name}")
+                                .onFocusChanged { if (it.isFocused) focusedResultAppId = null },
                         )
                     }
                 }
@@ -547,15 +644,17 @@ internal fun AppBrowser(
         }
 
         // Android Pixel-style Pinned Apps Dock Card
+        val pinnedFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+        val pinnedExpandSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntSize>()
+        val pinnedShrinkSpec = MaterialTheme.motionScheme.fastEffectsSpec<IntSize>()
         AnimatedVisibility(
             visible = query.isBlank() && effectiveCategory == AppCategory.All && visiblePins.isNotEmpty() && state.showPinned,
-            enter = fadeIn(tween(160)) + expandVertically(tween(200)),
-            exit = fadeOut(tween(120)) + shrinkVertically(tween(180)),
+            enter = fadeIn(pinnedFadeSpec) + expandVertically(pinnedExpandSpec),
+            exit = fadeOut(pinnedFadeSpec) + shrinkVertically(pinnedShrinkSpec),
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
             ) {
                 Column(
@@ -584,7 +683,10 @@ internal fun AppBrowser(
                                     onMovePinned = onMovePinned,
                                     menuOpen = openMenuKey == menuKey,
                                     onMenuOpenChange = { open -> openMenuKey = if (open) menuKey else null },
-                                    onFocused = { focusedMenuKey = menuKey },
+                                    onFocused = {
+                                        focusedMenuKey = menuKey
+                                        focusedResultAppId = null
+                                    },
                                     onClick = { onSelect(app) },
                                 )
                             }
@@ -620,9 +722,10 @@ internal fun AppBrowser(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
+            val modeFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
             AnimatedContent(
                 targetState = mode,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                transitionSpec = { fadeIn(modeFadeSpec) togetherWith fadeOut(modeFadeSpec) },
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize(),
                 label = "launcherMode",
@@ -647,9 +750,16 @@ internal fun AppBrowser(
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (event.key) {
-                                    Key.DirectionDown -> moveSelection(1, requestFocus = !searchFocused)
-                                    Key.DirectionUp -> moveSelection(-1, requestFocus = !searchFocused)
-                                    else -> false
+                                    Key.DirectionDown -> moveSelection(1, requestFocus = true)
+                                    Key.DirectionUp -> {
+                                        if (selectedIndex <= 0) {
+                                            runCatching { searchFocusRequester.requestFocus() }
+                                            true
+                                        } else {
+                                            moveSelection(-1, requestFocus = true)
+                                        }
+                                    }
+                                    else -> handleResultTypeToSearch(event)
                                 }
                             },
                     ) {
@@ -675,6 +785,7 @@ internal fun AppBrowser(
                                     onFocused = {
                                         selectedAppId = app.id
                                         focusedMenuKey = menuKey
+                                        focusedResultAppId = app.id
                                     },
                                     onClick = { onSelect(app) },
                                 )
@@ -703,11 +814,20 @@ internal fun AppBrowser(
                                 .onPreviewKeyEvent { event ->
                                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                     when (event.key) {
-                                        Key.DirectionDown -> moveGridVertical(1, requestFocus = !searchFocused)
-                                        Key.DirectionUp -> moveGridVertical(-1, requestFocus = !searchFocused)
-                                        Key.DirectionLeft -> if (!searchFocused) moveSelection(-1, requestFocus = true) else false
-                                        Key.DirectionRight -> if (!searchFocused) moveSelection(1, requestFocus = true) else false
-                                        else -> false
+                                        Key.DirectionDown -> moveGridVertical(1, requestFocus = true)
+                                        Key.DirectionUp -> {
+                                            val cols = gridColumns.coerceAtLeast(1)
+                                            val base = if (selectedIndex < 0) 0 else selectedIndex
+                                            if (base < cols) {
+                                                runCatching { searchFocusRequester.requestFocus() }
+                                                true
+                                            } else {
+                                                moveGridVertical(-1, requestFocus = true)
+                                            }
+                                        }
+                                        Key.DirectionLeft -> moveSelection(-1, requestFocus = true)
+                                        Key.DirectionRight -> moveSelection(1, requestFocus = true)
+                                        else -> handleResultTypeToSearch(event)
                                     }
                                 },
                         ) {
@@ -735,6 +855,7 @@ internal fun AppBrowser(
                                         onFocused = {
                                             selectedAppId = app.id
                                             focusedMenuKey = menuKey
+                                            focusedResultAppId = app.id
                                         },
                                         onClick = { onSelect(app) },
                                     )
@@ -776,7 +897,7 @@ internal fun AppButton(
     val isHovered by hoverInteraction.collectIsHoveredAsState()
     val hoverScale by animateFloatAsState(
         targetValue = if (isHovered) 1.05f else 1f,
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "appButtonHoverScale",
     )
     val bgColor by animateColorAsState(
@@ -785,7 +906,7 @@ internal fun AppButton(
             isHovered -> MaterialTheme.colorScheme.surfaceContainerHigh
             else -> Color.Transparent
         },
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "appButtonBg",
     )
     Box {
@@ -816,9 +937,10 @@ internal fun AppButton(
             } else {
                 Modifier.clickable(role = Role.Button, onClick = onClick)
             }
+            val appShape = MaterialTheme.shapes.large
             Column(
                 Modifier
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(appShape)
                     .hoverable(hoverInteraction)
                     .graphicsLayer {
                         scaleX = hoverScale
@@ -826,11 +948,12 @@ internal fun AppButton(
                     }
                     .then(secondaryClickModifier)
                     .focusRequester(focusRequester)
+                    .shellFocusHighlight(shape = appShape)
                     .onFocusChanged { state ->
                         if (state.isFocused) onFocused()
                     }
                     .then(clickModifier)
-                    .background(bgColor, RoundedCornerShape(18.dp))
+                    .background(bgColor, appShape)
                     .then(
                         if (showLabel) {
                             Modifier.fillMaxWidth().padding(vertical = 8.dp)
@@ -956,18 +1079,19 @@ internal fun AppListRow(
     val hasMenu = if (pinned) onUnpinned != null || onMovePinned != null else onPinned != null
     val hoverInteraction = remember { MutableInteractionSource() }
     val isHovered by hoverInteraction.collectIsHoveredAsState()
+    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>()
     val bgColor by animateColorAsState(
         targetValue = when {
             selected -> MaterialTheme.colorScheme.secondaryContainer
             isHovered -> MaterialTheme.colorScheme.surfaceContainerHigh
-            else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.7f)
+            else -> MaterialTheme.colorScheme.surfaceContainer
         },
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = effectsSpec,
         label = "appListRowBg",
     )
     val contentColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = effectsSpec,
         label = "appListRowFg",
     )
     val subtitleColor by animateColorAsState(
@@ -976,7 +1100,7 @@ internal fun AppListRow(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = effectsSpec,
         label = "appListRowSub",
     )
     Box {
@@ -1006,14 +1130,16 @@ internal fun AppListRow(
         } else {
             Modifier.clickable(role = Role.Button, onClick = onClick)
         }
+        val rowShape = MaterialTheme.shapes.large
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(bgColor, RoundedCornerShape(20.dp))
+                .clip(rowShape)
+                .background(bgColor, rowShape)
                 .hoverable(hoverInteraction)
                 .then(secondaryClickModifier)
                 .focusRequester(focusRequester)
+                .shellFocusHighlight(shape = rowShape)
                 .onFocusChanged { state -> if (state.isFocused) onFocused() }
                 .then(clickModifier)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1135,7 +1261,7 @@ internal fun AppIcon(app: DesktopApp, loader: AppIconLoader?, size: Dp) {
             Modifier
                 .size(size)
                 .clip(RoundedCornerShape(corner))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.75f))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .padding(4.dp),
             contentAlignment = Alignment.Center,
         ) {

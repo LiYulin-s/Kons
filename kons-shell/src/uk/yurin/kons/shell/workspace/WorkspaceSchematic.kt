@@ -31,7 +31,7 @@ import uk.yurin.kons.layout.LayoutGeometryContext
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_apps
 import uk.yurin.kons.window.WindowSlot
-import uk.yurin.kons.shell.layout.icon
+import uk.yurin.kons.shell.layout.layoutIcon
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.window.WindowThumbnail
 
@@ -54,7 +54,7 @@ internal fun workspaceSchematic(
     if (special != null && special in visible) {
         return listOf(SchematicSlot(special, DpRect(0.dp, 0.dp, viewport.width, viewport.height)))
     }
-    val rects = workspace.layout.suggestedSlotRects(workspace.layout, visible.size, viewport, gap)
+    val rects = workspace.activeLayout.suggestedSlotRects(visible.size, viewport, gap)
     return visible.zip(rects) { slot, rect -> SchematicSlot(slot, rect) }
 }
 
@@ -91,7 +91,7 @@ internal fun WorkspaceSchematic(
     ) {
         if (slots.isEmpty()) {
             ShellIcon(
-                workspace.layout.kind.icon,
+                layoutIcon(workspace.activeLayout.id),
                 contentDescription = null,
                 modifier = Modifier.align(Alignment.Center).size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -155,9 +155,8 @@ internal fun WorkspaceSchematic(
             }
         }
         val scrollProgress = if (special == null) {
-            workspace.layout.spec.scrollProgress?.invoke(
+            workspace.activeLayout.scrollProgress(
                 LayoutGeometryContext(visible.size, viewport, render.windowGap),
-                workspace.layout,
             )
         } else {
             null

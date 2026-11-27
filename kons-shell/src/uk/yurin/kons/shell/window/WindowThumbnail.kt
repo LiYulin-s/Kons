@@ -3,7 +3,6 @@ package uk.yurin.kons.shell.window
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,7 +25,7 @@ import uk.yurin.kons.window.WindowSlot
 internal fun WindowThumbnail(
     window: WindowSlot,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp),
+    shape: Shape = MaterialTheme.shapes.small,
     highlighted: Boolean = false,
 ) {
     WindowPreview(

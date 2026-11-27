@@ -648,4 +648,28 @@ class KeybindHostTest {
             scope.close()
         }
     }
+
+    @Test
+    fun primaryHintChordCollapsesSuperAltPairsToTypedModKeycap() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            val host = KeybindHost(entries, store(scope))
+            host.hydrate()
+            val expectedModSpace = KeycapChord(
+                listOf(Keycap.Special(SpecialKey.Mod), Keycap.Special(SpecialKey.Space)),
+            )
+            assertEquals(expectedModSpace, host.primaryHintChord("launcher.toggle"))
+            assertEquals(expectedModSpace, host.chord("launcher.toggle"))
+            assertEquals("Mod+Space", host.primaryHint("launcher.toggle"))
+            assertEquals(
+                KeycapChord(listOf(Keycap.Special(SpecialKey.PrintScreen))),
+                host.primaryHintChord("test.screenshot.capture"),
+            )
+            assertTrue(host.replace("launcher.toggle", emptyList()))
+            assertNull(host.primaryHintChord("launcher.toggle"))
+            assertNull(host.chord("launcher.toggle"))
+        } finally {
+            scope.close()
+        }
+    }
 }

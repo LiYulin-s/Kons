@@ -1,16 +1,14 @@
 package uk.yurin.kons.shell.keybind
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -45,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -53,16 +49,17 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import uk.yurin.kons.keybind.KeybindHost
 import uk.yurin.kons.keybind.label
-import uk.yurin.kons.keybind.primaryHint
-import uk.yurin.kons.keybind.shortLabel
+import uk.yurin.kons.keybind.primaryHintChord
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_close
 import uk.yurin.kons.resources.ic_keyboard
 import uk.yurin.kons.resources.ic_search
 import uk.yurin.kons.resources.ic_settings
-import uk.yurin.kons.shell.ui.MenuShortcutBadge
+import uk.yurin.kons.shell.ui.KbdChord
+import uk.yurin.kons.shell.ui.KbdChordAlternatives
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
@@ -82,7 +79,7 @@ internal fun ShortcutCheatSheetModal(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val focusRequester = remember { FocusRequester() }
+    val filterFocusRequester = remember { FocusRequester() }
     val scrimInteraction = remember { MutableInteractionSource() }
     val panelAlpha = if (reduceTransparency) 1f else 0.96f
     var filterQuery by remember { mutableStateOf("") }
@@ -93,20 +90,22 @@ internal fun ShortcutCheatSheetModal(
         if (open) {
             filterQuery = ""
             withFrameNanos { }
-            runCatching { focusRequester.requestFocus() }
+            runCatching { filterFocusRequester.requestFocus() }
         }
     }
 
     AnimatedVisibility(
         visible = open,
-        enter = fadeIn(tween(180)) + scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.94f),
-        exit = fadeOut(tween(140)) + scaleOut(tween(160, easing = FastOutSlowInEasing), targetScale = 0.94f),
+        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+            scaleIn(MaterialTheme.motionScheme.fastSpatialSpec(), initialScale = 0.94f),
+        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+            scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.94f),
         modifier = modifier.fillMaxSize(),
     ) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.36f))
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
                 .clickable(
                     interactionSource = scrimInteraction,
                     indication = null,
@@ -116,12 +115,10 @@ internal fun ShortcutCheatSheetModal(
             contentAlignment = Alignment.Center,
         ) {
             Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = panelAlpha),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = panelAlpha),
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                tonalElevation = 8.dp,
                 shadowElevation = 12.dp,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .widthIn(max = 760.dp)
                     .heightIn(max = 640.dp)
@@ -133,17 +130,26 @@ internal fun ShortcutCheatSheetModal(
                     )
                     .testTag("shortcut-cheat-sheet-modal")
                     .shellFocusTrap(enabled = open)
-                    .focusRequester(focusRequester)
                     .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                            if (filterQuery.isNotEmpty()) {
-                                filterQuery = ""
-                            } else {
-                                onClose()
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.Escape -> {
+                                if (filterQuery.isNotEmpty()) {
+                                    filterQuery = ""
+                                } else {
+                                    onClose()
+                                }
+                                true
                             }
-                            true
-                        } else {
-                            false
+                            Key.PageDown -> {
+                                scope.launch { listScroll.animateScrollBy(240f) }
+                                true
+                            }
+                            Key.PageUp -> {
+                                scope.launch { listScroll.animateScrollBy(-240f) }
+                                true
+                            }
+                            else -> false
                         }
                     }
                     .keyboardScrollable(listScroll, scope, handleArrows = true)
@@ -170,7 +176,6 @@ internal fun ShortcutCheatSheetModal(
                         )
                         FilledTonalButton(
                             onClick = onOpenSettings,
-                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.testTag("edit-shortcuts-in-settings"),
                         ) {
                             ShellIcon(
@@ -195,11 +200,28 @@ internal fun ShortcutCheatSheetModal(
                         onValueChange = { filterQuery = it },
                         placeholder = { Text("Filter shortcuts") },
                         leadingIcon = { ShellIcon(Res.drawable.ic_search, null, Modifier.size(18.dp)) },
+                        trailingIcon = if (filterQuery.isNotEmpty()) {
+                            {
+                                TooltipIconButton(
+                                    icon = Res.drawable.ic_close,
+                                    label = "Clear filter",
+                                    onClick = {
+                                        filterQuery = ""
+                                        runCatching { filterFocusRequester.requestFocus() }
+                                    },
+                                    iconSize = 18.dp,
+                                    modifier = Modifier.testTag("shortcut-sheet-filter-clear"),
+                                )
+                            }
+                        } else {
+                            null
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp)
                             .padding(bottom = 10.dp)
+                            .focusRequester(filterFocusRequester)
                             .testTag("shortcut-sheet-filter"),
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -234,19 +256,19 @@ internal fun ShortcutCheatSheetModal(
                             if (actions.isNotEmpty()) {
                                 SectionTitle(groupLabel)
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = MaterialTheme.shapes.largeIncreased,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                                         actions.forEachIndexed { index, action ->
                                             val chords = keybinds.chords(action.id)
-                                            val primary = keybinds.primaryHint(action.id)
+                                            val primaryChord = keybinds.primaryHintChord(action.id)
                                             Row(
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
@@ -254,23 +276,16 @@ internal fun ShortcutCheatSheetModal(
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     modifier = Modifier.weight(1f),
                                                 )
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                                ) {
-                                                    if (chords.isEmpty()) {
-                                                        Text(
-                                                            "Disabled",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        )
-                                                    } else if (primary != null && chords.size >= 3) {
-                                                        MenuShortcutBadge(primary)
-                                                    } else {
-                                                        chords.forEach { chord ->
-                                                            MenuShortcutBadge(chord.shortLabel())
-                                                        }
-                                                    }
+                                                if (chords.isEmpty()) {
+                                                    Text(
+                                                        "Disabled",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                } else if (primaryChord != null && chords.size >= 3) {
+                                                    KbdChord(chord = primaryChord)
+                                                } else {
+                                                    KbdChordAlternatives(chords = chords)
                                                 }
                                             }
                                             if (index < actions.lastIndex) {

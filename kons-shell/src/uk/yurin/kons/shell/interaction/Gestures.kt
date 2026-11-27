@@ -1,10 +1,16 @@
 package uk.yurin.kons.shell.interaction
 
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +90,9 @@ private class CoordinatesHolder {
 internal fun Modifier.onPressDragOrClick(
     enabled: Boolean = true,
     onClickLabel: String? = null,
+    interactionSource: MutableInteractionSource? = null,
+    indication: Indication? = null,
+    focusable: Boolean = true,
     onPress: (Offset) -> Unit = {},
     onDragStart: (Offset) -> Unit = {},
     onDrag: (position: Offset, delta: Offset) -> Unit = { _, _ -> },
@@ -92,6 +101,8 @@ internal fun Modifier.onPressDragOrClick(
     onClick: (() -> Unit)? = null,
 ): Modifier {
     val latestEnabled by rememberUpdatedState(enabled)
+    val latestFocusable by rememberUpdatedState(focusable)
+    val latestInteractionSource by rememberUpdatedState(interactionSource)
     val press = rememberUpdatedState(onPress)
     val dragStart = rememberUpdatedState(onDragStart)
     val drag = rememberUpdatedState(onDrag)
@@ -99,15 +110,45 @@ internal fun Modifier.onPressDragOrClick(
     val dragCancel = rememberUpdatedState(onDragCancel)
     val click = rememberUpdatedState(onClick)
     val coordinates = remember { GestureCoordinates() }
+    val activePress = remember { ActivePressHolder() }
     var selfFocused by remember { mutableStateOf(false) }
     var pressedKey by remember { mutableStateOf<Key?>(null) }
 
+    DisposableEffect(interactionSource) {
+        onDispose { activePress.cancel(interactionSource) }
+    }
+    LaunchedEffect(enabled, interactionSource) {
+        if (!enabled) activePress.cancel(interactionSource)
+    }
+
     val activation = if (onClick != null) {
         Modifier
+            .then(
+                if (interactionSource != null) {
+                    Modifier.hoverable(interactionSource, enabled = enabled)
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (interactionSource != null && indication != null) {
+                    Modifier.indication(interactionSource, indication)
+                } else {
+                    Modifier
+                },
+            )
             .onFocusChanged { selfFocused = it.isFocused }
-            .focusable()
+            .then(
+                if (focusable) {
+                    Modifier
+                        .focusProperties { canFocus = latestEnabled && latestFocusable }
+                        .focusable(enabled = true, interactionSource = interactionSource)
+                } else {
+                    Modifier
+                },
+            )
             .onKeyEvent { event ->
-                if (!latestEnabled || !selfFocused) return@onKeyEvent false
+                if (!latestFocusable || !latestEnabled || !selfFocused) return@onKeyEvent false
                 val key = event.key
                 if (key != Key.Enter && key != Key.NumPadEnter && key != Key.Spacebar) {
                     return@onKeyEvent false
@@ -144,13 +185,13 @@ internal fun Modifier.onPressDragOrClick(
 
     return this
         .onGloballyPositioned { coordinates.value = it }
-        .then(activation)
         .pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 if (!latestEnabled) return@awaitEachGesture
                 val startRoot = coordinates.toRoot(down.position) ?: return@awaitEachGesture
                 var previousRoot = startRoot
+                activePress.start(latestInteractionSource, down.position)
                 press.value(down.position)
                 var dragging = false
                 try {
@@ -158,16 +199,19 @@ internal fun Modifier.onPressDragOrClick(
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null) {
+                            activePress.cancel(latestInteractionSource)
                             if (dragging) dragCancel.value()
                             break
                         }
                         // Compose represents pointer cancellation as a consumed up.
                         if (!change.pressed && change.isConsumed) {
+                            activePress.cancel(latestInteractionSource)
                             if (dragging) dragCancel.value()
                             break
                         }
                         val root = coordinates.toRoot(change.position)
                         if (root == null) {
+                            activePress.cancel(latestInteractionSource)
                             if (dragging) dragCancel.value()
                             break
                         }
@@ -177,13 +221,17 @@ internal fun Modifier.onPressDragOrClick(
                                 val delta = root - previousRoot
                                 if (delta != Offset.Zero) drag.value(change.position, delta)
                                 dragEnd.value()
-                            } else if (latestEnabled && click.value != null) {
-                                click.value?.invoke()
+                            } else {
+                                activePress.release(latestInteractionSource)
+                                if (latestEnabled && click.value != null) {
+                                    click.value?.invoke()
+                                }
                             }
                             break
                         }
                         if (!dragging && (root - startRoot).getDistance() > viewConfiguration.touchSlop) {
                             dragging = true
+                            activePress.cancel(latestInteractionSource)
                             previousRoot = root
                             dragStart.value(change.position)
                         } else if (dragging) {
@@ -194,11 +242,13 @@ internal fun Modifier.onPressDragOrClick(
                         if (dragging) change.consume()
                     }
                 } catch (cancelled: CancellationException) {
+                    activePress.cancel(latestInteractionSource)
                     if (dragging) dragCancel.value()
                     throw cancelled
                 }
             }
         }
+        .then(activation)
 }
 
 /**
@@ -247,4 +297,28 @@ private class GestureCoordinates {
     // Compose's window is the scene/root, not the moving WM window.
     fun toRoot(local: Offset): Offset? =
         value?.takeIf { it.isAttached }?.localToWindow(local)
+}
+
+private class ActivePressHolder {
+    var current: PressInteraction.Press? = null
+
+    fun start(source: MutableInteractionSource?, position: Offset) {
+        cancel(source)
+        if (source == null) return
+        val press = PressInteraction.Press(position)
+        current = press
+        source.tryEmit(press)
+    }
+
+    fun release(source: MutableInteractionSource?) {
+        val press = current ?: return
+        current = null
+        source?.tryEmit(PressInteraction.Release(press))
+    }
+
+    fun cancel(source: MutableInteractionSource?) {
+        val press = current ?: return
+        current = null
+        source?.tryEmit(PressInteraction.Cancel(press))
+    }
 }

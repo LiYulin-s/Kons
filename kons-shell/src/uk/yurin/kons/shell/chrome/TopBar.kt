@@ -2,9 +2,7 @@ package uk.yurin.kons.shell.chrome
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,7 +15,9 @@ import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,6 +48,8 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,19 +68,24 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -108,42 +115,37 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.util.lerp as lerpFloat
 import kotlin.math.roundToInt
-import uk.yurin.kons.resources.Res
+import kotlinx.coroutines.launch
 import uk.yurin.kons.applet.AppletHost
+import uk.yurin.kons.applet.AppletSpec
 import uk.yurin.kons.keybind.KeybindHost
 import uk.yurin.kons.notification.NotificationHost
-import uk.yurin.kons.applet.AppletSpec
+import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_add
 import uk.yurin.kons.resources.ic_apps
-import uk.yurin.kons.resources.ic_chevron_left
-import uk.yurin.kons.resources.ic_chevron_right
 import uk.yurin.kons.resources.ic_close
 import uk.yurin.kons.resources.ic_expand_more
 import uk.yurin.kons.resources.ic_notifications
 import uk.yurin.kons.resources.ic_notifications_off
-import uk.yurin.kons.resources.ic_power_settings_new
 import uk.yurin.kons.resources.ic_space_bar
-import uk.yurin.kons.resources.ic_splitscreen_bottom
-import uk.yurin.kons.resources.ic_splitscreen_right
-import uk.yurin.kons.resources.ic_swap_horiz
-import uk.yurin.kons.window.WindowSlot
+import uk.yurin.kons.shell.inputmethod.InputMethodOwner
+import uk.yurin.kons.shell.inputmethod.LocalShellInputMethod
+import uk.yurin.kons.shell.inputmethod.imePresentation
 import uk.yurin.kons.shell.interaction.ShellDragState
 import uk.yurin.kons.shell.interaction.shellInputGate
-import uk.yurin.kons.shell.inputmethod.InputMethodOwner
-import uk.yurin.kons.shell.inputmethod.imePresentation
-import uk.yurin.kons.inputmethod.ui.imeHitRegion
-import uk.yurin.kons.inputmethod.ui.imeNoFocus
-import uk.yurin.kons.shell.inputmethod.LocalShellInputMethod
-import uk.yurin.kons.shell.layout.LayoutKind
-import uk.yurin.kons.shell.layout.icon
+import uk.yurin.kons.shell.layout.layoutIcon
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
+import uk.yurin.kons.shell.ui.shellFocusHighlight
 import uk.yurin.kons.shell.ui.shellFocusTrap
 import uk.yurin.kons.shell.workspace.MaxWorkspaces
 import uk.yurin.kons.shell.workspace.WindowManagerState
 import uk.yurin.kons.shell.workspace.Workspace
 import uk.yurin.kons.shell.workspace.WorkspaceId
 import uk.yurin.kons.shell.workspace.WorkspaceSchematic
+import uk.yurin.kons.inputmethod.ui.imeHitRegion
+import uk.yurin.kons.inputmethod.ui.imeNoFocus
+import uk.yurin.kons.window.WindowSlot
 
 /** Resident height of the topbar; [WorkspaceArea] is padded by it so windows never sit under the bar. */
 internal val TopBarHeight = 44.dp
@@ -186,7 +188,6 @@ internal fun TopBar(
     notifications: NotificationHost? = null,
     onOpenNotifications: () -> Unit = {},
     keybinds: KeybindHost? = null,
-    onExit: () -> Unit = {},
     modifier: Modifier = Modifier,
     notificationDragModifier: Modifier = Modifier,
 ) {
@@ -337,10 +338,10 @@ internal fun TopBar(
             topbarApplets.isNotEmpty() -> 68.dp + minOf(outputWidth / 2f, 140.dp * topbarApplets.size)
             else -> 68.dp
         }
-        val stripWidthCompact = (outputWidth - 82.dp - rightReservedCompact).coerceAtLeast(32.dp)
+        val stripWidthCompact = (outputWidth - 90.dp - rightReservedCompact).coerceAtLeast(32.dp)
         val stripWidthExpanded = innerWidth.coerceAtLeast(32.dp)
 
-        val stripX = lerp(82.dp, 16.dp, p)
+        val stripX = lerp(90.dp, 16.dp, p)
         val stripY = lerp(8.dp, 68.dp, p)
         val stripWidth = lerp(stripWidthCompact, stripWidthExpanded, p).coerceAtLeast(0.dp)
         val stripHeight = lerp(28.dp, cardHeight, p).coerceAtLeast(0.dp)
@@ -375,8 +376,16 @@ internal fun TopBar(
         var keyboardTargetWorkspaceId by remember {
             mutableStateOf(wm.activeWorkspaceId)
         }
+        var newWorkspaceFocused by remember { mutableStateOf(false) }
         val indicatorRequesters = remember {
             mutableStateMapOf<WorkspaceId, FocusRequester>()
+        }
+        val newWorkspaceRequester = remember { FocusRequester() }
+        val layoutRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
+        val paramsGroupRequester = remember { FocusRequester() }
+        LaunchedEffect(wm.layoutRegistry.layouts) {
+            val validIds = wm.layoutRegistry.layouts.map { it.id }.toSet()
+            layoutRequesters.keys.retainAll(validIds)
         }
         LaunchedEffect(wm.workspaces, wm.activeWorkspaceId) {
             val currentIds = wm.workspaces.map { it.id }.toSet()
@@ -399,8 +408,33 @@ internal fun TopBar(
             indicatorRequesters[keyboardTargetWorkspaceId]?.let { runCatching { it.requestFocus() } }
         }
 
-        LaunchedEffect(keyboardTargetWorkspaceId, expanded, p >= 0.99f) {
+        fun removeWorkspaceAndKeepFocus(workspaceId: WorkspaceId) {
+            val index = wm.workspaces.indexOfFirst { it.id == workspaceId }
+            if (index < 0 || wm.workspaces.size <= 1) return
+            if (!wm.removeWorkspace(workspaceId)) return
+            val nextIndex = index.coerceAtMost(wm.workspaces.lastIndex)
+            wm.workspaces.getOrNull(nextIndex)?.let { next ->
+                keyboardTargetWorkspaceId = next.id
+                focusSerial++
+            }
+        }
+
+        fun createWorkspaceAndFocus() {
+            if (wm.workspaces.size < MaxWorkspaces && wm.addWorkspace()) {
+                wm.workspaces.lastOrNull()?.let { ws ->
+                    keyboardTargetWorkspaceId = ws.id
+                    wm.activate(ws.id)
+                    focusSerial++
+                }
+            }
+        }
+
+        LaunchedEffect(keyboardTargetWorkspaceId, newWorkspaceFocused, expanded, p >= 0.99f) {
             if (expanded) {
+                if (newWorkspaceFocused) {
+                    stripScrollState.animateScrollTo(stripScrollState.maxValue)
+                    return@LaunchedEffect
+                }
                 val index = wm.workspaces.indexOfFirst { it.id == keyboardTargetWorkspaceId }
                 if (index >= 0) {
                     val itemPitchPx = with(density) { (cardWidth + 8.dp).roundToPx() }
@@ -546,13 +580,7 @@ internal fun TopBar(
                             true
                         }
                         unmodified && event.key == Key.N -> {
-                            if (wm.workspaces.size < MaxWorkspaces && wm.addWorkspace()) {
-                                wm.workspaces.lastOrNull()?.let { ws ->
-                                    keyboardTargetWorkspaceId = ws.id
-                                    wm.activate(ws.id)
-                                    focusSerial++
-                                }
-                            }
+                            createWorkspaceAndFocus()
                             true
                         }
                         unmodified -> {
@@ -606,6 +634,7 @@ internal fun TopBar(
                                     onSelectApplet(null)
                                     onLauncher()
                                 },
+                                tooltipPosition = TooltipAnchorPosition.Below,
                             )
                         } else {
                             ShellIcon(
@@ -619,8 +648,8 @@ internal fun TopBar(
 
                     Box(
                         Modifier
-                            .offset(x = 50.dp, y = 8.dp)
-                            .size(28.dp)
+                            .offset(x = 50.dp, y = 4.dp)
+                            .size(36.dp)
                             .graphicsLayer { alpha = compactAlpha }
                             .then(
                                 if (!isCompactEndpoint) {
@@ -641,7 +670,8 @@ internal fun TopBar(
                                     onSelectApplet(null)
                                     onExpandedChange(true)
                                 },
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(36.dp),
+                                tooltipPosition = TooltipAnchorPosition.Below,
                             )
                         } else {
                             ShellIcon(
@@ -736,7 +766,12 @@ internal fun TopBar(
                                 .coerceAtLeast(0)
                             when (event.key) {
                                 Key.DirectionLeft -> {
-                                    if (currentIndex > 0) {
+                                    if (newWorkspaceFocused) {
+                                        wm.workspaces.lastOrNull()?.let { target ->
+                                            keyboardTargetWorkspaceId = target.id
+                                            indicatorRequesters[target.id]?.let { runCatching { it.requestFocus() } }
+                                        }
+                                    } else if (currentIndex > 0) {
                                         val targetId = wm.workspaces[currentIndex - 1].id
                                         keyboardTargetWorkspaceId = targetId
                                         indicatorRequesters[targetId]?.let { runCatching { it.requestFocus() } }
@@ -744,11 +779,36 @@ internal fun TopBar(
                                     true
                                 }
                                 Key.DirectionRight -> {
-                                    if (currentIndex < wm.workspaces.size - 1) {
+                                    if (newWorkspaceFocused) {
+                                        true
+                                    } else if (currentIndex < wm.workspaces.size - 1) {
                                         val targetId = wm.workspaces[currentIndex + 1].id
                                         keyboardTargetWorkspaceId = targetId
                                         indicatorRequesters[targetId]?.let { runCatching { it.requestFocus() } }
+                                        true
+                                    } else if (wm.workspaces.size < MaxWorkspaces) {
+                                        runCatching { newWorkspaceRequester.requestFocus() }
+                                        true
+                                    } else {
+                                        true
                                     }
+                                }
+                                Key.MoveHome -> {
+                                    wm.workspaces.firstOrNull()?.let { target ->
+                                        keyboardTargetWorkspaceId = target.id
+                                        indicatorRequesters[target.id]?.let { runCatching { it.requestFocus() } }
+                                    }
+                                    true
+                                }
+                                Key.MoveEnd -> {
+                                    wm.workspaces.lastOrNull()?.let { target ->
+                                        keyboardTargetWorkspaceId = target.id
+                                        indicatorRequesters[target.id]?.let { runCatching { it.requestFocus() } }
+                                    }
+                                    true
+                                }
+                                Key.DirectionDown -> {
+                                    layoutRequesters[wm.activeLayout.id]?.let { runCatching { it.requestFocus() } }
                                     true
                                 }
                                 else -> false
@@ -786,7 +846,6 @@ internal fun TopBar(
                                 previewHeight = previewHeight,
                                 active = wm.activeWorkspaceId == workspace.id,
                                 targeted = expanded && drag.target == workspace.id,
-                                keyboardTarget = expanded && keyboardTargetWorkspaceId == workspace.id,
                                 canRemove = wm.workspaces.size > 1,
                                 focusRequester = requester,
                                 onFocused = {
@@ -801,6 +860,7 @@ internal fun TopBar(
                                     wm.activate(workspace.id)
                                     onExpandedChange(false)
                                 },
+                                onRemove = { removeWorkspaceAndKeepFocus(workspace.id) },
                                 onBoundsChanged = { rect ->
                                     rawIndicatorBounds[workspace.id] = rect
                                     syncDropBounds()
@@ -825,8 +885,11 @@ internal fun TopBar(
                         ) {
                             if (isExpandedReady) {
                                 FilledTonalIconButton(
-                                    onClick = { wm.addWorkspace() },
+                                    onClick = { createWorkspaceAndFocus() },
                                     enabled = wm.workspaces.size < MaxWorkspaces,
+                                    modifier = Modifier
+                                        .focusRequester(newWorkspaceRequester)
+                                        .onFocusChanged { newWorkspaceFocused = it.isFocused },
                                 ) {
                                     ShellIcon(Res.drawable.ic_add, "New workspace")
                                 }
@@ -870,6 +933,13 @@ internal fun TopBar(
                             LayoutSelector(
                                 wm = wm,
                                 enabled = controlsEnabled,
+                                requesters = layoutRequesters,
+                                onNavigateUp = {
+                                    indicatorRequesters[keyboardTargetWorkspaceId]?.let { runCatching { it.requestFocus() } }
+                                },
+                                onNavigateDown = {
+                                    runCatching { paramsGroupRequester.requestFocus() }
+                                },
                                 modifier = Modifier.widthIn(min = 520.dp).fillMaxWidth(),
                             )
                         }
@@ -883,6 +953,10 @@ internal fun TopBar(
                             LayoutParameterControls(
                                 wm = wm,
                                 enabled = controlsEnabled,
+                                firstFocusRequester = paramsGroupRequester,
+                                onNavigateUp = {
+                                    layoutRequesters[wm.activeLayout.id]?.let { runCatching { it.requestFocus() } }
+                                },
                             )
                         }
                     }
@@ -924,13 +998,14 @@ internal fun TopBar(
                         )
                         if (controlsEnabled) {
                             TooltipIconButton(
-                                icon = Res.drawable.ic_power_settings_new,
-                                label = "Exit compositor",
-                                onClick = onExit,
+                                icon = Res.drawable.ic_close,
+                                label = "Close workspaces",
+                                onClick = { onExpandedChange(false) },
+                                tooltipPosition = TooltipAnchorPosition.Below,
                             )
                         } else {
                             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                                ShellIcon(Res.drawable.ic_power_settings_new, contentDescription = null)
+                                ShellIcon(Res.drawable.ic_close, contentDescription = null)
                             }
                         }
                     }
@@ -950,21 +1025,37 @@ internal fun TopBar(
             if (popupWidth > 0.dp && popupHeight > 0.dp) {
                 val left = (anchorRightDp - popupWidth)
                     .coerceIn(8.dp, (outputWidth - popupWidth - 8.dp).coerceAtLeast(8.dp))
-                CompactAppletPopover(
-                    applets = applets,
-                    spec = openApplet,
-                    width = popupWidth,
-                    height = popupHeight,
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                x = with(density) { left.roundToPx() },
-                                y = with(density) { popoverTop.roundToPx() },
-                            )
+                val focusableTopbarApplets = remember(topbarApplets) {
+                    topbarApplets.filter { !it.preservesEditorFocus }
+                }
+                val cyclePopover: ((Int) -> Unit)? = if (!openApplet.preservesEditorFocus && focusableTopbarApplets.size > 1) {
+                    { delta ->
+                        val idx = focusableTopbarApplets.indexOf(openApplet)
+                        if (idx >= 0) {
+                            onSelectApplet(focusableTopbarApplets[(idx + delta).mod(focusableTopbarApplets.size)])
                         }
-                        .zIndex(10f),
-                    onDismiss = { onSelectApplet(null) },
-                )
+                    }
+                } else {
+                    null
+                }
+                key(openApplet.id) {
+                    CompactAppletPopover(
+                        applets = applets,
+                        spec = openApplet,
+                        width = popupWidth,
+                        height = popupHeight,
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    x = with(density) { left.roundToPx() },
+                                    y = with(density) { popoverTop.roundToPx() },
+                                )
+                            }
+                            .zIndex(10f),
+                        onDismiss = { onSelectApplet(null) },
+                        onCycleApplet = cyclePopover,
+                    )
+                }
             } else {
                 LaunchedEffect(openApplet) { onSelectApplet(null) }
             }
@@ -983,23 +1074,30 @@ private fun CompactAppletPopover(
     width: Dp,
     height: Dp,
     onDismiss: () -> Unit,
+    onCycleApplet: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val preservesEditorFocus = spec.preservesEditorFocus
     val imeHost = LocalShellInputMethod.current
     val imeRegion = remember { Any() }
+    val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
-    val enterProgress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        enterProgress.animateTo(1f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
+    val scaleProgress = remember { Animatable(0f) }
+    val alphaProgress = remember { Animatable(0f) }
+    val scaleSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val alphaSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    LaunchedEffect(spec.id) {
+        launch { scaleProgress.animateTo(1f, scaleSpec) }
+        launch { alphaProgress.animateTo(1f, alphaSpec) }
     }
     if (!preservesEditorFocus) {
-        LaunchedEffect(Unit) {
+        LaunchedEffect(spec.id) {
             withFrameNanos { }
             runCatching { focusRequester.requestFocus() }
+            withFrameNanos { }
+            runCatching { focusManager.moveFocus(FocusDirection.Next) }
         }
     }
-    val p = enterProgress.value
     val imeGuard = if (preservesEditorFocus) Modifier.imeHitRegion(imeHost, imeRegion).imeNoFocus() else Modifier
     val sizeModifier = if (spec.wrapPopoverHeight) {
         Modifier.width(width).heightIn(max = height)
@@ -1015,8 +1113,8 @@ private fun CompactAppletPopover(
             .imePresentation(InputMethodOwner.Applet(spec))
             .then(sizeModifier)
             .graphicsLayer {
-                alpha = p
-                val s = 0.94f + 0.06f * p
+                alpha = alphaProgress.value.coerceIn(0f, 1f)
+                val s = 0.94f + 0.06f * scaleProgress.value
                 scaleX = s
                 scaleY = s
                 transformOrigin = TransformOrigin(0.85f, 0f)
@@ -1031,6 +1129,18 @@ private fun CompactAppletPopover(
                     Modifier
                         .focusRequester(focusRequester)
                         .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                event.key == Key.Tab &&
+                                event.isCtrlPressed &&
+                                onCycleApplet != null
+                            ) {
+                                onCycleApplet(if (event.isShiftPressed) -1 else 1)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        .onKeyEvent { event ->
                             if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                                 onDismiss()
                                 true
@@ -1066,12 +1176,12 @@ private fun WorkspaceIndicator(
     previewHeight: Dp,
     active: Boolean,
     targeted: Boolean,
-    keyboardTarget: Boolean,
     canRemove: Boolean,
     focusRequester: FocusRequester,
     onFocused: () -> Unit,
     onClick: () -> Unit,
     onActivateAndClose: () -> Unit,
+    onRemove: () -> Unit,
     onBoundsChanged: (Rect) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -1100,10 +1210,10 @@ private fun WorkspaceIndicator(
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "workspaceIndicatorFg",
     )
-    val borderModifier = when {
-        targeted -> Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
-        keyboardTarget -> Modifier.border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), shape)
-        else -> Modifier
+    val borderModifier = if (targeted) {
+        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
+    } else {
+        Modifier
     }
 
     var numberSizePx by remember { mutableStateOf(IntOffset(8, 14)) }
@@ -1133,24 +1243,29 @@ private fun WorkspaceIndicator(
                 selfFocused = state.isFocused
                 if (state.isFocused) onFocused()
             }
+            .shellFocusHighlight(shape = shape)
             .onPreviewKeyEvent { event ->
-                // Enter on the indicator itself activates and closes the drawer; a focused
-                // child button (Remove) keeps its own activation behaviour.
-                if (
-                    expandedTarget && selfFocused &&
-                    event.type == KeyEventType.KeyDown &&
-                    (event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar)
-                ) {
-                    onActivateAndClose()
-                    true
-                } else {
-                    false
+                if (!expandedTarget || !selfFocused || event.type != KeyEventType.KeyDown) {
+                    return@onPreviewKeyEvent false
+                }
+                when (event.key) {
+                    Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
+                        onActivateAndClose()
+                        true
+                    }
+                    Key.Delete, Key.Backspace -> {
+                        if (canRemove) {
+                            onRemove()
+                        }
+                        true
+                    }
+                    else -> false
                 }
             }
             .selectable(
                 selected = active,
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(),
                 role = Role.Tab,
                 onClick = onClick,
             )
@@ -1218,9 +1333,11 @@ private fun WorkspaceIndicator(
                             TooltipIconButton(
                                 icon = Res.drawable.ic_close,
                                 label = "Remove ${workspace.name}",
-                                onClick = { wm.removeWorkspace(workspace.id) },
+                                onClick = onRemove,
                                 enabled = canRemove,
                                 iconSize = 18.dp,
+                                tooltipPosition = TooltipAnchorPosition.Below,
+                                modifier = Modifier.focusProperties { canFocus = false },
                             )
                         }
                     }
@@ -1253,7 +1370,7 @@ private fun WorkspaceIndicator(
                             contentAlignment = Alignment.Center,
                         ) {
                             ShellIcon(
-                                workspace.layout.kind.icon,
+                                layoutIcon(workspace.activeLayout.id),
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1314,13 +1431,14 @@ private fun AppletChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<androidx.compose.ui.graphics.Color>()
     val containerColor by animateColorAsState(
         targetValue = if (popoverOpen) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainer
         },
-        animationSpec = tween(160),
+        animationSpec = effectsSpec,
         label = "appletChipBg",
     )
     val contentColor by animateColorAsState(
@@ -1329,17 +1447,20 @@ private fun AppletChip(
         } else {
             MaterialTheme.colorScheme.onSurface
         },
-        animationSpec = tween(160),
+        animationSpec = effectsSpec,
         label = "appletChipFg",
     )
+    val shape = MaterialTheme.shapes.medium
     if (enabled) {
         Surface(
             onClick = onClick,
-            shape = MaterialTheme.shapes.medium,
+            shape = shape,
             color = containerColor,
             contentColor = contentColor,
             modifier = modifier
                 .height(32.dp)
+                .clip(shape)
+                .shellFocusHighlight(shape = shape)
                 .semantics {
                     role = Role.Button
                     contentDescription = spec.label
@@ -1350,7 +1471,7 @@ private fun AppletChip(
         }
     } else {
         Surface(
-            shape = MaterialTheme.shapes.medium,
+            shape = shape,
             color = containerColor,
             contentColor = contentColor,
             modifier = modifier.height(32.dp),
@@ -1368,11 +1489,16 @@ private fun AppletChipContent(applets: AppletHost, spec: AppletSpec<*>, isNarrow
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        applets.RenderCompact(spec = spec, modifier = Modifier.size(18.dp))
+        val compactModifier = if (spec.flexibleCompactWidth) {
+            Modifier.height(18.dp).widthIn(min = 18.dp)
+        } else {
+            Modifier.size(18.dp)
+        }
+        applets.RenderCompact(spec = spec, modifier = compactModifier)
         if (chipLabel.isNotEmpty()) {
             Text(
                 text = chipLabel,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 180.dp),
@@ -1407,11 +1533,22 @@ private fun NotificationTopBarChip(
     } else {
         MaterialTheme.colorScheme.onSurface
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val pillShape = MaterialTheme.shapes.medium
+    val focusOverlayColor = contentColor.copy(alpha = 0.12f)
+    val focusRingColor = MaterialTheme.colorScheme.secondary
     Box(
         modifier
             .size(width = 64.dp, height = TopBarHeight)
             .testTag("topbar-notifications-button")
-            .clickable(enabled = enabled, onClickLabel = "Open notifications", onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClickLabel = "Open notifications",
+                onClick = onClick,
+            )
             .semantics {
                 role = Role.Button
                 contentDescription = label
@@ -1419,10 +1556,26 @@ private fun NotificationTopBarChip(
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            shape = MaterialTheme.shapes.medium,
+            shape = pillShape,
             color = containerColor,
             contentColor = contentColor,
-            modifier = Modifier.padding(horizontal = 6.dp).height(32.dp),
+            modifier = Modifier
+                .padding(horizontal = 6.dp)
+                .height(32.dp)
+                .clip(pillShape)
+                .indication(interactionSource, ripple())
+                .drawWithContent {
+                    drawContent()
+                    if (focused) {
+                        val outline = pillShape.createOutline(size, layoutDirection, this)
+                        drawOutline(outline = outline, color = focusOverlayColor)
+                        drawOutline(
+                            outline = outline,
+                            color = focusRingColor,
+                            style = Stroke(width = 2.dp.toPx()),
+                        )
+                    }
+                },
         ) {
             Row(
                 Modifier.padding(horizontal = 8.dp),
@@ -1453,13 +1606,17 @@ private fun TopBarDragHandle(
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         Modifier
+            .widthIn(min = 48.dp)
+            .heightIn(min = 40.dp)
+            .clip(CircleShape)
             .then(
                 if (enabled) {
                     Modifier
+                        .shellFocusHighlight(CircleShape)
                         .semantics { contentDescription = "Collapse workspaces" }
                         .clickable(
                             interactionSource = interactionSource,
-                            indication = null,
+                            indication = ripple(),
                             role = Role.Button,
                             onClickLabel = "Collapse workspaces",
                             onClick = onCollapse,
@@ -1481,12 +1638,16 @@ private fun TopBarDragHandle(
                 } else {
                     Modifier
                 },
-            )
-            .padding(vertical = 8.dp)
-            .size(width = 32.dp, height = 4.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
-    )
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(width = 32.dp, height = 4.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+        )
+    }
 }
 
 /** Numeric workspace shortcut: 1-based list position, matching the displayed numbers. */
@@ -1504,20 +1665,56 @@ private fun Key.workspaceIndex(): Int? = when (this) {
 private fun LayoutSelector(
     wm: WindowManagerState,
     enabled: Boolean,
+    requesters: MutableMap<String, FocusRequester>,
+    onNavigateUp: () -> Unit,
+    onNavigateDown: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val kinds = LayoutKind.entries
+    val layouts = wm.layoutRegistry.layouts
     SingleChoiceSegmentedButtonRow(modifier) {
-        kinds.forEachIndexed { index, kind ->
+        layouts.forEachIndexed { index, spec ->
+            val requester = remember(spec.id) { FocusRequester() }
+            SideEffect { requesters[spec.id] = requester }
+            DisposableEffect(spec.id) {
+                onDispose { requesters.remove(spec.id) }
+            }
             SegmentedButton(
-                selected = wm.layout.kind == kind,
-                onClick = { if (enabled) wm.selectLayout(kind) },
+                selected = wm.activeLayout.id == spec.id,
+                onClick = { if (enabled) wm.selectLayout(spec.id) },
                 enabled = enabled,
-                shape = SegmentedButtonDefaults.itemShape(index, kinds.size),
-                icon = { ShellIcon(kind.icon, null, Modifier.size(SegmentedButtonDefaults.IconSize)) },
+                shape = SegmentedButtonDefaults.itemShape(index, layouts.size),
+                icon = { ShellIcon(layoutIcon(spec.id), null, Modifier.size(SegmentedButtonDefaults.IconSize)) },
+                modifier = Modifier
+                    .focusRequester(requester)
+                    .onKeyEvent { event ->
+                        if (!enabled || event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        when (event.key) {
+                            Key.DirectionLeft -> {
+                                if (index > 0) {
+                                    requesters[layouts[index - 1].id]?.let { runCatching { it.requestFocus() } }
+                                }
+                                true
+                            }
+                            Key.DirectionRight -> {
+                                if (index < layouts.lastIndex) {
+                                    requesters[layouts[index + 1].id]?.let { runCatching { it.requestFocus() } }
+                                }
+                                true
+                            }
+                            Key.DirectionUp -> {
+                                onNavigateUp()
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                onNavigateDown()
+                                true
+                            }
+                            else -> false
+                        }
+                    },
             ) {
                 Text(
-                    kind.label,
+                    spec.label,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1532,13 +1729,25 @@ private fun LayoutSelector(
 private fun LayoutParameterControls(
     wm: WindowManagerState,
     enabled: Boolean,
+    firstFocusRequester: FocusRequester,
+    onNavigateUp: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val latestEnabled by rememberUpdatedState(enabled)
     val hostGate = Modifier.shellInputGate(enabled)
 
     Row(
-        modifier = modifier.then(hostGate),
+        modifier = modifier
+            .then(hostGate)
+            .focusRequester(firstFocusRequester)
+            .onKeyEvent { event ->
+                if (latestEnabled && event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                    onNavigateUp()
+                    true
+                } else {
+                    false
+                }
+            },
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1546,10 +1755,8 @@ private fun LayoutParameterControls(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val state = wm.layout
-            state.Configurator(
-                state = state,
-                onSet = { next -> if (latestEnabled) wm.setLayout(next) },
+            wm.activeLayout.Configurator(
+                onSet = { next -> if (latestEnabled) wm.setActiveLayout(next) },
             )
         }
         Row(

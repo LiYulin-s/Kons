@@ -1,4 +1,5 @@
 import java.io.File
+import org.gradle.jvm.toolchain.JavaLanguageVersion
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -8,7 +9,7 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(25)
+    jvmToolchain(27)
 
     sourceSets {
         getByName("main") {
@@ -53,6 +54,10 @@ val pipeWireIncludes = providers.exec {
         .filter { it.startsWith("-I") }
         .map { flag -> layout.dir(providers.provider { File(flag.removePrefix("-I")) }).get() }
 }
+
+// The jextract 1.5.0 plugin bundles releases up to jextract 25 and falls back
+// to 22 for any toolchain version other than 25; pin it to 25 (standard FFM).
+jextract.installation.javaLanguageVersion.set(JavaLanguageVersion.of(25))
 
 jextract.libraries {
     val pipewire = register("pipewire") {

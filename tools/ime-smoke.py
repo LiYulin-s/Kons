@@ -170,19 +170,19 @@ def clean_environment(original):
 
 def select_jdk(environment, artifacts):
     if not environment.get("JAVA_HOME"):
-        default_jdk = Path("/usr/lib/jvm/java-25-openjdk")
+        default_jdk = Path("/usr/lib/jvm/java-27-openjdk")
         if (default_jdk / "bin/java").is_file():
             environment["JAVA_HOME"] = str(default_jdk)
         else:
-            raise SmokeFailure("Select JDK 25 with JAVA_HOME (for example /usr/lib/jvm/java-25-openjdk)")
+            raise SmokeFailure("Select JDK 27 with JAVA_HOME (for example /usr/lib/jvm/java-27-openjdk)")
     home = Path(environment["JAVA_HOME"]).resolve()
     for name in ("java", "javac"):
         if not os.access(home / "bin" / name, os.X_OK):
-            raise SmokeFailure(f"A complete JDK 25 is required: {home}/bin/{name}; select JDK 25 with JAVA_HOME")
+            raise SmokeFailure(f"A complete JDK 27 is required: {home}/bin/{name}; select JDK 27 with JAVA_HOME")
     java = capture([home / "bin/java", "--version"], environment)
     javac = capture([home / "bin/javac", "--version"], environment)
-    if not re.match(r"^\S+ 25(?:[.\s+-]|$)", java) or not re.match(r"^javac 25(?:[.\s+-]|$)", javac):
-        raise SmokeFailure(f"JDK 25 is required, selected JAVA_HOME={home}: {java.strip()}; {javac.strip()}")
+    if not re.match(r"^\S+ 27(?:[.\s+-]|$)", java) or not re.match(r"^javac 27(?:[.\s+-]|$)", javac):
+        raise SmokeFailure(f"JDK 27 is required, selected JAVA_HOME={home}: {java.strip()}; {javac.strip()}")
     environment["JAVA_HOME"] = str(home)
     environment["PATH"] = str(home / "bin") + os.pathsep + environment.get("PATH", os.defpath)
     (artifacts / "jdk-version.txt").write_text(java + javac, encoding="utf-8")
@@ -205,11 +205,11 @@ def prerequisites(environment, backend):
         socket = Path(display) if Path(display).is_absolute() else Path(runtime) / display
         if not socket.exists() or not stat.S_ISSOCK(socket.stat().st_mode):
             raise SmokeFailure(f"The parent Wayland socket is unavailable: {socket}")
-    capture(["pkg-config", "--exists", "wayland-client", "wayland-protocols", "xkbcommon", "wlroots-0.21", "egl", "glesv2"], environment)
+    capture(["pkg-config", "--exists", "wayland-client", "wayland-server", "wayland-protocols", "xkbcommon", "libdrm", "pixman-1", "egl", "glesv2", "gbm", "libinput", "libseat", "libdisplay-info", "hwdata"], environment)
     protocols = Path(capture(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], environment).strip())
     required = [protocols / path for path in PROTOCOLS]
     for package, header in (("wayland-client", "wayland-client.h"), ("xkbcommon", "xkbcommon/xkbcommon.h"),
-                            ("wlroots-0.21", "wlr/types/wlr_touch.h"), ("egl", "EGL/egl.h"), ("glesv2", "GLES2/gl2.h")):
+                            ("egl", "EGL/egl.h"), ("glesv2", "GLES2/gl2.h")):
         directory = capture(["pkg-config", "--variable=includedir", package], environment).strip()
         flags = shlex.split(capture(["pkg-config", "--cflags-only-I", package], environment))
         directories = ([directory] if directory else []) + [flag[2:] for flag in flags if flag.startswith("-I")]

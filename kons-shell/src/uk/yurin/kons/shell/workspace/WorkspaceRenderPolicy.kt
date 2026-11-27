@@ -1,6 +1,8 @@
 package uk.yurin.kons.shell.workspace
 
 import androidx.compose.ui.unit.Dp
+import uk.yurin.kons.layout.ActiveLayout
+import uk.yurin.kons.layout.createDefaultActiveLayout
 import uk.yurin.kons.shell.layout.Layout
 import uk.yurin.kons.window.WindowId
 import uk.yurin.kons.window.WindowSlot
@@ -9,12 +11,15 @@ import uk.yurin.kons.window.WindowSlot
 internal data class WorkspaceRenderRecord(
     val activeWorkspaceId: WorkspaceId,
     val slots: List<SlotId>,
-    val layout: Layout,
+    val activeLayout: ActiveLayout<*>,
     val maximizedSlot: SlotId?,
     val fullscreenSlot: SlotId?,
     val windowGap: Dp,
     val fullscreen: Boolean,
-)
+) {
+    val layout: Layout
+        get() = activeLayout.state as? Layout ?: Layout.MainSub()
+}
 
 internal fun workspaceRenderRecord(
     wm: WindowManagerState,
@@ -33,8 +38,13 @@ internal fun workspaceRenderRecord(
     val maximized = wm.maximizedSlot?.takeIf { it in available }
     val special = fullscreen ?: maximized
     return WorkspaceRenderRecord(
-        workspaceId, if (special == null) available else listOf(special), workspace?.layout ?: Layout.MainSub(),
-        maximized, fullscreen, wm.windowGap, fullscreen != null,
+        workspaceId,
+        if (special == null) available else listOf(special),
+        workspace?.activeLayout ?: wm.layoutRegistry.defaultLayoutSpec.createDefaultActiveLayout(),
+        maximized,
+        fullscreen,
+        wm.windowGap,
+        fullscreen != null,
     )
 }
 

@@ -3,7 +3,6 @@ package uk.yurin.kons.shell.window
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ButtonGroup
@@ -56,7 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.DrawableResource
 import uk.yurin.kons.keybind.KeybindHost
-import uk.yurin.kons.keybind.primaryHint
+import uk.yurin.kons.keybind.KeycapChord
+import uk.yurin.kons.keybind.primaryHintChord
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_close
 import uk.yurin.kons.resources.ic_close_fullscreen
@@ -68,7 +67,7 @@ import uk.yurin.kons.resources.ic_open_in_full
 import uk.yurin.kons.shell.interaction.SlotHandleDrag
 import uk.yurin.kons.shell.interaction.slotDragHandle
 import uk.yurin.kons.shell.keybind.ShellAction
-import uk.yurin.kons.shell.ui.MenuShortcutBadge
+import uk.yurin.kons.shell.ui.KbdChord
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
 import uk.yurin.kons.shell.workspace.MaxWorkspaces
@@ -127,7 +126,7 @@ internal fun WindowDecorator(
         ) {
             val gripWidth by animateDpAsState(
                 targetValue = if (expanded) 56.dp else 48.dp,
-                animationSpec = tween(160),
+                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                 label = "gripWidth",
             )
             val gripColor by animateColorAsState(
@@ -136,11 +135,11 @@ internal fun WindowDecorator(
                 } else {
                     MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                 },
-                animationSpec = tween(160),
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                 label = "gripColor",
             )
             Surface(
-                shape = RoundedCornerShape(3.dp),
+                shape = CircleShape,
                 color = gripColor,
                 shadowElevation = 2.dp,
                 modifier = Modifier.size(width = gripWidth, height = 6.dp),
@@ -189,7 +188,7 @@ private fun WindowActionCard(
     onDone: () -> Unit,
 ) {
     ElevatedCard(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.elevatedCardColors(),
         elevation = CardDefaults.elevatedCardElevation(),
         modifier = Modifier.widthIn(max = 320.dp).padding(8.dp),
@@ -203,7 +202,7 @@ private fun WindowActionCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).then(dragArea),
+                    Modifier.weight(1f).clip(MaterialTheme.shapes.medium).then(dragArea),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -264,7 +263,7 @@ private fun WindowActionCard(
                             containerColor = if (isCurrent) {
                                 MaterialTheme.colorScheme.secondaryContainer
                             } else {
-                                MaterialTheme.colorScheme.surface
+                                MaterialTheme.colorScheme.surfaceContainerHigh
                             },
                             labelColor = if (isCurrent) {
                                 MaterialTheme.colorScheme.onSecondaryContainer
@@ -299,7 +298,7 @@ private fun WindowActionGroup(
             slotActionItem(
                 icon = Res.drawable.ic_minimize,
                 label = "Minimize",
-                shortcut = keybinds?.primaryHint(ShellAction.MinimizeWindow.id),
+                shortcut = keybinds?.primaryHintChord(ShellAction.MinimizeWindow.id),
             ) {
                 onMinimize()
                 onDone()
@@ -309,14 +308,14 @@ private fun WindowActionGroup(
             icon = if (maximized) Res.drawable.ic_close_fullscreen else Res.drawable.ic_open_in_full,
             label = if (maximized) "Restore" else "Maximize",
             checked = maximized,
-            shortcut = keybinds?.primaryHint(ShellAction.ToggleMaximized.id),
+            shortcut = keybinds?.primaryHintChord(ShellAction.ToggleMaximized.id),
             onCheckedChange = onMaximizedChange,
         )
         slotToggleItem(
             icon = if (fullscreen) Res.drawable.ic_fullscreen_exit else Res.drawable.ic_fullscreen,
             label = if (fullscreen) "Exit fullscreen" else "Fullscreen",
             checked = fullscreen,
-            shortcut = keybinds?.primaryHint(ShellAction.ToggleFullscreen.id),
+            shortcut = keybinds?.primaryHintChord(ShellAction.ToggleFullscreen.id),
             onCheckedChange = onFullscreenChange,
         )
     }
@@ -326,7 +325,7 @@ private fun WindowActionGroup(
 private fun ButtonGroupScope.slotActionItem(
     icon: DrawableResource,
     label: String,
-    shortcut: String? = null,
+    shortcut: KeycapChord? = null,
     onClick: () -> Unit,
 ) = customItem(
     buttonGroupContent = {
@@ -344,7 +343,7 @@ private fun ButtonGroupScope.slotActionItem(
             text = { Text(label) },
             leadingIcon = { ShellIcon(icon, null) },
             trailingIcon = if (shortcut != null) {
-                { MenuShortcutBadge(shortcut) }
+                { KbdChord(shortcut) }
             } else {
                 null
             },
@@ -361,7 +360,7 @@ private fun ButtonGroupScope.slotToggleItem(
     icon: DrawableResource,
     label: String,
     checked: Boolean,
-    shortcut: String? = null,
+    shortcut: KeycapChord? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) = customItem(
     buttonGroupContent = {
@@ -385,7 +384,7 @@ private fun ButtonGroupScope.slotToggleItem(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (shortcut != null) {
-                        MenuShortcutBadge(shortcut)
+                        KbdChord(shortcut)
                     }
                     Checkbox(checked = checked, onCheckedChange = null)
                 }

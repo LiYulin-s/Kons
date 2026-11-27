@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
@@ -32,6 +33,7 @@ import uk.yurin.kons.resources.kons_logo_light
 import uk.yurin.kons.resources.kons_symbol_dark
 import uk.yurin.kons.resources.kons_symbol_light
 import uk.yurin.kons.shell.ui.SectionTitle
+import uk.yurin.kons.shell.ui.keyboardScrollable
 
 private data class CreditNotice(
     val name: String,
@@ -114,7 +116,7 @@ internal fun KonsHeroCard(modifier: Modifier = Modifier) {
                 HeroChip("wlroots 0.21")
                 HeroChip("Compose")
                 HeroChip("Skiko GLES")
-                HeroChip("JDK 25 FFM")
+                HeroChip("JDK 27 FFM")
             }
         }
     }
@@ -146,10 +148,13 @@ internal fun SettingsCreditsScreen(modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.5f
     val symbol = if (dark) Res.drawable.kons_symbol_dark else Res.drawable.kons_symbol_light
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     Column(
         modifier
-            .verticalScroll(rememberScrollState())
+            .keyboardScrollable(scrollState, scope)
+            .verticalScroll(scrollState)
             .testTag("settings-credits-screen")
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),

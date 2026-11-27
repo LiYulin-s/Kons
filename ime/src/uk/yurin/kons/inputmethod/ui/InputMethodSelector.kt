@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,13 +24,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uk.yurin.kons.ime.resources.Res
 import uk.yurin.kons.ime.resources.ic_check
 import uk.yurin.kons.ime.resources.ic_keyboard
@@ -137,11 +136,13 @@ fun InputMethodChoice(
         hovered && enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
+    val rowShape = MaterialTheme.shapes.medium
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = 40.dp)
-            .background(background, RoundedCornerShape(10.dp))
+            .clip(rowShape)
+            .background(background, rowShape)
             .testTag(ImeTags.selector(id))
             .imeNoFocus()
             .imeHover { hovered = it }
@@ -170,8 +171,12 @@ fun InputMethodChoice(
             if (detail != null) {
                 Text(
                     detail,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (current) {
+                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

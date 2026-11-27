@@ -205,7 +205,6 @@ class WorkspaceSchematicTest {
                         reduceTransparency = false,
                         onExpandedChange = {},
                         onLauncher = {},
-                        onExit = {},
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
