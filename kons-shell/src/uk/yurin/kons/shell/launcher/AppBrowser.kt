@@ -126,6 +126,7 @@ import uk.yurin.kons.resources.ic_keep
 import uk.yurin.kons.resources.ic_keep_off
 import uk.yurin.kons.resources.ic_search
 import uk.yurin.kons.shell.ui.SectionTitle
+import uk.yurin.kons.runtime.LocalOutputScale
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
 import uk.yurin.kons.shell.ui.shellFocusHighlight
@@ -1249,7 +1250,8 @@ internal fun AppListRow(
  */
 @Composable
 internal fun AppIcon(app: DesktopApp, loader: AppIconLoader?, size: Dp) {
-    val px = with(LocalDensity.current) { size.roundToPx() }
+    val outputScale = LocalOutputScale.current
+    val px = kotlin.math.ceil(with(LocalDensity.current) { size.toPx() } * outputScale).toInt().coerceAtLeast(16)
     val bitmap by produceState<ImageBitmap?>(null, app.icon, px, loader) {
         val icon = app.icon
         value = if (icon == null || loader == null) null else withContext(Dispatchers.IO) { loader.load(icon, px) }

@@ -190,7 +190,7 @@ class AppletModelTest {
             host.topbarApplets,
         )
         assertEquals(
-            listOf(ScreenshotApplet, BrightnessApplet) + tail,
+            (listOf(ScreenshotApplet, BrightnessApplet) + tail).filter { host.placement(it).inDrawer },
             host.drawerApplets,
         )
     }
@@ -769,9 +769,9 @@ class AppletModelTest {
             fun controlsHeight(): Float =
                 (backend.desktopBounds.height - TopBarHeight.value - 20f).coerceAtLeast(0f)
             fun notificationsHeight(): Float = minOf(420f, controlsHeight() * 0.65f)
-            fun assertShadeGeometry(bounds: Rect) {
-                val width = minOf(376f, (backend.desktopBounds.width - 24f).coerceAtLeast(0f))
-                assertTrue(abs(bounds.width - width) <= 1f, "Shade width must remain fixed: $bounds")
+            fun assertShadeGeometry(bounds: Rect, expectedWidthDp: Float = 376f) {
+                val width = minOf(expectedWidthDp, (backend.desktopBounds.width - 24f).coerceAtLeast(0f))
+                assertTrue(abs(bounds.width - width) <= 1f, "Shade width must match expected $width: $bounds")
                 assertTrue(
                     abs(bounds.left - (backend.desktopBounds.width - 12f - width)) <= 1f,
                     "Shade must remain right-aligned: $bounds",
@@ -788,22 +788,25 @@ class AppletModelTest {
                         }
                 }
             }
-            fun awaitShadeHeight(height: Float, gripLabel: String) {
+            fun awaitShadeHeight(height: Float, gripLabel: String, expectedWidthDp: Float = if (gripLabel == "Close notifications") 560f else 376f) {
                 await("settled notification shade at $height with $gripLabel") {
                     val surface = semanticNodes().singleOrNull { it.hasTag("notification-shade-surface") }
+                    val targetWidth = minOf(expectedWidthDp, (backend.desktopBounds.width - 24f).coerceAtLeast(0f))
                     surface != null && abs(surface.boundsInWindow.height - height) <= 1f &&
+                        abs(surface.boundsInWindow.width - targetWidth) <= 1f &&
                         visibleNodes().any {
                             it.config.getOrNull(SemanticsActions.OnClick)?.label == gripLabel &&
                                 it.config.getOrNull(SemanticsProperties.Disabled) == null
                         }
                 }
-                onOwner { assertShadeGeometry(surfaceBounds("notification-shade-surface")) }
+                onOwner { assertShadeGeometry(surfaceBounds("notification-shade-surface"), expectedWidthDp) }
             }
             fun dragShade(
                 start: Offset,
                 fromHeight: Float,
                 targetHeight: Float,
                 intermediateFileName: String? = null,
+                expectedWidthDp: Float = 376f,
             ) {
                 val delta = targetHeight - fromHeight
                 val intermediatePoint = start + Offset(0f, delta * 0.3f)
@@ -825,7 +828,7 @@ class AppletModelTest {
                     }
                     repaint()
                     val intermediate = onOwner { surfaceBounds("notification-shade-surface") }
-                    assertShadeGeometry(intermediate)
+                    assertShadeGeometry(intermediate, expectedWidthDp)
                     if (intermediateFileName != null) {
                         // The pointer is still held: capture the presented intermediate height,
                         // not a frame sampled opportunistically from the release animation.
@@ -834,7 +837,7 @@ class AppletModelTest {
                     onOwner { nativeMove(finalPoint) }
                     repaint()
                     val moved = onOwner { surfaceBounds("notification-shade-surface") }
-                    assertShadeGeometry(moved)
+                    assertShadeGeometry(moved, expectedWidthDp)
                     assertEquals(intermediate.left, moved.left)
                     assertEquals(intermediate.width, moved.width)
                     assertTrue(
@@ -870,10 +873,14 @@ class AppletModelTest {
                     preserveComposed("$filePrefix-notifications.png")
                 }
             }
-            fun dragShadeGrip(targetHeight: Float, intermediateFileName: String? = null) {
+            fun dragShadeGrip(
+                targetHeight: Float,
+                intermediateFileName: String? = null,
+                expectedWidthDp: Float = 376f,
+            ) {
                 val start = stableTarget("notification shade drag grip") { it.hasTag("notification-shade-grip") }.center
                 val fromHeight = onOwner { surfaceBounds("notification-shade-surface").height }
-                dragShade(start, fromHeight, targetHeight, intermediateFileName)
+                dragShade(start, fromHeight, targetHeight, intermediateFileName, expectedWidthDp)
             }
             fun shadeScrollOffset(): Float {
                 fun findScroller(node: SemanticsNode): SemanticsNode? =
@@ -950,11 +957,11 @@ class AppletModelTest {
             clickText("Night light")
             await("night light enabled") { session.displayEffects.nightLight && toggleIs("Night light", ToggleableState.On) }
             click("Expand Screenshot") { it.hasDescription("Expand Screenshot") }
-            await("expanded screenshot preview") {
-                visibleNodes().any { it.hasDescription("Latest screenshot preview") }
+            await("expanded screenshot preview without embedded settings") {
+                visibleNodes().any { it.hasDescription("Latest screenshot preview") } &&
+                    visibleNodes().none { it.hasText("Notify after capture") }
             }
-            clickText("Notify after capture")
-            await("screenshot notification preference disabled") { toggleIs("Notify after capture", ToggleableState.Off) }
+            onOwner { session.applets.preferences(ScreenshotApplet).update { it.copy(notifyOnCapture = false) } }
             clickTag("capture-screen-button")
             await("silent screenshot written") {
                 session.screenCapture.lastCapture?.path != firstCapture.path && !session.screenCapture.isCapturing
@@ -983,14 +990,13 @@ class AppletModelTest {
             clickChip("Brightness")
             await("brightness popover closed") { visibleNodes().none { it.hasTag("applet-popover-surface") } }
 
+            onOwner { session.applets.preferences(ScreenshotApplet).update { it.copy(notifyOnCapture = true) } }
             clickChip("Screenshot")
-            await("screenshot popover shares preferences and capture result") {
+            await("screenshot popover shares capture result without embedded settings") {
                 visibleNodes().any { it.hasTag("applet-popover-surface") } &&
-                    toggleIs("Notify after capture", ToggleableState.Off) &&
+                    visibleNodes().none { it.hasText("Notify after capture") } &&
                     visibleNodes().any { it.hasDescription("Latest screenshot preview") }
             }
-            clickText("Notify after capture")
-            await("screenshot notification preference enabled") { toggleIs("Notify after capture", ToggleableState.On) }
             val existingNotificationIds = onOwner { session.notifications.items.mapTo(hashSetOf()) { it.id } }
             clickTag("capture-screen-button")
             await("second native capture and notification") {
@@ -1150,7 +1156,7 @@ class AppletModelTest {
                         awaitShadeHeight(controlsHeight(), "Close notifications")
                         awaitIdle("$variant settings scroll")
                         preserveComposed("$variant-settings-scrolled.png")
-                        dragShadeGrip(0f)
+                        dragShadeGrip(0f, expectedWidthDp = 560f)
                         awaitClosedShade()
                     }
                 }

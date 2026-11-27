@@ -387,7 +387,7 @@ class UxOverhaulTest {
                 audioCompactSlider.boundsInRoot.height <= 72f,
                 "Audio quick slider must fit a single compact bar, got height=${audioCompactSlider.boundsInRoot.height}",
             )
-            scene.click(requireNotNull(findDescription(scene.root(), "Audio settings")).boundsInRoot.center)
+            scene.click(requireNotNull(findDescription(scene.root(), "Audio devices")).boundsInRoot.center)
             scene.awaitFrame("Audio detail replaces quick slider in place") {
                 findTag(scene.root(), "applet-detail-${AudioApplet.id}") != null &&
                     findText(scene.root(), "Speakers") != null &&
@@ -848,14 +848,14 @@ class UxOverhaulTest {
         }
         try {
             powerScene.frame()
-            powerScene.click(requireNotNull(findText(powerScene.root(), "Exit Kons")).boundsInRoot.center)
-            powerScene.awaitFrame("Power confirmation card") { findText(powerScene.root(), "Confirm Exit Kons") != null }
+            powerScene.click(requireNotNull(findText(powerScene.root(), "Sign out")).boundsInRoot.center)
+            powerScene.awaitFrame("Power confirmation card") { findText(powerScene.root(), "Sign out of Kons?") != null }
             powerScene.pressKey(Key.Escape)
-            powerScene.awaitFrame("Confirmation canceled on Escape") { findText(powerScene.root(), "Confirm Exit Kons") == null }
+            powerScene.awaitFrame("Confirmation canceled on Escape") { findText(powerScene.root(), "Sign out of Kons?") == null }
             assertEquals(0, exitCalls)
-            powerScene.click(requireNotNull(findText(powerScene.root(), "Exit Kons")).boundsInRoot.center)
-            powerScene.awaitFrame("Reopened confirmation") { findText(powerScene.root(), "Confirm Exit Kons") != null }
-            powerScene.click(requireNotNull(findText(powerScene.root(), "Confirm Exit Kons")).boundsInRoot.center)
+            powerScene.click(requireNotNull(findText(powerScene.root(), "Sign out")).boundsInRoot.center)
+            powerScene.awaitFrame("Reopened confirmation") { findText(powerScene.root(), "Sign out of Kons?") != null }
+            powerScene.click(requireNotNull(findTag(powerScene.root(), "power-confirm-button")).boundsInRoot.center)
             assertEquals(1, exitCalls)
         } finally {
             powerScene.close()
@@ -870,12 +870,12 @@ class UxOverhaulTest {
         try {
             wifiScene.frame()
             wifiScene.click(requireNotNull(findText(wifiScene.root(), "Office5G")).boundsInRoot.center)
-            wifiScene.awaitFrame("Password prompt open") { findText(wifiScene.root(), "Wi-Fi password") != null }
+            wifiScene.awaitFrame("Password prompt open") { findText(wifiScene.root(), "Password") != null }
             wifiScene.pressKey(Key.Escape)
-            wifiScene.awaitFrame("Password prompt dismissed") { findText(wifiScene.root(), "Wi-Fi password") == null }
+            wifiScene.awaitFrame("Password prompt dismissed") { findText(wifiScene.root(), "Password") == null }
 
             wifiScene.click(requireNotNull(findText(wifiScene.root(), "Office5G")).boundsInRoot.center)
-            wifiScene.awaitFrame("Password field visible") { findTag(wifiScene.root(), "wifi-password-field") != null || findText(wifiScene.root(), "Wi-Fi password") != null }
+            wifiScene.awaitFrame("Password field visible") { findTag(wifiScene.root(), "wifi-password-field") != null || findText(wifiScene.root(), "Password") != null }
             val pwdField = findAll(wifiScene.root()) { it.config.getOrNull(SemanticsActions.SetText) != null }.first()
             pwdField.config[SemanticsActions.SetText].action?.invoke(AnnotatedString("supersecret"))
             wifiScene.frame()
@@ -1041,8 +1041,9 @@ class UxOverhaulTest {
             }
         }
         try {
-            scene.awaitFrame("Light Home ready") { findTag(scene.root(), "kons-hero-card") != null }
+            scene.awaitFrame("Light Home ready") { findTag(scene.root(), "nav-displays") != null }
             repeat(5) { scene.frame() }
+            assertNull(findTag(scene.root(), "kons-hero-card"))
             assertNull(findText(scene.root(), "Exit compositor"))
             dumpPng(scene, "settings-hero-light.png")
 
@@ -1060,10 +1061,12 @@ class UxOverhaulTest {
             repeat(20) { scene.frame() }
             assertEquals(listOf<SettingsRoute>(SettingsRoute.Home), backStack.toList())
 
-            // Navigate to About & Credits and verify notices + Kons mark.
+            // Navigate to About & Credits and verify notices + Kons hero & mark.
             scene.click(requireNotNull(findTag(scene.root(), "nav-credits")).boundsInRoot.center)
             repeat(20) { scene.frame() }
             assertNotNull(findTag(scene.root(), "settings-credits-screen"))
+            assertNotNull(findTag(scene.root(), "kons-hero-card"))
+            assertNotNull(findText(scene.root(), "wlroots"))
             assertNotNull(findText(scene.root(), "Cons mark"))
             assertNotNull(findText(scene.root(), "Skiko"))
             assertNotNull(findText(scene.root(), "Fcitx5 for Android & fcitx5 / libime"))

@@ -44,8 +44,16 @@ import uk.yurin.wlroots.ffm.generated.wlr_keyboard
 import uk.yurin.wlroots.ffm.generated.wlr_pointer
 import uk.yurin.wlroots.ffm.generated.wlr_pointer_axis_event
 import uk.yurin.wlroots.ffm.generated.wlr_pointer_button_event
+import uk.yurin.wlroots.ffm.generated.wlr_pointer_hold_begin_event
+import uk.yurin.wlroots.ffm.generated.wlr_pointer_hold_end_event
 import uk.yurin.wlroots.ffm.generated.wlr_pointer_motion_absolute_event
 import uk.yurin.wlroots.ffm.generated.wlr_pointer_motion_event
+import uk.yurin.wlroots.ffm.generated.wlr_pointer_pinch_begin_event
+import uk.yurin.wlroots.ffm.generated.wlr_pointer_pinch_end_event
+import uk.yurin.wlroots.ffm.generated.wlr_pointer_pinch_update_event
+import uk.yurin.wlroots.ffm.generated.wlr_pointer_swipe_begin_event
+import uk.yurin.wlroots.ffm.generated.wlr_pointer_swipe_end_event
+import uk.yurin.wlroots.ffm.generated.wlr_pointer_swipe_update_event
 import uk.yurin.wlroots.ffm.generated.wlr_seat
 import uk.yurin.wlroots.ffm.generated.wlr_seat_pointer_request_set_cursor_event
 import uk.yurin.wlroots.ffm.generated.wlr_seat_pointer_state
@@ -111,7 +119,10 @@ internal class SeatInputRouter(
     private val lx = arena.allocate(ValueLayout.JAVA_DOUBLE)
     private val ly = arena.allocate(ValueLayout.JAVA_DOUBLE)
     private val touchPointOut = arena.allocate(ValueLayout.ADDRESS)
-    private val defaultCursorName = arena.allocateCString("left_ptr")
+    private val defaultCursorName = arena.allocateCString("default")
+    private val shapeNameCache = HashMap<String, MemorySegment>()
+    private var inputConfig: InputDeviceConfig = InputDeviceConfig()
+    private var externalLockFocusedSurface: MemorySegment = MemorySegment.NULL
 
     internal val keyboard: KeyboardAdapter = KeyboardAdapter(runtime) { event -> sendKeyToScene(event) }
 
@@ -212,7 +223,7 @@ internal class SeatInputRouter(
      */
     fun claim(surface: NativeSurface, surfaceLocalPosition: Offset, pointerId: Long): Boolean {
         backend.assertThread()
-        if (closed) return false
+        if (closed || runtime.isSessionLocked) return false
         if (!surface.isAlive || !surface.isMapped) return false
         val window = surface.window
         if (!window.isAlive || !window.isMapped) return false
@@ -327,8 +338,115 @@ internal class SeatInputRouter(
      */
     fun claimKeyboard(window: NativeWindow, event: KeyEvent): Boolean {
         backend.assertThread()
+        if (runtime.isSessionLocked) return false
         if (event.type != KeyEventType.KeyDown) return false
         return keyboard.claim(window, explicit = true)
+    }
+
+    /** Applies mouse & touchpad settings to all live pointer devices and retains them for hotplug. */
+    fun applyInputConfig(config: InputDeviceConfig) {
+        backend.assertThread()
+        inputConfig = config
+        if (closed) return
+        for (binding in deviceStates.values) {
+            if (binding.type == InputDeviceType.Pointer && binding.device.isAlive) {
+                applyPointerConfigToDevice(binding.device)
+            }
+        }
+    }
+
+    private fun applyPointerConfigToDevice(device: WlrootsInputDevice) {
+        val deviceConfig = if (device.state.value.isTouchpad) {
+            inputConfig.touchpad.toPointerDeviceConfig()
+        } else {
+            inputConfig.mouse.toPointerDeviceConfig()
+        }
+        device.applyPointerConfig(deviceConfig)
+    }
+
+    /** Clears all native captures, grabs, and client focus when entering session lock. */
+    fun enterSessionLock() {
+        backend.assertThread()
+        if (closed) return
+        finishInteraction(DragPhase.Cancel)
+        pointerCapture = null
+        pressedButtons.clear()
+        pendingHoverClaim = null
+        pendingTouchClaims.clear()
+        cancelAllTouches()
+        if (seat.isAlive) {
+            if (C.wlr_seat_pointer_has_grab(seatHandle)) C.wlr_seat_pointer_end_grab(seatHandle)
+            if (C.wlr_seat_keyboard_has_grab(seatHandle)) C.wlr_seat_keyboard_end_grab(seatHandle)
+            if (C.wlr_seat_touch_has_grab(seatHandle)) C.wlr_seat_touch_end_grab(seatHandle)
+            C.wlr_seat_pointer_notify_clear_focus(seatHandle)
+            C.wlr_seat_keyboard_notify_clear_focus(seatHandle)
+        }
+        enteredSurface = null
+        cursorOwnerWindow = null
+        externalLockFocusedSurface = MemorySegment.NULL
+        runtime.focusedWindow?.let { it.isFocused = false }
+        runtime.focusedWindow = null
+        keyboard.focusSurface(null)
+        keyboard.forgetClientHeldKeys()
+        resetDefaultCursor()
+        scene?.cancelPointerInput()
+        publishPortalModalInputState()
+        syncExternalLockFocus()
+    }
+
+    /** Focuses the primary external `ext-session-lock-v1` lock surface when an external locker is active. */
+    fun syncExternalLockFocus() {
+        backend.assertThread()
+        if (closed) return
+        val extState = backend.sessionLock.state.value
+        if (!extState.active) {
+            if (!externalLockFocusedSurface.isNullAddress()) {
+                externalLockFocusedSurface = MemorySegment.NULL
+                if (seat.isAlive) {
+                    C.wlr_seat_pointer_notify_clear_focus(seatHandle)
+                    C.wlr_seat_keyboard_notify_clear_focus(seatHandle)
+                }
+                keyboard.focusSurface(null)
+            }
+            return
+        }
+        val surface = extState.surfaces.firstOrNull { it.mapped }?.surface ?: return
+        if (externalLockFocusedSurface.address() != surface.address()) {
+            externalLockFocusedSurface = surface
+            keyboard.focusSurface(surface)
+        }
+    }
+
+    /** Handles `wp_cursor_shape_v1` client requests for a named cursor shape. */
+    fun handleCursorShapeRequested(seatClient: MemorySegment, serial: Int, shapeName: String) {
+        backend.assertThread()
+        if (closed || runtime.isSessionLocked) return
+        val pointerState = wlr_seat.pointer_state(seatHandle)
+        val focusedClient = wlr_seat_pointer_state.focused_client(pointerState)
+        if (focusedClient.isNullAddress() || seatClient.isNullAddress()) return
+        if (seatClient.address() != focusedClient.address()) return
+        if (!C.wlr_seat_client_validate_event_serial(focusedClient, serial)) return
+        clearCursorSurfaceObservation()
+        val cName = shapeNameCache.getOrPut(shapeName) { arena.allocateCString(shapeName) }
+        C.wlr_cursor_set_xcursor(cursor, xcursorManager, cName)
+        runtime.host.invalidateAppliedPointerIcon()
+        runtime.captureCursorChanged()
+    }
+
+    private fun cancelAllTouches() {
+        val activeClients = touchCaptures.values.mapNotNull {
+            it.seatClient.takeUnless { client -> client.isNullAddress() }
+        }.distinctBy { it.address() }
+        touchCaptures.clear()
+        activeTouchPointers.clear()
+        for (client in activeClients) {
+            seat.notifyTouchCancel(client)
+        }
+        if (seat.isAlive) {
+            C.wlr_seat_touch_notify_frame(seatHandle)
+            seat.refreshTouches()
+        }
+        touchFramePending = false
     }
 
     /**
@@ -546,6 +664,7 @@ internal class SeatInputRouter(
                     physicalButtons.press(handle.address(), wlr_pointer.buttons(pointer, index))
                 }
                 publishPortalModalInputState()
+                applyPointerConfigToDevice(device)
                 C.wlr_cursor_attach_input_device(cursor, handle)
                 pointerDeviceCount++
             }
@@ -633,6 +752,103 @@ internal class SeatInputRouter(
         cursorListeners.add(listener(wlr_cursor.events.touch_up(events)) { handleTouchUp(it) })
         cursorListeners.add(listener(wlr_cursor.events.touch_cancel(events)) { handleTouchCancel(it) })
         cursorListeners.add(listener(wlr_cursor.events.touch_frame(events)) { handleTouchFrame() })
+        cursorListeners.add(listener(wlr_cursor.events.swipe_begin(events)) { handleSwipeBegin(it) })
+        cursorListeners.add(listener(wlr_cursor.events.swipe_update(events)) { handleSwipeUpdate(it) })
+        cursorListeners.add(listener(wlr_cursor.events.swipe_end(events)) { handleSwipeEnd(it) })
+        cursorListeners.add(listener(wlr_cursor.events.pinch_begin(events)) { handlePinchBegin(it) })
+        cursorListeners.add(listener(wlr_cursor.events.pinch_update(events)) { handlePinchUpdate(it) })
+        cursorListeners.add(listener(wlr_cursor.events.pinch_end(events)) { handlePinchEnd(it) })
+        cursorListeners.add(listener(wlr_cursor.events.hold_begin(events)) { handleHoldBegin(it) })
+        cursorListeners.add(listener(wlr_cursor.events.hold_end(events)) { handleHoldEnd(it) })
+    }
+
+    private fun handleSwipeBegin(event: MemorySegment) {
+        if (closed || runtime.isSessionLocked) return
+        runtime.recordUserActivity()
+        C.wlr_pointer_gestures_v1_send_swipe_begin(
+            backend.pointerGestures,
+            seatHandle,
+            wlr_pointer_swipe_begin_event.time_msec(event),
+            wlr_pointer_swipe_begin_event.fingers(event),
+        )
+    }
+
+    private fun handleSwipeUpdate(event: MemorySegment) {
+        if (closed || runtime.isSessionLocked) return
+        runtime.recordUserActivity()
+        C.wlr_pointer_gestures_v1_send_swipe_update(
+            backend.pointerGestures,
+            seatHandle,
+            wlr_pointer_swipe_update_event.time_msec(event),
+            wlr_pointer_swipe_update_event.dx(event),
+            wlr_pointer_swipe_update_event.dy(event),
+        )
+    }
+
+    private fun handleSwipeEnd(event: MemorySegment) {
+        if (closed || runtime.isSessionLocked) return
+        C.wlr_pointer_gestures_v1_send_swipe_end(
+            backend.pointerGestures,
+            seatHandle,
+            wlr_pointer_swipe_end_event.time_msec(event),
+            wlr_pointer_swipe_end_event.cancelled(event),
+        )
+    }
+
+    private fun handlePinchBegin(event: MemorySegment) {
+        if (closed || runtime.isSessionLocked) return
+        runtime.recordUserActivity()
+        C.wlr_pointer_gestures_v1_send_pinch_begin(
+            backend.pointerGestures,
+            seatHandle,
+            wlr_pointer_pinch_begin_event.time_msec(event),
+            wlr_pointer_pinch_begin_event.fingers(event),
+        )
+    }
+
+    private fun handlePinchUpdate(event: MemorySegment) {
+        if (closed || runtime.isSessionLocked) return
+        runtime.recordUserActivity()
+        C.wlr_pointer_gestures_v1_send_pinch_update(
+            backend.pointerGestures,
+            seatHandle,
+            wlr_pointer_pinch_update_event.time_msec(event),
+            wlr_pointer_pinch_update_event.dx(event),
+            wlr_pointer_pinch_update_event.dy(event),
+            wlr_pointer_pinch_update_event.scale(event),
+            wlr_pointer_pinch_update_event.rotation(event),
+        )
+    }
+
+    private fun handlePinchEnd(event: MemorySegment) {
+        if (closed || runtime.isSessionLocked) return
+        C.wlr_pointer_gestures_v1_send_pinch_end(
+            backend.pointerGestures,
+            seatHandle,
+            wlr_pointer_pinch_end_event.time_msec(event),
+            wlr_pointer_pinch_end_event.cancelled(event),
+        )
+    }
+
+    private fun handleHoldBegin(event: MemorySegment) {
+        if (closed || runtime.isSessionLocked) return
+        runtime.recordUserActivity()
+        C.wlr_pointer_gestures_v1_send_hold_begin(
+            backend.pointerGestures,
+            seatHandle,
+            wlr_pointer_hold_begin_event.time_msec(event),
+            wlr_pointer_hold_begin_event.fingers(event),
+        )
+    }
+
+    private fun handleHoldEnd(event: MemorySegment) {
+        if (closed || runtime.isSessionLocked) return
+        C.wlr_pointer_gestures_v1_send_hold_end(
+            backend.pointerGestures,
+            seatHandle,
+            wlr_pointer_hold_end_event.time_msec(event),
+            wlr_pointer_hold_end_event.cancelled(event),
+        )
     }
 
     private fun attachSeatListeners() {
@@ -645,8 +861,12 @@ internal class SeatInputRouter(
 
     private fun handlePointerMotion(event: MemorySegment) {
         if (closed) return
-        C.wlr_cursor_move(cursor, MemorySegment.NULL, wlr_pointer_motion_event.delta_x(event), wlr_pointer_motion_event.delta_y(event))
+        runtime.recordUserActivity()
+        val pointer = wlr_pointer_motion_event.pointer(event)
+        val dev = if (!pointer.isNullAddress()) wlr_pointer.base(pointer) else MemorySegment.NULL
+        C.wlr_cursor_move(cursor, dev, wlr_pointer_motion_event.delta_x(event), wlr_pointer_motion_event.delta_y(event))
         runtime.captureCursorChanged()
+        if (routeExternalLockPointerMotion(wlr_pointer_motion_event.time_msec(event))) return
         val scenePosition = currentScenePosition()
         runtime.inputMethod.pointerPosition(scenePosition.x, scenePosition.y)
         handlePointerMove(scenePosition, wlr_pointer_motion_event.time_msec(event), NativePointerEventData(
@@ -658,14 +878,18 @@ internal class SeatInputRouter(
 
     private fun handlePointerMotionAbsolute(event: MemorySegment) {
         if (closed) return
+        runtime.recordUserActivity()
         val time = wlr_pointer_motion_absolute_event.time_msec(event)
+        val pointer = wlr_pointer_motion_absolute_event.pointer(event)
+        val dev = if (!pointer.isNullAddress()) wlr_pointer.base(pointer) else MemorySegment.NULL
         C.wlr_cursor_warp_absolute(
             cursor,
-            MemorySegment.NULL,
+            dev,
             wlr_pointer_motion_absolute_event.x(event),
             wlr_pointer_motion_absolute_event.y(event),
         )
         runtime.captureCursorChanged()
+        if (routeExternalLockPointerMotion(time)) return
         val scenePosition = currentScenePosition()
         runtime.inputMethod.pointerPosition(scenePosition.x, scenePosition.y)
         handlePointerMove(scenePosition, time, NativePointerEventData(
@@ -674,17 +898,48 @@ internal class SeatInputRouter(
         ))
     }
 
+    private fun routeExternalLockPointerMotion(time: Int): Boolean {
+        val extState = backend.sessionLock.state.value
+        if (!extState.active) return false
+        val cx = wlr_cursor.x(cursor)
+        val cy = wlr_cursor.y(cursor)
+        val output = backend.outputs.value.firstOrNull {
+            val b = it.state.value.bounds
+            it.isAlive && it.state.value.enabled && cx >= b.left && cx < b.right && cy >= b.top && cy < b.bottom
+        } ?: backend.outputs.value.firstOrNull { it.isAlive && it.state.value.enabled }
+        val lockSurface = output?.let { backend.sessionLock.surfaceForOutput(it.id) }
+            ?: extState.surfaces.firstOrNull { it.mapped }
+            ?: return true
+        val bounds = output?.state?.value?.bounds ?: backend.desktopBounds
+        val sx = (cx - bounds.left).coerceAtLeast(0.0)
+        val sy = (cy - bounds.top).coerceAtLeast(0.0)
+        if (externalLockFocusedSurface.address() != lockSurface.surface.address()) {
+            externalLockFocusedSurface = lockSurface.surface
+            C.wlr_seat_pointer_notify_enter(seatHandle, lockSurface.surface, sx, sy)
+            keyboard.focusSurface(lockSurface.surface)
+        } else {
+            C.wlr_seat_pointer_notify_motion(seatHandle, time, sx, sy)
+        }
+        pointerFramePending = true
+        return true
+    }
+
     private fun handlePointerButton(event: MemorySegment) {
         if (closed) return
+        runtime.recordUserActivity()
         val time = wlr_pointer_button_event.time_msec(event)
         val button = wlr_pointer_button_event.button(event)
         val pressed = wlr_pointer_button_event.state(event) == C.WL_POINTER_BUTTON_STATE_PRESSED()
-        // wlr_pointer embeds its input-device base as its first field.
         val device = wlr_pointer_button_event.pointer(event).address()
         pointerSequenceTransitions++
         if (pressed) physicalButtons.press(device, button) else physicalButtons.release(device, button)
         publishPortalModalInputState()
         try {
+            if (backend.sessionLock.state.value.active) {
+                syncExternalLockFocus()
+                notifyButton(time, button, pressed)
+                return
+            }
             dispatchPointerButton(time, button, pressed, currentScenePosition())
         } finally {
             pointerSequenceTransitions--
@@ -794,17 +1049,34 @@ internal class SeatInputRouter(
 
     private fun handlePointerAxis(event: MemorySegment) {
         if (closed) return
+        runtime.recordUserActivity()
         val time = wlr_pointer_axis_event.time_msec(event)
         val orientation = wlr_pointer_axis_event.orientation(event)
-        val value = wlr_pointer_axis_event.delta(event)
+        val rawValue = wlr_pointer_axis_event.delta(event)
         val discrete = wlr_pointer_axis_event.delta_discrete(event)
         val source = wlr_pointer_axis_event.source(event)
         val direction = wlr_pointer_axis_event.relative_direction(event)
+        val isTouchpadAxis = source == C.WL_POINTER_AXIS_SOURCE_FINGER() ||
+            source == C.WL_POINTER_AXIS_SOURCE_CONTINUOUS()
+        val factor = (if (isTouchpadAxis) inputConfig.touchpad.scrollFactor else inputConfig.mouse.scrollFactor)
+            .coerceIn(0.25f, 3.0f)
+        val value = rawValue * factor.toDouble()
+        if (backend.sessionLock.state.value.active) {
+            C.wlr_seat_pointer_notify_axis(seatHandle, time, orientation, value, discrete, source, direction)
+            pointerFramePending = true
+            return
+        }
         val scenePosition = currentScenePosition()
         updateDragIconPosition(scenePosition)
+        val composeAmount = when {
+            rawValue == 0.0 && discrete == 0 -> 0f
+            !isTouchpadAxis && discrete != 0 -> (discrete / 40f) * factor
+            isTouchpadAxis -> (value / 15.0).toFloat()
+            else -> (value / 5.0).toFloat()
+        }
         val scrollDelta = when (orientation) {
-            C.WL_POINTER_AXIS_HORIZONTAL_SCROLL() -> Offset(value.toFloat(), 0f)
-            else -> Offset(0f, value.toFloat())
+            C.WL_POINTER_AXIS_HORIZONTAL_SCROLL() -> Offset(composeAmount, 0f)
+            else -> Offset(0f, composeAmount)
         }
         val native = NativePointerEventData(
             timeMillis = time,
@@ -817,7 +1089,7 @@ internal class SeatInputRouter(
         val capture = pointerCapture
         beginDispatch()
         val currentScene = prepareScene()
-        if ((capture == null || seatGrabActive()) && currentScene != null) {
+        if ((capture == null || seatGrabActive()) && currentScene != null && composeAmount != 0f) {
             currentScene.sendPointerEvent(
                 eventType = PointerEventType.Scroll,
                 position = scenePosition,
@@ -1298,6 +1570,7 @@ internal class SeatInputRouter(
 
         val surface = wlr_seat_pointer_request_set_cursor_event.surface(event)
         clearCursorSurfaceObservation()
+        runtime.host.invalidateAppliedPointerIcon()
         C.wlr_cursor_set_surface(
             cursor,
             surface,
@@ -1568,6 +1841,7 @@ internal class SeatInputRouter(
     private fun resetDefaultCursor() {
         clearCursorSurfaceObservation()
         C.wlr_cursor_set_xcursor(cursor, xcursorManager, defaultCursorName)
+        if (runtime.isHostInitialized) runtime.host.invalidateAppliedPointerIcon()
         runtime.captureCursorChanged()
     }
 

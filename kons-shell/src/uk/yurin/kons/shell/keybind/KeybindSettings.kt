@@ -65,6 +65,7 @@ import kotlinx.coroutines.launch
 import uk.yurin.kons.keybind.BindingKey
 import uk.yurin.kons.keybind.KeyChord
 import uk.yurin.kons.keybind.KeybindHost
+import uk.yurin.kons.keybind.toKeycap
 import uk.yurin.kons.keybind.SpecialKey
 import uk.yurin.kons.keybind.label
 import uk.yurin.kons.keybind.KeyModifiers
@@ -124,6 +125,7 @@ internal fun KeybindSettings(
                 .focusRequester(filterFocusRequester)
                 .testTag("keybind-settings-filter"),
         )
+        var confirmingResetAll by remember { mutableStateOf(false) }
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -135,11 +137,26 @@ internal fun KeybindSettings(
                 }
             }
             Spacer(Modifier.weight(1f))
-            TextButton(
-                onClick = { scope.launch { if (host.resetAll()) editing = null } },
-                enabled = editable,
-            ) {
-                Text("Reset all")
+            if (confirmingResetAll) {
+                TextButton(onClick = { confirmingResetAll = false }) {
+                    Text("Cancel")
+                }
+                TextButton(
+                    onClick = {
+                        confirmingResetAll = false
+                        scope.launch { if (host.resetAll()) editing = null }
+                    },
+                    enabled = editable,
+                ) {
+                    Text("Reset", color = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                TextButton(
+                    onClick = { confirmingResetAll = true },
+                    enabled = editable,
+                ) {
+                    Text("Reset all")
+                }
             }
         }
         host.message?.let { message ->
@@ -500,9 +517,9 @@ private fun KeyPicker(selected: BindingKey, enabled: Boolean, inline: Boolean, o
         AssistChip(
             onClick = { open = true },
             enabled = enabled,
-            label = { Text(selected.name) },
+            label = { Text(selected.toKeycap().spokenLabel) },
             modifier = Modifier.semantics {
-                contentDescription = "Key: ${selected.name}"
+                contentDescription = "Key: ${selected.toKeycap().spokenLabel}"
                 stateDescription = if (open) "Expanded" else "Collapsed"
             },
         )
@@ -515,7 +532,7 @@ private fun KeyPicker(selected: BindingKey, enabled: Boolean, inline: Boolean, o
                     FilterChip(
                         selected = key == selected,
                         onClick = { onPick(key); open = false },
-                        label = { Text(key.name) },
+                        label = { Text(key.toKeycap().spokenLabel) },
                         enabled = enabled,
                         modifier = Modifier.heightIn(min = 48.dp),
                     )

@@ -1,6 +1,5 @@
 package uk.yurin.kons.shell.applets.brightness
 
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import uk.yurin.kons.applet.AppletSpec
@@ -10,6 +9,7 @@ import uk.yurin.kons.keybind.BindingKey
 import uk.yurin.kons.keybind.KeyChord
 import uk.yurin.kons.keybind.modChords
 import uk.yurin.kons.resources.Res
+import uk.yurin.kons.resources.ic_bedtime
 import uk.yurin.kons.resources.ic_brightness_6
 import uk.yurin.kons.shell.ui.QuickSliderTile
 import uk.yurin.kons.shell.ui.ShellIcon
@@ -18,7 +18,7 @@ internal val BrightnessApplet: AppletSpec<Unit> = applet(
     label = "Brightness",
     id = "uk.yurin.kons.shell.BrightnessState",
 ) {
-    popoverSize(width = 280.dp, height = 240.dp, wrapHeight = true)
+    popoverSize(width = 280.dp, height = 220.dp, wrapHeight = true)
 
     compact { _, modifier ->
         ShellIcon(Res.drawable.ic_brightness_6, null, modifier)
@@ -33,7 +33,7 @@ internal val BrightnessApplet: AppletSpec<Unit> = applet(
         item(key = "brightness", span = AppletTileSpan.Full) { modifier ->
             val effects = displayEffects
             QuickSliderTile(
-                icon = { ShellIcon(Res.drawable.ic_brightness_6, null) },
+                icon = { ShellIcon(Res.drawable.ic_bedtime, null) },
                 onToggle = { effects.setNightLight(!effects.nightLight) },
                 toggleDescription = "Night light",
                 toggleLabel = "Night light",
@@ -43,9 +43,8 @@ internal val BrightnessApplet: AppletSpec<Unit> = applet(
                 sliderRange = 0.35f..1f,
                 sliderDescription = "Brightness",
                 checked = effects.nightLight,
-                expanded = expanded,
-                onExpand = ::toggleExpanded,
-                expandLabel = "Expand Brightness",
+                expanded = false,
+                onExpand = null,
                 modifier = modifier,
             )
         }

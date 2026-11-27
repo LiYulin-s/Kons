@@ -20,12 +20,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.jetbrains.skia.Canvas
 import uk.yurin.kons.capture.CaptureService
 import uk.yurin.kons.capture.LocalCaptureService
+import uk.yurin.kons.input.InputDeviceConfig
 import uk.yurin.kons.input.SeatInputRouter
 import uk.yurin.kons.portal.platform.CompositorPortalPlatform
 import uk.yurin.kons.portal.platform.LocalPortalPlatform
 import uk.yurin.kons.window.*
+import uk.yurin.skiko.wlroots.TextureSampling
 import uk.yurin.skiko.wlroots.WlrootsGraphics
 import uk.yurin.wlroots.NativeRect
+import uk.yurin.wlroots.OutputConfigRequest
+import uk.yurin.wlroots.OutputId
 import uk.yurin.wlroots.SeatState
 import uk.yurin.wlroots.WlrootsBackend
 import uk.yurin.wlroots.WlrootsEvents
@@ -71,6 +75,49 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
         private set
     lateinit var host: ComposeSceneHost
         private set
+    internal val isHostInitialized: Boolean get() = ::host.isInitialized
+    private var builtinLocked = false
+    private val _sessionLocked = MutableStateFlow(false)
+    private val _externalLockActive = MutableStateFlow(false)
+    private val _externalLockCrashCount = MutableStateFlow(0L)
+    private val _lastActivityNanos = MutableStateFlow(System.nanoTime())
+    internal val isSessionLocked: Boolean get() = _sessionLocked.value
+
+    private val controller = object : CompositorController {
+        override val outputs: StateFlow<List<WlrootsOutput>> get() = backend.outputs
+        override val inputs: StateFlow<List<WlrootsInputDevice>> get() = backend.inputs
+        override val sessionLocked: StateFlow<Boolean> = _sessionLocked.asStateFlow()
+        override val externalLockActive: StateFlow<Boolean> = _externalLockActive.asStateFlow()
+        override val externalLockCrashCount: StateFlow<Long> = _externalLockCrashCount.asStateFlow()
+        override val idleInhibited: StateFlow<Boolean> get() = backend.idleInhibited
+        override val lastActivityNanos: StateFlow<Long> = _lastActivityNanos.asStateFlow()
+
+        override fun setBuiltinLockActive(locked: Boolean) {
+            backend.assertThread()
+            if (closed || builtinLocked == locked) return
+            builtinLocked = locked
+            syncLockState()
+        }
+
+        override fun applyInputConfig(config: InputDeviceConfig) {
+            backend.assertThread()
+            if (!closed && ::input.isInitialized) input.applyInputConfig(config)
+        }
+
+        override fun applyOutputConfig(outputId: OutputId, request: OutputConfigRequest): Result<Unit> {
+            backend.assertThread()
+            if (closed) return Result.failure(IllegalStateException("Compositor is closed"))
+            val output = backend.outputs.value.firstOrNull { it.id == outputId }
+                ?: return Result.failure(IllegalArgumentException("Display not found"))
+            val result = output.applyConfig(request)
+            if (result.isSuccess) {
+                syncOutputScale()
+                if (::registry.isInitialized) registry.syncSurfaceOutputs()
+                invalidate()
+            }
+            return result
+        }
+    }
     internal lateinit var inputMethod: InputMethodCoordinator
         private set
     private lateinit var nativeTextInput: NativeTextInputBridge
@@ -123,10 +170,12 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
                     LocalPortalPlatform provides portalPlatform,
                     LocalCaptureService provides capture,
                     LocalInputMethodPlatform provides inputMethod,
+                    LocalCompositorController provides controller,
                 ) {
                     content()
                 }
             }
+            syncOutputScale()
         } catch (failure: Throwable) {
             close()
             throw failure
@@ -164,14 +213,88 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
 
     override fun afterLayout() {
         flushConfigurations()
+        if (::registry.isInitialized) registry.syncSurfaceOutputs()
         if (::nativeTextInput.isInitialized) nativeTextInput.afterLayout()
     }
 
     override fun rootModifier(): Modifier = input.rootInputModifier()
 
     override fun drawOverlay(canvas: Canvas, frameTimeNanos: Long) {
-        if (closed || !::dragIcon.isInitialized) return
+        if (closed) return
+        val extLock = backend.sessionLock.state.value
+        if (extLock.active) {
+            val desktop = backend.desktopBounds
+            val paint = org.jetbrains.skia.Paint().apply { color = 0xFF000000.toInt() }
+            try {
+                canvas.drawRect(
+                    org.jetbrains.skia.Rect.makeXYWH(0f, 0f, desktop.width.toFloat(), desktop.height.toFloat()),
+                    paint,
+                )
+            } finally {
+                paint.close()
+            }
+            for (output in backend.outputs.value) {
+                val outState = output.state.value
+                if (!outState.isAlive || !outState.enabled) continue
+                val lockSurface = extLock.surfaces.firstOrNull { it.outputId == output.id && it.mapped } ?: continue
+                graphics.drawSurface(
+                    canvas = canvas,
+                    surface = lockSurface.surface,
+                    generation = lockSurface.generation,
+                    x = (outState.bounds.left - desktop.left).toFloat(),
+                    y = (outState.bounds.top - desktop.top).toFloat(),
+                    sampling = TextureSampling.Copy,
+                )
+            }
+            return
+        }
+        if (!::dragIcon.isInitialized) return
         dragIcon.draw(canvas, frameTimeNanos)
+    }
+
+    internal fun recordUserActivity() {
+        if (closed) return
+        _lastActivityNanos.value = System.nanoTime()
+        backend.notifyUserActivity()
+    }
+
+    internal fun outputScaleForPoint(layoutX: Float, layoutY: Float): Float {
+        val hit = backend.outputs.value.firstOrNull {
+            val b = it.state.value.bounds
+            it.isAlive && it.state.value.enabled && layoutX >= b.left && layoutX < b.right && layoutY >= b.top && layoutY < b.bottom
+        }
+        return hit?.state?.value?.scale?.coerceAtLeast(1f)
+            ?: backend.outputs.value.filter { it.isAlive && it.state.value.enabled }
+                .maxOfOrNull { it.state.value.scale }
+                ?.coerceAtLeast(1f)
+            ?: 1f
+    }
+
+    private fun syncOutputScale() {
+        if (!::host.isInitialized) return
+        val maxScale = backend.outputs.value
+            .asSequence()
+            .map { it.state.value }
+            .filter { it.isAlive && it.enabled }
+            .map { it.scale }
+            .maxOrNull()
+            ?: 1f
+        host.updateOutputScale(maxScale)
+    }
+
+    private fun syncLockState() {
+        val extActive = backend.sessionLock.state.value.active
+        _externalLockActive.value = extActive
+        val wasLocked = _sessionLocked.value
+        val nowLocked = builtinLocked || extActive
+        _sessionLocked.value = nowLocked
+        portalModalInputGate.updateSessionLocked(nowLocked)
+        if (nowLocked && !wasLocked && ::input.isInitialized) {
+            input.enterSessionLock()
+        } else if (::input.isInitialized) {
+            input.syncExternalLockFocus()
+        }
+        invalidate()
     }
 
     /**
@@ -289,18 +412,24 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
         if (closed) return
         graphics.outputAdded(output)
         if (::capture.isInitialized) capture.outputAdded(output)
+        syncOutputScale()
+        if (::registry.isInitialized) registry.syncSurfaceOutputs()
     }
 
     override fun outputRemoved(output: WlrootsOutput) {
         if (closed) return
         if (::capture.isInitialized) capture.outputRemoved(output)
         graphics.outputRemoved(output)
+        syncOutputScale()
+        if (::registry.isInitialized) registry.syncSurfaceOutputs()
     }
 
     override fun outputLayoutChanged(bounds: NativeRect) {
         if (closed) return
+        syncOutputScale()
         graphics.desktopChanged(bounds)
         if (::capture.isInitialized) capture.desktopChanged()
+        if (::registry.isInitialized) registry.syncSurfaceOutputs()
         host.resize(IntSize(bounds.width.coerceAtLeast(0), bounds.height.coerceAtLeast(0)))
     }
 
@@ -322,7 +451,23 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
     }
 
     override fun activationRequested(id: ToplevelId) {
-        if (!closed) portalPlatform.activationRequested(id)
+        if (!closed && !isSessionLocked) portalPlatform.activationRequested(id)
+    }
+
+    override fun cursorShapeRequested(seatClient: MemorySegment, serial: Int, shapeName: String) {
+        if (!closed && ::input.isInitialized) input.handleCursorShapeRequested(seatClient, serial, shapeName)
+    }
+
+    override fun externalSessionLockChanged() {
+        if (!closed) syncLockState()
+    }
+
+    override fun externalSessionLockClientDied() {
+        if (closed) return
+        // Per ext-session-lock-v1 safety: keep session locked via built-in lock screen when external locker crashes.
+        builtinLocked = true
+        _externalLockCrashCount.value += 1L
+        syncLockState()
     }
 
     override fun close() {
@@ -371,6 +516,7 @@ internal class PortalModalInputGate : AutoCloseable {
     private var routerBusy = true
     private var keyboardBusy = false
     private var inputMethodPending = false
+    private var sessionLocked = false
     private var closed = false
 
     fun updateSeat(state: SeatState) {
@@ -395,6 +541,12 @@ internal class PortalModalInputGate : AutoCloseable {
         publish()
     }
 
+    fun updateSessionLocked(locked: Boolean) {
+        if (closed || sessionLocked == locked) return
+        sessionLocked = locked
+        publish()
+    }
+
     fun updateRouter(
         physicalButtonsHeld: Boolean,
         pointerCaptured: Boolean,
@@ -413,7 +565,7 @@ internal class PortalModalInputGate : AutoCloseable {
     }
 
     private fun publish() {
-        val available = !closed && seatAvailable && routerInitialized && !seatBusy && !routerBusy &&
+        val available = !closed && !sessionLocked && seatAvailable && routerInitialized && !seatBusy && !routerBusy &&
             !keyboardBusy && !inputMethodPending
         if (presentation.value != available) presentation.value = available
     }

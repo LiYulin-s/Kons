@@ -39,7 +39,7 @@ internal val ScreenshotApplet: AppletSpec<ScreenshotPreferences> = applet(
                 },
                 modifier = modifier.testTag("capture-screen-tile"),
                 enabled = !capture.isCapturing,
-                emphasized = true,
+                emphasized = false,
                 expanded = expanded,
                 onExpand = ::toggleExpanded,
                 expandLabel = "Expand Screenshot",

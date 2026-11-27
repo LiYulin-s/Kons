@@ -45,6 +45,7 @@ enum class BindingKey(val key: Key) {
     VolumeUp(Key.VolumeUp), VolumeDown(Key.VolumeDown), VolumeMute(Key.VolumeMute),
     MediaPlay(Key.MediaPlay), MediaStop(Key.MediaStop),
     MediaPrevious(Key.MediaPrevious), MediaNext(Key.MediaNext),
+    ScreenSaver(Key.Sleep),
 }
 
 /** Exact modifier bits; a chord matches only when all four are equal. */

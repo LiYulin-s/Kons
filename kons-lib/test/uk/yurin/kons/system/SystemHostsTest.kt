@@ -186,4 +186,126 @@ class SystemHostsTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun pipeWireParserRetainsMetadataEnumeratesBluetoothCardsAvrcpVolumeAndFiltersUnavailablePorts() {
+        val frame = """
+            [
+              {
+                "id": 10,
+                "type": "PipeWire:Interface:Metadata",
+                "props": { "metadata.name": "default" },
+                "metadata": [
+                  { "key": "default.audio.sink", "value": { "name": "bluez_output.C0_DA_5E_D3_32_A7.1" } }
+                ]
+              },
+              {
+                "id": 43,
+                "type": "PipeWire:Interface:Device",
+                "info": {
+                  "props": {
+                    "media.class": "Audio/Device",
+                    "device.name": "alsa_card.pci",
+                    "device.description": "Built-in Audio"
+                  },
+                  "params": {
+                    "EnumRoute": [
+                      { "index": 0, "direction": "Output", "name": "hdmi-1", "available": "no", "devices": [3] },
+                      { "index": 1, "direction": "Output", "name": "speaker", "available": "yes", "devices": [0] }
+                    ]
+                  }
+                }
+              },
+              {
+                "id": 80,
+                "type": "PipeWire:Interface:Device",
+                "info": {
+                  "props": {
+                    "media.class": "Audio/Device",
+                    "device.api": "bluez5",
+                    "device.name": "bluez_card.C0_DA_5E_D3_32_A7",
+                    "device.description": "HUAWEI FreeBuds Pro 5"
+                  },
+                  "params": {
+                    "EnumProfile": [
+                      { "index": 0, "name": "off", "description": "Off", "available": "yes" },
+                      { "index": 1, "name": "a2dp-sink-aac", "description": "High Fidelity Playback (A2DP Sink, codec AAC)", "available": "yes" },
+                      { "index": 2, "name": "headset-head-unit", "description": "Headset Head Unit (HSP/HFP)", "available": "yes" }
+                    ],
+                    "Profile": [ { "index": 1 } ],
+                    "Route": [
+                      {
+                        "index": 0,
+                        "direction": "Output",
+                        "device": 0,
+                        "props": { "mute": false, "channelVolumes": [0.216, 0.216] }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "id": 97,
+                "type": "PipeWire:Interface:Node",
+                "info": {
+                  "props": {
+                    "media.class": "Audio/Sink",
+                    "device.id": 43,
+                    "card.profile.device": 3,
+                    "node.name": "alsa_output.hdmi1",
+                    "node.description": "Alder Lake HDMI 1"
+                  },
+                  "params": { "Props": [ { "mute": false, "channelVolumes": [1.0, 1.0] } ] }
+                }
+              },
+              {
+                "id": 98,
+                "type": "PipeWire:Interface:Node",
+                "info": {
+                  "props": {
+                    "media.class": "Audio/Sink",
+                    "device.id": 43,
+                    "card.profile.device": 0,
+                    "node.name": "alsa_output.speaker",
+                    "node.description": "Alder Lake Speaker"
+                  },
+                  "params": { "Props": [ { "mute": false, "channelVolumes": [1.0, 1.0] } ] }
+                }
+              },
+              {
+                "id": 120,
+                "type": "PipeWire:Interface:Node",
+                "info": {
+                  "props": {
+                    "media.class": "Audio/Sink",
+                    "device.id": 80,
+                    "card.profile.device": 0,
+                    "device.api": "bluez5",
+                    "node.name": "bluez_output.C0_DA_5E_D3_32_A7.1",
+                    "node.description": "HUAWEI FreeBuds Pro 5"
+                  },
+                  "params": { "Props": [ { "mute": false, "channelVolumes": [1.0, 1.0] } ] }
+                }
+              }
+            ]
+        """.trimIndent()
+
+        val parser = PipeWireGraphParser()
+        val state = assertNotNull(parser.applyFrame(frame))
+        // Metadata must NOT be dropped -> Bluetooth headphones is default sink (id 120), NOT alphabetically first ALSA node!
+        assertEquals(120, state.defaultSinkId)
+        // Unplugged HDMI 1 (available=no) is filtered into unavailableSinks, not cluttering sinks.
+        assertEquals(listOf(120, 98), state.sinks.map { it.id })
+        assertEquals(listOf(97), state.unavailableSinks.map { it.id })
+        val bt = state.sinks.first()
+        assertTrue(bt.isBluetooth)
+        assertEquals(uk.yurin.kons.scope.AudioDeviceFormFactor.Headphones, bt.formFactor)
+        // AVRCP hardware route volume: cbrt(0.216) == 0.6
+        assertTrue(abs(bt.volume - 0.6f) < 0.01f, "Expected AVRCP route volume ~0.6, got ${bt.volume}")
+        // Bluetooth card and profiles are enumerated.
+        val btCard = assertNotNull(state.cards.firstOrNull { it.isBluetooth })
+        assertEquals(80, btCard.id)
+        assertEquals(1, btCard.activeProfileIndex)
+        assertEquals(3, btCard.profiles.size)
+    }
 }

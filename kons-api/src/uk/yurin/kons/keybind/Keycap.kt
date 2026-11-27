@@ -139,6 +139,7 @@ fun BindingKey.toKeycap(): Keycap = when (this) {
     BindingKey.Eight -> Keycap.Literal("8")
     BindingKey.Nine -> Keycap.Literal("9")
     BindingKey.NumPadEnter -> Keycap.Literal("NumEnter", "NumPad Enter")
+    BindingKey.ScreenSaver -> Keycap.Literal("Lock", "Screen Lock")
     else -> Keycap.Literal(name)
 }
 

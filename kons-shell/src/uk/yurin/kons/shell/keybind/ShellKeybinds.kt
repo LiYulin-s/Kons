@@ -79,6 +79,7 @@ internal enum class ShellAction(val id: String, val label: String) {
     OpenSettings("shell.settings.open", "Open settings"),
     ToggleShortcutSheet("shell.shortcuts.toggle", "Toggle shortcut help"),
     CloseDrawers("drawer.close", "Close drawers"),
+    LockScreen("shell.lock_screen", "Lock screen"),
 
     PreviousLayout("layout.previous", "Previous layout"),
     NextLayout("layout.next", "Next layout"),
@@ -141,7 +142,7 @@ internal val ShellAction.group: ShellActionGroup
         -> ShellActionGroup.Workspaces
         ShellAction.ToggleLauncher, ShellAction.ToggleWindowList, ShellAction.ToggleWorkspaceSheet,
         ShellAction.ToggleRightDrawer, ShellAction.ToggleControlCenter, ShellAction.OpenSettings,
-        ShellAction.ToggleShortcutSheet, ShellAction.CloseDrawers,
+        ShellAction.ToggleShortcutSheet, ShellAction.CloseDrawers, ShellAction.LockScreen,
         -> ShellActionGroup.Shell
         ShellAction.PreviousLayout, ShellAction.NextLayout -> ShellActionGroup.Layouts
         ShellAction.ToggleInputMethod, ShellAction.NextInputMethod, ShellAction.ToggleOnScreenKeyboard ->
@@ -158,7 +159,7 @@ internal val DefaultShellKeybindings: Map<ShellAction, List<KeyChord>> = mapOf(
     ShellAction.FocusDown to mod(BindingKey.DirectionDown) + mod(BindingKey.J),
 
     ShellAction.MoveLeft to mod(BindingKey.DirectionLeft, shift = true) + mod(BindingKey.H, shift = true),
-    ShellAction.MoveRight to mod(BindingKey.DirectionRight, shift = true) + mod(BindingKey.L, shift = true),
+    ShellAction.MoveRight to mod(BindingKey.DirectionRight, shift = true),
     ShellAction.MoveUp to mod(BindingKey.DirectionUp, shift = true) + mod(BindingKey.K, shift = true),
     ShellAction.MoveDown to mod(BindingKey.DirectionDown, shift = true) + mod(BindingKey.J, shift = true),
 
@@ -184,6 +185,7 @@ internal val DefaultShellKeybindings: Map<ShellAction, List<KeyChord>> = mapOf(
     ShellAction.OpenSettings to mod(BindingKey.I),
     ShellAction.ToggleShortcutSheet to mod(BindingKey.Slash),
     ShellAction.CloseDrawers to mod(BindingKey.Escape),
+    ShellAction.LockScreen to mod(BindingKey.L, shift = true) + listOf(KeyChord(BindingKey.ScreenSaver)),
     ShellAction.PreviousLayout to mod(BindingKey.Comma),
     ShellAction.NextLayout to mod(BindingKey.Period),
 
@@ -248,6 +250,7 @@ internal class ShellKeybinds(
     private val wallpaperSpec: WallpaperSpec<WallpaperPreferences> = Wallpaper,
     private val toggleControlCenter: () -> Unit = {},
     private val openSettings: () -> Unit = {},
+    private val lockScreen: () -> Unit = {},
     private val launcherHost: LauncherHost<*>? = null,
     private val wallpaperHost: WallpaperHost<*>? = null,
     private val pluginHost: PluginHost? = null,
@@ -435,6 +438,7 @@ internal class ShellKeybinds(
             ShellAction.OpenSettings -> openSettings()
             ShellAction.ToggleShortcutSheet -> toggleShortcutSheet()
             ShellAction.CloseDrawers -> closeDrawers()
+            ShellAction.LockScreen -> lockScreen()
             ShellAction.PreviousLayout -> cycleLayout(-1)
             ShellAction.NextLayout -> cycleLayout(1)
 

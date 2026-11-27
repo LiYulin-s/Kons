@@ -920,17 +920,17 @@ class TopBarTest {
                 selectedApplet == BrightnessApplet && popoverHasFocusedChild()
             }
 
-            // Ctrl+Tab back to Power, trigger Reboot confirmation, verify nested Escape cancels before dismiss
+            // Ctrl+Tab back to Power, trigger Restart confirmation, verify nested Escape cancels before dismiss
             sendChord(Key.Tab, ctrl = true)
             scene.awaitFrame("power popover ready") {
-                selectedApplet == PowerApplet && findText(root(), "Reboot") != null
+                selectedApplet == PowerApplet && findText(root(), "Restart") != null
             }
-            scene.click(requireNotNull(findText(root(), "Reboot")).boundsInRoot.center)
-            scene.awaitFrame("confirm card open") { findText(root(), "Confirm Reboot") != null }
+            scene.click(requireNotNull(findText(root(), "Restart")).boundsInRoot.center)
+            scene.awaitFrame("confirm card open") { findText(root(), "Restart now?") != null }
 
             scene.pressKey(Key.Escape)
             scene.awaitFrame("first Escape closes confirm card only") {
-                findText(root(), "Confirm Reboot") == null
+                findText(root(), "Restart now?") == null
             }
             assertEquals(PowerApplet, selectedApplet, "inner Escape must not dismiss the outer popover")
 

@@ -114,6 +114,12 @@ import uk.yurin.kons.resources.ic_notifications_off
 import uk.yurin.kons.resources.ic_palette
 import uk.yurin.kons.resources.ic_settings
 import uk.yurin.kons.resources.ic_tune
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import uk.yurin.kons.resources.ic_brightness_6
+import uk.yurin.kons.resources.ic_lock
+import uk.yurin.kons.resources.ic_speed
+import uk.yurin.kons.resources.ic_volume_up
 import uk.yurin.kons.resources.ic_widgets
 import uk.yurin.kons.shell.appearance.LocalMonetSeed
 import uk.yurin.kons.shell.appearance.Wallpaper
@@ -158,6 +164,26 @@ internal sealed interface SettingsRoute : NavKey {
     @Serializable
     data object Home : SettingsRoute {
         override val title: String get() = "Settings"
+    }
+
+    @Serializable
+    data object Displays : SettingsRoute {
+        override val title: String get() = "Displays"
+    }
+
+    @Serializable
+    data object Sound : SettingsRoute {
+        override val title: String get() = "Sound"
+    }
+
+    @Serializable
+    data object InputDevices : SettingsRoute {
+        override val title: String get() = "Mouse & touchpad"
+    }
+
+    @Serializable
+    data object LockSecurity : SettingsRoute {
+        override val title: String get() = "Lock & security"
     }
 
     @Serializable
@@ -414,11 +440,44 @@ internal fun SettingsPanel(
                         SettingsHomeScreen(
                             settings = settings,
                             applets = applets,
+                            keybinds = keybinds,
                             appletPlacements = appletPlacements,
                             plugins = plugins,
                             launcherHost = launcherHost,
                             wallpaperHost = wallpaperHost,
                             onNavigate = ::navigateTo,
+                            modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
+                        )
+                    }
+                    entry<SettingsRoute.Displays> {
+                        val isActiveScene = currentRoute == SettingsRoute.Displays
+                        SettingsDisplaysScreen(
+                            settings = settings,
+                            onSettingsChange = onSettingsChange,
+                            modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
+                        )
+                    }
+                    entry<SettingsRoute.Sound> {
+                        val isActiveScene = currentRoute == SettingsRoute.Sound
+                        SettingsSoundScreen(
+                            settings = settings,
+                            onSettingsChange = onSettingsChange,
+                            modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
+                        )
+                    }
+                    entry<SettingsRoute.InputDevices> {
+                        val isActiveScene = currentRoute == SettingsRoute.InputDevices
+                        SettingsInputDevicesScreen(
+                            settings = settings,
+                            onSettingsChange = onSettingsChange,
+                            modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
+                        )
+                    }
+                    entry<SettingsRoute.LockSecurity> {
+                        val isActiveScene = currentRoute == SettingsRoute.LockSecurity
+                        SettingsLockSecurityScreen(
+                            settings = settings,
+                            onSettingsChange = onSettingsChange,
                             modifier = Modifier.fillMaxSize().shellInputGate(interactive && isActiveScene),
                         )
                     }
@@ -612,10 +671,16 @@ private fun SettingsAdaptiveHeader(
     }
 }
 
+private fun formatPaletteStyleName(style: PaletteStyle): String = when (style) {
+    PaletteStyle.TonalSpot -> "Tonal spot"
+    else -> style.name
+}
+
 @Composable
 private fun SettingsHomeScreen(
     settings: SettingsState,
     applets: AppletHost,
+    keybinds: KeybindHost,
     appletPlacements: (AppletSpec<*>) -> List<AppletPlacement>,
     plugins: PluginHost?,
     launcherHost: LauncherHost<*>?,
@@ -625,16 +690,59 @@ private fun SettingsHomeScreen(
 ) {
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     Column(
         modifier
             .keyboardScrollable(scrollState, scope)
             .verticalScroll(scrollState)
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        KonsHeroCard()
+        SectionTitle("System")
+        SettingsCardGroup {
+            SettingsNavigationTile(
+                icon = Res.drawable.ic_brightness_6,
+                title = "Displays",
+                subtitle = "Scale, resolution & rotation",
+                onClick = { onNavigate(SettingsRoute.Displays) },
+                testTag = "nav-displays",
+            )
+            HorizontalDivider(color = dividerColor)
+            SettingsNavigationTile(
+                icon = Res.drawable.ic_volume_up,
+                title = "Sound",
+                subtitle = "Devices, Bluetooth profiles & volume",
+                onClick = { onNavigate(SettingsRoute.Sound) },
+                testTag = "nav-sound",
+            )
+            HorizontalDivider(color = dividerColor)
+            SettingsNavigationTile(
+                icon = Res.drawable.ic_speed,
+                title = "Mouse & touchpad",
+                subtitle = buildString {
+                    append(if (settings.input.touchpadNaturalScroll) "Natural scroll on" else "Standard scroll")
+                    if (settings.input.touchpadTapToClick) append(" · Tap to click")
+                },
+                onClick = { onNavigate(SettingsRoute.InputDevices) },
+                testTag = "nav-input-devices",
+            )
+            HorizontalDivider(color = dividerColor)
+            SettingsNavigationTile(
+                icon = Res.drawable.ic_lock,
+                title = "Lock & security",
+                subtitle = if (settings.lock.autoLockTimeoutMinutes > 0) {
+                    "Auto-lock after ${settings.lock.autoLockTimeoutMinutes} min"
+                } else if (settings.lock.lockBeforeSleep) {
+                    "Lock before sleep"
+                } else {
+                    "Manual lock"
+                },
+                onClick = { onNavigate(SettingsRoute.LockSecurity) },
+                testTag = "nav-lock-security",
+            )
+        }
 
-        // Material You Navigation Hub cards for focused sub-pages
+        SectionTitle("Personalization")
         SettingsCardGroup {
             SettingsNavigationTile(
                 icon = Res.drawable.ic_palette,
@@ -645,71 +753,78 @@ private fun SettingsHomeScreen(
                     } else {
                         settings.wallpaperKind.label
                     }
-                    "$wallpaperName · ${settings.paletteStyle.name}"
+                    "$wallpaperName · ${formatPaletteStyleName(settings.paletteStyle)}"
                 },
                 onClick = { onNavigate(SettingsRoute.Appearance) },
                 testTag = "nav-appearance",
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            HorizontalDivider(color = dividerColor)
             SettingsNavigationTile(
                 icon = Res.drawable.ic_widgets,
                 title = "Applets",
                 subtitle = run {
                     val placed = applets.enabledApplets.sumOf { appletPlacements(it).size }
-                    "${applets.enabledApplets.size} enabled · $placed placed"
+                    if (placed > 0) "${applets.enabledApplets.size} enabled · $placed in workspaces"
+                    else "${applets.enabledApplets.size} enabled"
                 },
                 onClick = { onNavigate(SettingsRoute.Applets) },
                 testTag = "nav-applets",
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            HorizontalDivider(color = dividerColor)
             SettingsNavigationTile(
                 icon = Res.drawable.ic_apps,
                 title = "Launcher",
                 subtitle = if (launcherHost != null && launcherHost.activeId != launcherHost.builtIn.id) {
-                    "${launcherHost.activeLabel} (plugin)"
+                    launcherHost.activeLabel
                 } else {
-                    "${settings.launcher.kind.label} view · ${if (settings.launcher.showPinned) "Pinned strip on" else "Pinned strip off"}"
+                    "${settings.launcher.kind.label} view · ${if (settings.launcher.showPinned) "Pinned apps shown" else "Pinned apps hidden"}"
                 },
                 onClick = { onNavigate(SettingsRoute.Launcher) },
                 testTag = "nav-launcher",
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        }
+
+        SectionTitle("Input & shortcuts")
+        SettingsCardGroup {
             SettingsNavigationTile(
                 icon = Res.drawable.ic_keyboard,
                 title = "Shortcuts",
-                subtitle = "${ShellAction.entries.size} shell actions",
+                subtitle = "${keybinds.entries.size} bindings",
                 onClick = { onNavigate(SettingsRoute.Keybinds) },
                 testTag = "nav-keybinds",
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            HorizontalDivider(color = dividerColor)
             SettingsNavigationTile(
                 icon = Res.drawable.ic_language,
                 title = "Input methods",
-                subtitle = "Engines, keyboard & Fcitx5",
+                subtitle = "Engines & on-screen keyboard",
                 onClick = { onNavigate(SettingsRoute.InputMethods) },
                 testTag = "nav-input-methods",
             )
+        }
+
+        SectionTitle("Extensions & about")
+        SettingsCardGroup {
             if (plugins != null) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 val activeCount = plugins.records.count { it.state is PluginLoadState.Loaded }
                 val pendingCount = plugins.records.count { it.state is PluginLoadState.BlockedByTrust }
                 SettingsNavigationTile(
                     icon = Res.drawable.ic_tune,
                     title = "Plugins",
                     subtitle = when {
-                        plugins.records.isEmpty() -> "JAR extensions & trust policy"
+                        plugins.records.isEmpty() -> "No plugins installed"
                         pendingCount > 0 -> "$activeCount active · $pendingCount untrusted"
                         else -> "$activeCount active of ${plugins.records.size}"
                     },
                     onClick = { onNavigate(SettingsRoute.Plugins) },
                     testTag = "nav-plugins",
                 )
+                HorizontalDivider(color = dividerColor)
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             SettingsNavigationTile(
                 icon = Res.drawable.ic_dashboard,
                 title = "About & Credits",
-                subtitle = "Cons mark & open-source notices",
+                subtitle = "Kons & open-source notices",
                 onClick = { onNavigate(SettingsRoute.Credits) },
                 testTag = "nav-credits",
             )
@@ -742,7 +857,7 @@ private fun SettingsAppearanceScreen(
                     onSettingsChange(settings.copy(darkTheme = it))
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                SettingSwitch("Wallpaper Monet colors", settings.dynamicColor) {
+                SettingSwitch("Dynamic colors from wallpaper", settings.dynamicColor) {
                     onSettingsChange(settings.copy(dynamicColor = it))
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
@@ -1134,10 +1249,10 @@ private fun AppletPlacementCard(
                         )
                     } else {
                         SectionTitle("Placement")
-                        SettingSwitch("${kind.label} in topbar", config.inTopbar) { inTopbar ->
+                        SettingSwitch("Top bar", config.inTopbar) { inTopbar ->
                             onAppletPlacement(kind, config.copy(inTopbar = inTopbar))
                         }
-                        SettingSwitch("${kind.label} in control center", config.inDrawer) { inDrawer ->
+                        SettingSwitch("Control center", config.inDrawer) { inDrawer ->
                             onAppletPlacement(kind, config.copy(inDrawer = inDrawer))
                         }
 
@@ -1171,9 +1286,9 @@ private fun AppletPlacementCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("Bar & drawer order", style = MaterialTheme.typography.titleSmall)
+                                Text("Display order", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Position #${orderIndex + 1} of $totalCount",
+                                    "#${orderIndex + 1} of $totalCount",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1198,7 +1313,7 @@ private fun AppletPlacementCard(
 
                         if (kind.hasConfigurator) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                            SectionTitle("${kind.label} configuration")
+                            SectionTitle("Options")
                             applets.RenderConfigurator(kind)
                         }
                     }
@@ -1261,58 +1376,24 @@ private fun AppletPlacementRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PaletteStyleSelector(
     selected: PaletteStyle,
     onSelect: (PaletteStyle) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier.selectableGroup(),
+    FlowRow(
+        modifier = modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         PaletteStyles.forEach { style ->
-            val isSelected = selected == style
-            val rowColor by animateColorAsState(
-                targetValue = if (isSelected) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                },
-                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                label = "paletteRowColor",
+            FilterChip(
+                selected = selected == style,
+                onClick = { onSelect(style) },
+                label = { Text(formatPaletteStyleName(style)) },
             )
-            val rowContentColor by animateColorAsState(
-                targetValue = if (isSelected) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                label = "paletteRowContentColor",
-            )
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(rowColor)
-                    .selectable(
-                        selected = isSelected,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(style) },
-                    )
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = isSelected, onClick = null)
-                Text(
-                    style.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = rowContentColor,
-                )
-            }
         }
     }
 }

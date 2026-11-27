@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.yurin.kons.shell.applets.bluetooth
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -39,7 +38,9 @@ import uk.yurin.kons.resources.ic_bluetooth
 import uk.yurin.kons.resources.ic_bluetooth_connected
 import uk.yurin.kons.resources.ic_bluetooth_disabled
 import uk.yurin.kons.resources.ic_bluetooth_searching
+import uk.yurin.kons.resources.ic_close
 import uk.yurin.kons.resources.ic_headphones
+import uk.yurin.kons.resources.ic_refresh
 import uk.yurin.kons.scope.BluetoothControls
 import uk.yurin.kons.scope.BluetoothDeviceSummary
 import uk.yurin.kons.scope.BluetoothState
@@ -61,7 +62,7 @@ internal val BluetoothApplet: AppletSpec<Unit> = applet(
     id = "bluetooth",
 ) {
     defaultPlacement(inTopbar = false, inDrawer = true)
-    popoverSize(width = 320.dp, height = 400.dp, wrapHeight = false)
+    popoverSize(width = 320.dp, height = 400.dp, wrapHeight = true)
 
     compact { _, modifier ->
         val state by system.bluetooth.state.collectAsState()
@@ -119,6 +120,7 @@ private fun BluetoothFullPanel(
     modifier: Modifier = Modifier,
 ) {
     var actionError by remember { mutableStateOf<String?>(null) }
+    var confirmForgetAddress by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(controls) {
         onDispose {
@@ -129,14 +131,14 @@ private fun BluetoothFullPanel(
     }
 
     Column(
-        modifier = modifier.fillMaxSize().padding(16.dp),
+        modifier = modifier.fillMaxWidth().padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (!state.available) {
             Text(
-                text = state.errorMessage ?: "Bluetooth adapter unavailable",
+                text = "Bluetooth unavailable",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             return
         }
@@ -146,16 +148,23 @@ private fun BluetoothFullPanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SettingSwitch(
-                label = state.adapterName.ifBlank { "Bluetooth" },
+                label = "Bluetooth",
                 checked = state.powered,
                 modifier = Modifier.weight(1f),
                 onChange = { enabled ->
+                    confirmForgetAddress = null
                     onAction { controls.setPowered(enabled).also { actionError = it } }
                 },
             )
+            if (state.discovering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.padding(end = 6.dp).size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+            }
             TooltipIconButton(
-                icon = if (state.discovering) Res.drawable.ic_bluetooth_searching else Res.drawable.ic_bluetooth,
-                label = if (state.discovering) "Stop discovery" else "Scan devices",
+                icon = Res.drawable.ic_refresh,
+                label = if (state.discovering) "Stop scan" else "Scan devices",
                 enabled = state.powered,
                 onClick = {
                     onAction { controls.setDiscovering(!state.discovering).also { actionError = it } }
@@ -172,39 +181,46 @@ private fun BluetoothFullPanel(
             )
         }
 
-        if (!state.powered) {
-            Text(
-                text = "Turn on Bluetooth to connect to paired devices or scan",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            return
-        }
+        if (!state.powered) return
 
-        SectionTitle(if (state.discovering) "Discovering devices…" else "Devices")
+        SectionTitle(if (state.discovering) "Scanning…" else "Devices")
 
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (state.devices.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        text = "No paired or discovered devices",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "No devices",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
+                        modifier = Modifier.padding(vertical = 4.dp),
                     )
                 }
             }
             items(state.devices, key = { it.address }) { dev ->
-                BluetoothDeviceCard(
+                val busy = state.busyAddress.equals(dev.address, ignoreCase = true)
+                BluetoothDeviceRow(
                     device = dev,
-                    busy = state.busyAddress.equals(dev.address, ignoreCase = true),
-                    onConnect = { onAction { controls.connect(dev.address).also { actionError = it } } },
-                    onDisconnect = { onAction { controls.disconnect(dev.address).also { actionError = it } } },
-                    onPair = { onAction { controls.pair(dev.address).also { actionError = it } } },
-                    onRemove = { onAction { controls.remove(dev.address).also { actionError = it } } },
+                    busy = busy,
+                    confirmingForget = confirmForgetAddress.equals(dev.address, ignoreCase = true),
+                    onPrimaryClick = {
+                        confirmForgetAddress = null
+                        onAction {
+                            when {
+                                dev.connected -> controls.disconnect(dev.address)
+                                dev.paired -> controls.connect(dev.address)
+                                else -> controls.pair(dev.address)
+                            }.also { actionError = it }
+                        }
+                    },
+                    onRequestForget = { confirmForgetAddress = dev.address },
+                    onCancelForget = { confirmForgetAddress = null },
+                    onConfirmForget = {
+                        confirmForgetAddress = null
+                        onAction { controls.remove(dev.address).also { actionError = it } }
+                    },
                 )
             }
         }
@@ -212,13 +228,14 @@ private fun BluetoothFullPanel(
 }
 
 @Composable
-private fun BluetoothDeviceCard(
+private fun BluetoothDeviceRow(
     device: BluetoothDeviceSummary,
     busy: Boolean,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-    onPair: () -> Unit,
-    onRemove: () -> Unit,
+    confirmingForget: Boolean,
+    onPrimaryClick: () -> Unit,
+    onRequestForget: () -> Unit,
+    onCancelForget: () -> Unit,
+    onConfirmForget: () -> Unit,
 ) {
     val container = if (device.connected) {
         MaterialTheme.colorScheme.secondaryContainer
@@ -235,18 +252,45 @@ private fun BluetoothDeviceCard(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val shape = MaterialTheme.shapes.medium
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = shape,
         color = container,
         contentColor = content,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(enabled = !busy && !confirmingForget, onClick = onPrimaryClick),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        if (confirmingForget) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Forget ${device.name}?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = onCancelForget) { Text("Cancel") }
+                    TextButton(onClick = onConfirmForget) {
+                        Text("Forget", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -256,7 +300,7 @@ private fun BluetoothDeviceCard(
                     device.connected -> Res.drawable.ic_bluetooth_connected
                     else -> Res.drawable.ic_bluetooth
                 }
-                ShellIcon(iconRes, null, Modifier.size(20.dp))
+                ShellIcon(iconRes, null, Modifier.size(18.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = device.name,
@@ -269,9 +313,9 @@ private fun BluetoothDeviceCard(
                             busy -> add("Working…")
                             device.connected -> add("Connected")
                             device.paired -> add("Paired")
-                            else -> add("Available")
+                            else -> add("Tap to pair")
                         }
-                        device.batteryPercentage?.let { add("Battery $it%") }
+                        device.batteryPercentage?.let { add("$it%") }
                     }.joinToString(" · ")
                     Text(
                         text = details,
@@ -279,27 +323,19 @@ private fun BluetoothDeviceCard(
                         color = supporting,
                     )
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                if (device.paired) {
-                    OutlinedButton(onClick = onRemove, enabled = !busy) {
-                        Text("Forget")
-                    }
-                    Spacer(Modifier.width(8.dp))
-                }
-                when {
-                    device.connected -> FilledTonalButton(onClick = onDisconnect, enabled = !busy) {
-                        Text("Disconnect")
-                    }
-                    device.paired -> Button(onClick = onConnect, enabled = !busy) {
-                        Text("Connect")
-                    }
-                    else -> Button(onClick = onPair, enabled = !busy) {
-                        Text("Pair")
-                    }
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.padding(end = 8.dp).size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else if (device.paired) {
+                    TooltipIconButton(
+                        icon = Res.drawable.ic_close,
+                        label = "Forget device",
+                        onClick = onRequestForget,
+                        modifier = Modifier.size(32.dp),
+                        iconSize = 16.dp,
+                    )
                 }
             }
         }

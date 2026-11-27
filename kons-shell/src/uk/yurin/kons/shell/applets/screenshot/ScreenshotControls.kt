@@ -52,8 +52,8 @@ internal fun ScreenshotPanel(
             .fillMaxWidth()
             .keyboardScrollable(scrollState, coroutineScope)
             .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         ScreenshotControls(preferences, scope)
     }
@@ -108,7 +108,6 @@ internal fun ScreenshotControls(
                 }
             }
         }
-        ScreenshotPreferenceControls(preferences)
         if (latestCapture != null) {
             Surface(
                 shape = MaterialTheme.shapes.large,

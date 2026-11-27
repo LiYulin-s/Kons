@@ -9,6 +9,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import uk.yurin.kons.applet.AppletHost
 import uk.yurin.kons.apps.AppLauncher
@@ -50,6 +52,7 @@ import uk.yurin.kons.notification.DbusNotificationService
 import uk.yurin.kons.notification.NotificationHost
 import uk.yurin.kons.notification.NotificationsAdapter
 import uk.yurin.kons.portal.platform.LocalPortalPlatform
+import uk.yurin.kons.runtime.LocalCompositorController
 import uk.yurin.kons.runtime.LocalGraphics
 import uk.yurin.kons.runtime.LocalWlroots
 import uk.yurin.kons.runtime.captureDesktop
@@ -58,6 +61,7 @@ import uk.yurin.kons.shell.applications.PinnedAppStore
 import uk.yurin.kons.shell.applications.iconThemeOverride
 import uk.yurin.kons.shell.interaction.ShellDragState
 import uk.yurin.kons.shell.launcher.ShellLaunchCoordinator
+import uk.yurin.kons.shell.lock.LockScreenController
 import uk.yurin.kons.shell.portal.runtime.ShellPortalSession
 import uk.yurin.kons.shell.settings.SettingsHost
 import uk.yurin.kons.shell.settings.ShellStateStore
@@ -95,6 +99,7 @@ internal class ShellSession(
     val lyrics: LyricsHost,
     val mediaArtwork: MediaArtworkLoader,
     val system: SystemControlsHost,
+    val lockScreen: LockScreenController,
     val launches: ShellLaunchCoordinator,
     val focus: ShellFocusController,
     val portal: ShellPortalSession,
@@ -104,7 +109,9 @@ internal class ShellSession(
     private val closingJob = SupervisorJob()
     private val closingScope = CoroutineScope(scope.coroutineContext.minusKey(Job) + closingJob)
     private val stopped = CompletableDeferred<Unit>()
+    private val readyPublished = AtomicBoolean(false)
     private var closing = false
+    internal fun tryClaimReadyPublication(): Boolean = readyPublished.compareAndSet(false, true)
     val windows: List<WindowSlot> get() = windowsState.value
     val inputMethodPreferences = InputMethodPreferenceState(store.preferences, scope)
 
@@ -204,12 +211,13 @@ internal class ShellSession(
 internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSession {
     val wlroots = LocalWlroots.current
     val graphics = LocalGraphics.current
+    val compositorController = LocalCompositorController.current
     val portalPlatform = LocalPortalPlatform.current
     val capture = LocalCaptureService.current
     val windows = LocalWindows.current.collectAsState()
     val scope = rememberCoroutineScope()
     val inputMethod = rememberInputMethodHost(scope)
-    val session = remember(wlroots, graphics, windows, scope, portalPlatform, capture, inputMethod, startPortalEagerly) {
+    val session = remember(wlroots, graphics, compositorController, windows, scope, portalPlatform, capture, inputMethod, startPortalEagerly) {
         val layoutRegistry = builtInLayoutRegistry()
         val wm = WindowManagerState(layoutRegistry = layoutRegistry)
         val persistenceScope = CoroutineScope(
@@ -256,6 +264,13 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
         val lyricsHost = LyricsHost(scope, mediaHost)
         val mediaArtwork = lyricsHost.createArtworkLoader()
         val systemHost = SystemControlsHost(scope)
+        val lockScreen = LockScreenController(
+            scope = scope,
+            onLockStateChanged = { locked ->
+                compositorController?.setBuiltinLockActive(locked)
+                systemHost.setLockedHint(locked)
+            },
+        )
         ShellSession(
             scope = scope,
             persistenceScope = persistenceScope,
@@ -283,6 +298,7 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
             lyrics = lyricsHost,
             mediaArtwork = mediaArtwork,
             system = systemHost,
+            lockScreen = lockScreen,
             launches = launches,
             focus = ShellFocusController(wm, launches),
             portal = ShellPortalSession(scope, portalPlatform, applications, notificationHost, settings, store.preferences, capture),
@@ -317,20 +333,22 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
             System.err.println("Kons control service unavailable: ${error.message}")
         }
     }
-    LaunchedEffect(session, wlroots.socketName) {
+    LaunchedEffect(session) {
         val readyPath = System.getenv("KONS_SESSION_READY_FILE")?.takeIf { it.isNotEmpty() }
-        if (readyPath != null) {
-            try {
-                session.portal.control.start().getOrThrow()
-                session.notificationService.start().getOrThrow()
-                session.portal.start().getOrThrow()
-                writeSessionReady(checkNotNull(wlroots.socketName), readyPath)
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                System.err.println("Kons session startup failed: ${error.message}")
-                session.requestExit()
-            }
+            ?: return@LaunchedEffect
+        if (!session.tryClaimReadyPublication()) return@LaunchedEffect
+        try {
+            session.portal.control.start().getOrThrow()
+            session.notificationService.start().getOrThrow()
+            session.portal.start().getOrThrow()
+            val socket = wlroots.socketName?.takeIf { it.isNotEmpty() }
+                ?: wlroots.state.first { !it.socketName.isNullOrEmpty() }.socketName!!
+            writeSessionReady(socket, readyPath)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            System.err.println("Kons session startup failed: ${error.message}")
+            session.requestExit()
         }
     }
     LaunchedEffect(session.notificationService) {

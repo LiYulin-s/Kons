@@ -251,6 +251,7 @@ val systemIncludes = providers.exec {
         "glesv2",
         "pixman-1",
         "libdrm",
+        "libinput",
     )
 }.standardOutput.asText.map { cflags ->
     cflags.split(Regex("\\s+"))

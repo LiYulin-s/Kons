@@ -168,7 +168,7 @@ internal val MediaApplet: AppletSpec<MediaPreferences> = applet(
     defaultPreferences = { MediaPreferences() },
 ) {
     defaultPlacement(inTopbar = true, inDrawer = true)
-    popoverSize(width = 360.dp, height = 480.dp, wrapHeight = false)
+    popoverSize(width = 360.dp, height = 460.dp, wrapHeight = true)
 
     compact { _, modifier ->
         ShellIcon(Res.drawable.ic_music_note, null, modifier)
@@ -220,6 +220,10 @@ internal val MediaApplet: AppletSpec<MediaPreferences> = applet(
             onAction = { block -> coroutineScope.launch { block() } },
             modifier = modifier,
         )
+    }
+
+    configurator { preferences, modifier ->
+        MediaPreferenceControls(preferences = preferences, modifier = modifier)
     }
 
     keybinds(group = "Media") {
@@ -303,7 +307,7 @@ private fun MediaQuickTile(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = track?.title?.takeIf { it.isNotBlank() } ?: active?.identity ?: "No media playing",
+                    text = track?.title?.takeIf { it.isNotBlank() } ?: active?.identity ?: "Nothing playing",
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -311,7 +315,7 @@ private fun MediaQuickTile(
                 val subtitle = when {
                     track != null && track.artistText.isNotBlank() -> track.artistText
                     active != null -> active.identity
-                    else -> "MPRIS2 idle"
+                    else -> "No active player"
                 }
                 Text(
                     text = subtitle,
@@ -414,24 +418,16 @@ private fun MediaFullPanel(
     val lyricsState = lyricsHost?.state?.collectAsState()?.value
     val active = session.activePlayer
     val posMs = rememberPlaybackPositionMs(active)
-    var showSettings by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = modifier
-            .fillMaxSize()
+            .fillMaxWidth()
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                    when {
-                        showSettings -> {
-                            showSettings = false
-                            true
-                        }
-                        lyricsHost != null && lyricsState?.searchOpen == true -> {
-                            lyricsHost.closeManualSearch()
-                            true
-                        }
-                        else -> false
-                    }
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape &&
+                    lyricsHost != null && lyricsState?.searchOpen == true
+                ) {
+                    lyricsHost.closeManualSearch()
+                    true
                 } else {
                     false
                 }
@@ -440,31 +436,19 @@ private fun MediaFullPanel(
         val wide = maxWidth >= 560.dp
 
         when {
-            showSettings -> MediaSettingsView(
-                preferences = preferences,
-                lyricsHost = lyricsHost,
-                lyricsState = lyricsState,
-                onBack = { showSettings = false },
-                modifier = Modifier.fillMaxSize(),
-            )
-
             lyricsHost != null && lyricsState?.searchOpen == true -> LyricsSearchView(
                 lyricsHost = lyricsHost,
                 lyricsState = lyricsState,
                 onBack = { lyricsHost.closeManualSearch() },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().height(420.dp),
             )
 
             active == null -> Box(
-                modifier = Modifier.fillMaxSize().padding(20.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (session.available) {
-                        "No active MPRIS2 media player"
-                    } else {
-                        session.errorMessage ?: "Session D-Bus unavailable"
-                    },
+                    text = if (session.available) "Nothing playing" else "Media controls unavailable",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -479,7 +463,6 @@ private fun MediaFullPanel(
                 lyricsState = lyricsState,
                 preferences = preferences,
                 onAction = onAction,
-                onOpenSettings = { showSettings = true },
             )
 
             else -> NarrowMediaLayout(
@@ -491,7 +474,6 @@ private fun MediaFullPanel(
                 lyricsState = lyricsState,
                 preferences = preferences,
                 onAction = onAction,
-                onOpenSettings = { showSettings = true },
             )
         }
     }
@@ -535,7 +517,6 @@ private fun WideMediaLayout(
     lyricsState: LyricsUiState?,
     preferences: ComponentPreferences<MediaPreferences>,
     onAction: (suspend () -> String?) -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
     val track = active.track
     val isPlaying = active.status == MediaPlaybackStatus.Playing
@@ -637,11 +618,6 @@ private fun WideMediaLayout(
                     enabled = lyricsHost != null && canSearch,
                     onClick = { lyricsHost?.openManualSearch() },
                 )
-                TooltipIconButton(
-                    icon = Res.drawable.ic_tune,
-                    label = "Media & lyrics settings",
-                    onClick = onOpenSettings,
-                )
             }
         }
 
@@ -674,7 +650,6 @@ private fun NarrowMediaLayout(
     lyricsState: LyricsUiState?,
     preferences: ComponentPreferences<MediaPreferences>,
     onAction: (suspend () -> String?) -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
     val track = active.track
     val isPlaying = active.status == MediaPlaybackStatus.Playing
@@ -683,7 +658,7 @@ private fun NarrowMediaLayout(
         lyricsState?.status != LyricsLoadStatus.Disabled
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
+        modifier = Modifier.fillMaxWidth().height(440.dp).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         PlayerSwitcherRow(session, active, media)
@@ -783,12 +758,6 @@ private fun NarrowMediaLayout(
                     onClick = { lyricsHost?.openManualSearch() },
                     iconSize = 18.dp,
                 )
-                TooltipIconButton(
-                    icon = Res.drawable.ic_tune,
-                    label = "Media & lyrics settings",
-                    onClick = onOpenSettings,
-                    iconSize = 18.dp,
-                )
             }
         }
 
@@ -880,8 +849,8 @@ private fun RenderLyricsPane(
         LyricsLoadStatus.Disabled -> {
             Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    "Lyrics lookup is disabled in settings.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    "Lyrics disabled",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -891,18 +860,13 @@ private fun RenderLyricsPane(
             val token = lyricsState.playerKey ?: normalizePlayerToken(active.busName)
             Column(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                ShellIcon(Res.drawable.ic_lyrics, null, Modifier.size(32.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                ShellIcon(Res.drawable.ic_lyrics, null, Modifier.size(28.dp), MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    text = "Lyrics hidden for ${lyricsState.playerName ?: token}",
+                    text = "Lyrics off for ${lyricsState.playerName ?: token}",
                     style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = "Lyrics are only fetched for whitelisted music players so browser and video playback never trigger online lookups.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (token.isNotBlank()) {
                     FilledTonalButton(
@@ -910,7 +874,7 @@ private fun RenderLyricsPane(
                             preferences.update { it.copy(playerWhitelist = it.playerWhitelist + token) }
                         },
                     ) {
-                        Text("Allow $token for lyrics")
+                        Text("Enable for ${lyricsState.playerName ?: token}")
                     }
                 }
             }
@@ -952,15 +916,15 @@ private fun RenderLyricsPane(
             Column(Modifier.fillMaxSize()) {
                 if (lyricsState.status == LyricsLoadStatus.Ready) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = if (lyricsState.offsetMs == 0) {
-                                lyricsState.provider.orEmpty()
+                                ""
                             } else {
-                                "${lyricsState.provider.orEmpty()} (${if (lyricsState.offsetMs > 0) "+" else ""}${lyricsState.offsetMs}ms)"
+                                "Sync ${if (lyricsState.offsetMs > 0) "+" else ""}${lyricsState.offsetMs}ms"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1097,7 +1061,7 @@ private fun LyricsSearchView(
             if (!lyricsState.isSearching && lyricsState.searchResults.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        text = "Enter title/artist and press Search.",
+                        text = "No results",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1161,42 +1125,19 @@ private fun SearchResultCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MediaSettingsView(
+internal fun MediaPreferenceControls(
     preferences: ComponentPreferences<MediaPreferences>,
-    lyricsHost: LyricsHost?,
-    lyricsState: LyricsUiState?,
-    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val prefs = preferences.value
     var newToken by remember { mutableStateOf("") }
-    val scrollState = rememberScrollState()
-    val scope = rememberCoroutineScope()
 
     Column(
-        modifier = modifier
-            .keyboardScrollable(scrollState, scope)
-            .verticalScroll(scrollState)
-            .padding(14.dp),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TooltipIconButton(
-                icon = Res.drawable.ic_arrow_back,
-                label = "Back",
-                onClick = onBack,
-                modifier = Modifier.size(36.dp),
-                iconSize = 20.dp,
-            )
-            Text("Media & Lyrics Settings", style = MaterialTheme.typography.titleSmall)
-        }
-
         SettingSwitch(
-            label = "Enable whitelist lyrics",
+            label = "Fetch lyrics for allowed players",
             checked = prefs.lyricsEnabled,
             onChange = { enabled -> preferences.update { it.copy(lyricsEnabled = enabled) } },
         )
@@ -1206,7 +1147,7 @@ private fun MediaSettingsView(
             onChange = { shown -> preferences.update { it.copy(showTopbarLyric = shown) } },
         )
 
-        SectionTitle("Word animation style")
+        SectionTitle("Word animation")
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1225,7 +1166,7 @@ private fun MediaSettingsView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("Font size: ${prefs.fontSizeSp.roundToInt()}sp", style = MaterialTheme.typography.bodyMedium)
+            Text("Lyrics text size · ${prefs.fontSizeSp.roundToInt()} pt", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilledTonalButton(
                     onClick = { preferences.update { it.copy(fontSizeSp = (it.fontSizeSp - 2f).coerceIn(14f, 32f)) } },
@@ -1240,34 +1181,7 @@ private fun MediaSettingsView(
             }
         }
 
-        if (lyricsHost != null && lyricsState != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("Offset: ${lyricsState.offsetMs}ms", style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilledTonalButton(
-                        onClick = { lyricsHost.setOffsetMs(lyricsState.offsetMs - 500) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.heightIn(min = 36.dp),
-                    ) { Text("-0.5s") }
-                    FilledTonalButton(
-                        onClick = { lyricsHost.setOffsetMs(0) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.heightIn(min = 36.dp),
-                    ) { Text("0") }
-                    FilledTonalButton(
-                        onClick = { lyricsHost.setOffsetMs(lyricsState.offsetMs + 500) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.heightIn(min = 36.dp),
-                    ) { Text("+0.5s") }
-                }
-            }
-        }
-
-        SectionTitle("Providers")
+        SectionTitle("Lyrics providers")
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1293,7 +1207,7 @@ private fun MediaSettingsView(
             }
         }
 
-        SectionTitle("Allowed players (whitelist)")
+        SectionTitle("Allowed players")
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1302,7 +1216,7 @@ private fun MediaSettingsView(
             OutlinedTextField(
                 value = newToken,
                 onValueChange = { newToken = it },
-                label = { Text("Add player token") },
+                label = { Text("Player name") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )

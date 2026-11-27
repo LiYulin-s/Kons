@@ -348,10 +348,10 @@ public class WlrootsGraphics(
     public fun desktopChanged(bounds: NativeRect) {
         backend.assertThread()
         if (closed || closeRequested) return
-        if (bounds == desktopBounds) return
+        val boundsChanged = bounds != desktopBounds
         desktopBounds = bounds
         dirty = true
-        if (bounds.width <= 0 || bounds.height <= 0) {
+        if (boundsChanged && (bounds.width <= 0 || bounds.height <= 0)) {
             if (batchRunning) discardPicturePending = true else discardPicture()
         }
         backend.invalidateOutputs()
@@ -641,14 +641,34 @@ public class WlrootsGraphics(
             captureRenderers[output] = it
         }
 
-    /** Cached-only legacy snapshot. It neither records Compose nor uses a raster fallback. */
+    /** Cached-only legacy snapshot. Captures at max active output HiDPI scale when > 1x. */
     public fun captureDesktopImage(): Image? {
         backend.assertThread()
         if (!captureIsOpen || picture == null || pictureBounds != desktopBounds || discardPicturePending) return null
         if (desktopBounds.width <= 0 || desktopBounds.height <= 0) return null
+        val maxScale = backend.outputs.value
+            .asSequence()
+            .map { it.state.value }
+            .filter { it.isAlive && it.enabled }
+            .map { it.scale }
+            .maxOrNull()
+            ?.coerceIn(1f, 3f)
+            ?: 1f
         val target = legacyDesktopTarget ?: createCaptureTarget().also { legacyDesktopTarget = it }
-        if (!drawDesktopCapture(target, desktopBounds)) return null
-        return target.snapshotImage()
+        if (maxScale <= 1.001f) {
+            if (!drawDesktopCapture(target, desktopBounds)) return null
+            return target.snapshotImage()
+        }
+        val current = picture ?: return null
+        val desktop = desktopBounds
+        val pixelW = kotlin.math.round(desktop.width * maxScale).toInt().coerceAtLeast(1)
+        val pixelH = kotlin.math.round(desktop.height * maxScale).toInt().coerceAtLeast(1)
+        val ok = target.draw(pixelW, pixelH) { canvas ->
+            canvas.scale(pixelW.toFloat() / desktop.width.toFloat(), pixelH.toFloat() / desktop.height.toFloat())
+            canvas.clipRect(0f, 0f, desktop.width.toFloat(), desktop.height.toFloat(), false)
+            canvas.drawPicture(current)
+        }
+        return if (ok) target.snapshotImage() else null
     }
 
     override fun close() {

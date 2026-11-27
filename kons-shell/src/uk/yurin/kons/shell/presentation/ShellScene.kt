@@ -22,12 +22,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import uk.yurin.kons.display.DisplayEffectsLayer
 import uk.yurin.kons.portal.settings.PortalAppearance
+import uk.yurin.kons.runtime.LocalCompositorController
 import uk.yurin.kons.scope.LocalShellScope
 import uk.yurin.kons.scope.ShellScope
+import uk.yurin.kons.shell.applets.audio.LocalAudioAllowOverdrive
+import uk.yurin.kons.shell.applets.clock.ClockCalendarApplet
 import uk.yurin.kons.shell.applets.media.LocalLyricsHost
 import uk.yurin.kons.shell.applets.media.LocalMediaArtworkLoader
 import uk.yurin.kons.shell.applets.media.MediaApplet
 import uk.yurin.kons.shell.applets.power.LocalShellExit
+import uk.yurin.kons.shell.lock.LocalLockSession
+import uk.yurin.kons.shell.lock.LockScreenOverlay
 import uk.yurin.kons.shell.appearance.KonsTheme
 import uk.yurin.kons.shell.appearance.LocalMonetSeed
 import uk.yurin.kons.shell.appearance.Wallpaper
@@ -69,9 +74,13 @@ internal fun ShellScene(
     val settings = session.settings.state
     val portalPrompt by session.portal.dialogs.prompt.collectAsState()
     val sharing by session.portal.sharing.collectAsState()
-    val overlayOwnsFocus = navigation.ownsKeyboardFocus || portalPrompt?.modal == true || session.portal.dialogState.ownsKeyboardFocus
+    val compositorController = LocalCompositorController.current
+    val externalLockActive = compositorController?.externalLockActive?.collectAsState()?.value ?: false
+    val isLocked = session.lockScreen.locked || externalLockActive
+    val overlayOwnsFocus = isLocked || navigation.ownsKeyboardFocus || portalPrompt?.modal == true || session.portal.dialogState.ownsKeyboardFocus
     val oskMode = session.inputMethodPreferences.value.oskMode
     val mediaPrefs = session.applets.preferences(MediaApplet).value
+    val clockPrefs = session.applets.preferences(ClockCalendarApplet).value
     LaunchedEffect(inputMethod, oskMode) { inputMethod.setMode(oskMode) }
     LaunchedEffect(session.lyrics, mediaPrefs) { session.lyrics.updateConfig(mediaPrefs.toHostConfig()) }
     CompositionLocalProvider(
@@ -80,7 +89,12 @@ internal fun ShellScene(
         LocalInputMethodPreferences provides session.inputMethodPreferences,
         LocalLyricsHost provides session.lyrics,
         LocalMediaArtworkLoader provides session.mediaArtwork,
+        LocalAudioAllowOverdrive provides settings.audio.allowOverdrive,
         LocalShellExit provides session.requestExit,
+        LocalLockSession provides {
+            navigation.closePanels()
+            session.lockScreen.lock()
+        },
     ) {
         KonsTheme(session.wallpaperHost, settings) { onThemeColor ->
             val seed = LocalMonetSeed.current.convert(ColorSpaces.Srgb)
@@ -106,26 +120,39 @@ internal fun ShellScene(
                     }
                 }
             }) {
-                ShellWorkspace(preview, session, navigation, actions, keybinds, onThemeColor, overlayOwnsFocus)
-                ShellChromeLayer(session, navigation, actions, keybinds)
-                ShellFeedbackLayer(session, navigation, keybinds)
-                if (sharing.isNotEmpty()) {
+                ShellWorkspace(preview, session, navigation, actions, keybinds, onThemeColor, overlayOwnsFocus, isLocked)
+                if (!isLocked) {
+                    ShellChromeLayer(session, navigation, actions, keybinds)
+                }
+                ShellFeedbackLayer(session, navigation, keybinds, isLocked)
+                if (!isLocked && sharing.isNotEmpty()) {
                     Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).zIndex(90f)) {
                         PortalSharingIndicator(sharing, session.portal.backend::stopSharing)
                     }
                 }
                 val applications = session.applications.snapshot
-                PortalDialogs(
-                    host = session.portal.dialogs,
-                    state = session.portal.dialogState,
-                    outputBounds = portalPrompt?.let { session.portal.outputBounds(it.identity.handle) },
-                    appName = { id -> (applications.byId[id] ?: applications.byId["$id.desktop"])?.name },
-                    appIcon = { id -> (applications.byId[id] ?: applications.byId["$id.desktop"])?.icon },
-                    iconLoader = applications.iconLoader,
-                    createActivationToken = session.portal.platform::createActivationToken,
-                    modifier = Modifier.zIndex(100f),
-                )
-                InputMethodLayer(inputMethod, session, Modifier.zIndex(110f))
+                if (!isLocked) {
+                    PortalDialogs(
+                        host = session.portal.dialogs,
+                        state = session.portal.dialogState,
+                        outputBounds = portalPrompt?.let { session.portal.outputBounds(it.identity.handle) },
+                        appName = { id -> (applications.byId[id] ?: applications.byId["$id.desktop"])?.name },
+                        appIcon = { id -> (applications.byId[id] ?: applications.byId["$id.desktop"])?.icon },
+                        iconLoader = applications.iconLoader,
+                        createActivationToken = session.portal.platform::createActivationToken,
+                        modifier = Modifier.zIndex(100f),
+                    )
+                }
+                if (session.lockScreen.locked && !externalLockActive) {
+                    LockScreenOverlay(
+                        controller = session.lockScreen,
+                        use24Hour = clockPrefs.use24Hour,
+                        system = session.system,
+                        reduceTransparency = settings.reduceTransparency,
+                        modifier = Modifier.zIndex(200f),
+                    )
+                }
+                InputMethodLayer(inputMethod, session, Modifier.zIndex(210f))
             }
         }
     }
@@ -140,34 +167,37 @@ private fun ShellWorkspace(
     keybinds: ShellKeybinds,
     onThemeColor: (Color) -> Unit,
     overlayOwnsFocus: Boolean,
+    isLocked: Boolean,
 ) {
     val settings = session.settings.state
     val fullscreen = session.workspaceRender.fullscreenSlot != null
     WallpaperContent(session.wallpaperHost, settings.darkTheme, onThemeColor)
-    WorkspaceArea(
-        wm = session.wm,
-        previewMenuWindow = navigation.previewMenuWindow,
-        launcher = Launcher,
-        launcherState = settings.launcher,
-        modifier = Modifier.fillMaxSize().padding(top = if (fullscreen) 0.dp else TopBarHeight),
-        drag = session.drag,
-        applets = session.applets,
-        keybinds = keybinds.host,
-        launches = session.launches.states,
-        onPickApp = { instance, app -> session.launches.start(instance, app) },
-        onOpenApplets = navigation::openAppletSettings,
-        onDismissLaunch = { instance ->
-            session.focus.dismissLauncher(instance, session.windows, actions.focusManager, overlayOwnsFocus)
-        },
-        onMoveSlotToWorkspace = actions::moveSlotToWorkspace,
-        overlayOpen = overlayOwnsFocus,
-        onPlacedWindows = { placed ->
-            if (preview.openFirstWindowMenu) {
-                navigation.previewMenuWindow = navigation.previewMenuWindow?.takeIf { it in placed } ?: placed.firstOrNull()
-            }
-        },
-        launcherHost = session.launcherHost,
-    )
+    if (!isLocked) {
+        WorkspaceArea(
+            wm = session.wm,
+            previewMenuWindow = navigation.previewMenuWindow,
+            launcher = Launcher,
+            launcherState = settings.launcher,
+            modifier = Modifier.fillMaxSize().padding(top = if (fullscreen) 0.dp else TopBarHeight),
+            drag = session.drag,
+            applets = session.applets,
+            keybinds = keybinds.host,
+            launches = session.launches.states,
+            onPickApp = { instance, app -> session.launches.start(instance, app) },
+            onOpenApplets = navigation::openAppletSettings,
+            onDismissLaunch = { instance ->
+                session.focus.dismissLauncher(instance, session.windows, actions.focusManager, overlayOwnsFocus)
+            },
+            onMoveSlotToWorkspace = actions::moveSlotToWorkspace,
+            overlayOpen = overlayOwnsFocus,
+            onPlacedWindows = { placed ->
+                if (preview.openFirstWindowMenu) {
+                    navigation.previewMenuWindow = navigation.previewMenuWindow?.takeIf { it in placed } ?: placed.firstOrNull()
+                }
+            },
+            launcherHost = session.launcherHost,
+        )
+    }
 }
 
 @Composable
@@ -271,10 +301,11 @@ private fun BoxScope.ShellFeedbackLayer(
     session: ShellSession,
     navigation: ShellNavigationState,
     keybinds: ShellKeybinds,
+    isLocked: Boolean,
 ) {
     val fullscreen = session.workspaceRender.fullscreenSlot != null
     DisplayEffectsLayer(session.displayEffects, Modifier.zIndex(1f))
-    if (!navigation.notificationShade.isVisible) {
+    if (!navigation.notificationShade.isVisible && (!isLocked || !session.settings.state.lock.hideNotificationsWhenLocked)) {
         NotificationToastOverlay(
             host = session.notificationHost,
             iconLoader = session.applications.snapshot.iconLoader,
@@ -283,13 +314,15 @@ private fun BoxScope.ShellFeedbackLayer(
                 .zIndex(9f),
         )
     }
-    ShortcutCheatSheetModal(
-        open = navigation.shortcutSheetOpen,
-        keybinds = keybinds.host,
-        reduceTransparency = session.settings.state.reduceTransparency,
-        onOpenSettings = navigation::openShortcutSettings,
-        onClose = { navigation.shortcutSheetOpen = false },
-        modifier = Modifier.zIndex(12f),
-    )
-    DragGhost(session.drag, session.wm, session.windows, session.applets)
+    if (!isLocked) {
+        ShortcutCheatSheetModal(
+            open = navigation.shortcutSheetOpen,
+            keybinds = keybinds.host,
+            reduceTransparency = session.settings.state.reduceTransparency,
+            onOpenSettings = navigation::openShortcutSettings,
+            onClose = { navigation.shortcutSheetOpen = false },
+            modifier = Modifier.zIndex(12f),
+        )
+        DragGhost(session.drag, session.wm, session.windows, session.applets)
+    }
 }

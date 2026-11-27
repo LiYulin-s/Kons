@@ -2,16 +2,19 @@ package uk.yurin.wlroots
 
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
 import uk.yurin.wlroots.ffm.SignalListener
 import uk.yurin.wlroots.ffm.cStringOrNull
 import uk.yurin.wlroots.ffm.isNullAddress
 import uk.yurin.wlroots.ffm.generated.WlrootsNative
+import uk.yurin.wlroots.ffm.generated.wl_list
 import uk.yurin.wlroots.ffm.generated.wlr_box
 import uk.yurin.wlroots.ffm.generated.wlr_output
-import uk.yurin.wlroots.ffm.generated.wlr_output_event_request_state
 import uk.yurin.wlroots.ffm.generated.wlr_output_event_commit
+import uk.yurin.wlroots.ffm.generated.wlr_output_event_request_state
 import uk.yurin.wlroots.ffm.generated.wlr_output_layout
+import uk.yurin.wlroots.ffm.generated.wlr_output_mode
 import uk.yurin.wlroots.ffm.generated.wlr_output_state
 
 /**
@@ -23,10 +26,6 @@ import uk.yurin.wlroots.ffm.generated.wlr_output_state
  * cached GPU surfaces separately. Native operations may only run on the
  * compositor thread; [state] carries copied values that may be read from any
  * thread.
- *
- * [state] is the single store for the output description: layout rectangle,
- * physical parameters, enabled flag and liveness. Native configuration is
- * re-read only when the output commits metadata or the layout changes.
  */
 public class WlrootsOutput(
     val id: OutputId,
@@ -42,17 +41,7 @@ public class WlrootsOutput(
     val name: String = wlr_output.name(handle).cStringOrNull() ?: "output-$id"
 
     private val observation = NativeState(
-        OutputState(
-            id = id,
-            name = name,
-            bounds = NativeRect.Empty,
-            pixelWidth = wlr_output.width(handle),
-            pixelHeight = wlr_output.height(handle),
-            scale = wlr_output.scale(handle),
-            transform = wlr_output.transform(handle),
-            enabled = wlr_output.enabled(handle),
-            isAlive = true,
-        ),
+        readOutputState(bounds = NativeRect.Empty, isAlive = true),
         assertOwner,
         onError,
     )
@@ -160,9 +149,81 @@ public class WlrootsOutput(
         layoutAdded = true
         refreshBounds()
         initialized = true
-        // Make sure the renderer receives a first frame event even if this
-        // backend does not drive one on its own after the initial commit.
         scheduleFrame()
+    }
+
+    /**
+     * Tests and commits an output configuration (mode, HiDPI scale, transform, enabled, layout position)
+     * on the compositor owner thread.
+     */
+    fun applyConfig(request: OutputConfigRequest): Result<Unit> {
+        assertOwner()
+        if (!isAlive || disposed) {
+            return Result.failure(IllegalStateException("Output '$name' is no longer alive"))
+        }
+
+        var stateInitialized = false
+        try {
+            WlrootsNative.wlr_output_state_init(commitState)
+            stateInitialized = true
+
+            val targetEnabled = request.enabled ?: wlr_output.enabled(handle)
+            WlrootsNative.wlr_output_state_set_enabled(commitState, targetEnabled)
+
+            if (targetEnabled) {
+                if (request.modeWidth != null && request.modeHeight != null) {
+                    val matchedMode = findNativeMode(request.modeWidth, request.modeHeight, request.modeRefreshMHz)
+                    if (!matchedMode.isNullAddress()) {
+                        WlrootsNative.wlr_output_state_set_mode(commitState, matchedMode)
+                    } else {
+                        WlrootsNative.wlr_output_state_set_custom_mode(
+                            commitState,
+                            request.modeWidth,
+                            request.modeHeight,
+                            request.modeRefreshMHz ?: 0,
+                        )
+                    }
+                }
+                if (request.scale != null) {
+                    val snapped = snapFractionalScale(request.scale)
+                    WlrootsNative.wlr_output_state_set_scale(commitState, snapped)
+                }
+                if (request.transform != null) {
+                    WlrootsNative.wlr_output_state_set_transform(commitState, request.transform)
+                }
+            }
+
+            if (!WlrootsNative.wlr_output_test_state(handle, commitState)) {
+                return Result.failure(IllegalStateException("Display '$name' rejected the requested configuration"))
+            }
+            if (!WlrootsNative.wlr_output_commit_state(handle, commitState)) {
+                return Result.failure(IllegalStateException("Failed to commit configuration for display '$name'"))
+            }
+        } catch (error: Throwable) {
+            return Result.failure(error)
+        } finally {
+            if (stateInitialized) {
+                WlrootsNative.wlr_output_state_finish(commitState)
+            }
+        }
+
+        val effectiveEnabled = wlr_output.enabled(handle)
+        if (!effectiveEnabled && layoutAdded) {
+            WlrootsNative.wlr_output_layout_remove(outputLayout, handle)
+            layoutAdded = false
+        } else if (effectiveEnabled) {
+            if (request.layoutX != null && request.layoutY != null) {
+                WlrootsNative.wlr_output_layout_add(outputLayout, handle, request.layoutX, request.layoutY)
+                layoutAdded = true
+            } else if (!layoutAdded) {
+                WlrootsNative.wlr_output_layout_add_auto(outputLayout, handle)
+                layoutAdded = true
+            }
+        }
+
+        refreshBounds()
+        if (effectiveEnabled) scheduleFrame()
+        return Result.success(Unit)
     }
 
     /**
@@ -187,39 +248,102 @@ public class WlrootsOutput(
         val previous = observation.value
         val left = wlr_box.x(box)
         val top = wlr_box.y(box)
-        val next = OutputState(
-            id = id,
-            name = name,
-            bounds = NativeRect(
-                left = left,
-                top = top,
-                right = left + wlr_box.width(box),
-                bottom = top + wlr_box.height(box),
-            ),
-            pixelWidth = wlr_output.width(handle),
-            pixelHeight = wlr_output.height(handle),
-            scale = wlr_output.scale(handle),
-            transform = wlr_output.transform(handle),
-            enabled = wlr_output.enabled(handle),
-            isAlive = true,
+        val bounds = NativeRect(
+            left = left,
+            top = top,
+            right = left + wlr_box.width(box),
+            bottom = top + wlr_box.height(box),
         )
+        val next = readOutputState(bounds = bounds, isAlive = true)
         observation.update(next)
-        if (previous.bounds != next.bounds) onBoundsChanged(this)
+        if (previous.bounds != next.bounds ||
+            previous.scale != next.scale ||
+            previous.transform != next.transform ||
+            previous.pixelWidth != next.pixelWidth ||
+            previous.pixelHeight != next.pixelHeight ||
+            previous.enabled != next.enabled
+        ) {
+            onBoundsChanged(this)
+        }
     }
 
-    /**
-     * Releases listeners and native scratch memory. This is used both for a
-     * failed setup and for server shutdown. It does not destroy the wlr_output
-     * itself: outputs are owned by the wlroots backend.
-     */
+    private fun readOutputState(bounds: NativeRect, isAlive: Boolean): OutputState = OutputState(
+        id = id,
+        name = name,
+        bounds = bounds,
+        pixelWidth = wlr_output.width(handle),
+        pixelHeight = wlr_output.height(handle),
+        scale = wlr_output.scale(handle),
+        transform = wlr_output.transform(handle),
+        enabled = wlr_output.enabled(handle),
+        isAlive = isAlive,
+        description = wlr_output.description(handle).cStringOrNull()?.takeIf { it.isNotBlank() } ?: name,
+        make = wlr_output.make(handle).cStringOrNull().orEmpty(),
+        model = wlr_output.model(handle).cStringOrNull().orEmpty(),
+        serial = wlr_output.serial(handle).cStringOrNull().orEmpty(),
+        physicalWidthMm = wlr_output.phys_width(handle),
+        physicalHeightMm = wlr_output.phys_height(handle),
+        refreshMHz = wlr_output.refresh(handle),
+        modes = readNativeModes(),
+    )
+
+    private fun readNativeModes(): List<OutputMode> {
+        val head = wlr_output.modes(handle)
+        val headAddress = head.address()
+        var link = wl_list.next(head)
+        if (link.isNullAddress() || link.address() == headAddress) return emptyList()
+        val linkOffset = wlr_output_mode.`link$offset`()
+        val modeSize = wlr_output_mode.layout().byteSize()
+        val result = ArrayList<OutputMode>()
+        var guard = 0
+        while (!link.isNullAddress() && link.address() != headAddress && guard++ < 512) {
+            val modeSeg = MemorySegment.ofAddress(link.address() - linkOffset).reinterpret(modeSize)
+            result.add(
+                OutputMode(
+                    width = wlr_output_mode.width(modeSeg),
+                    height = wlr_output_mode.height(modeSeg),
+                    refreshMHz = wlr_output_mode.refresh(modeSeg),
+                    preferred = wlr_output_mode.preferred(modeSeg),
+                ),
+            )
+            link = wl_list.next(link.reinterpret(wl_list.layout().byteSize()))
+        }
+        return result
+    }
+
+    private fun findNativeMode(width: Int, height: Int, refreshMHz: Int?): MemorySegment {
+        val head = wlr_output.modes(handle)
+        val headAddress = head.address()
+        var link = wl_list.next(head)
+        if (link.isNullAddress() || link.address() == headAddress) return MemorySegment.NULL
+        val linkOffset = wlr_output_mode.`link$offset`()
+        val modeSize = wlr_output_mode.layout().byteSize()
+        var bestFallback: MemorySegment = MemorySegment.NULL
+        var bestRefresh = -1
+        var guard = 0
+        while (!link.isNullAddress() && link.address() != headAddress && guard++ < 512) {
+            val modeSeg = MemorySegment.ofAddress(link.address() - linkOffset).reinterpret(modeSize)
+            val w = wlr_output_mode.width(modeSeg)
+            val h = wlr_output_mode.height(modeSeg)
+            val r = wlr_output_mode.refresh(modeSeg)
+            if (w == width && h == height) {
+                if (refreshMHz != null && r == refreshMHz) return modeSeg
+                if (r > bestRefresh) {
+                    bestRefresh = r
+                    bestFallback = modeSeg
+                }
+            }
+            link = wl_list.next(link.reinterpret(wl_list.layout().byteSize()))
+        }
+        return bestFallback
+    }
+
     internal fun dispose() {
         disposeInternal(removeFromLayout = true)
     }
 
     private fun disposeInternal(removeFromLayout: Boolean) {
         if (disposed) return
-        // disposeInternal also runs inside the native destroy signal, while the handle is valid.
-        // Later consumer closes only clear their lease bookkeeping.
         if (softwareCursorLocks != 0) {
             WlrootsNative.wlr_output_lock_software_cursors(handle, false)
             softwareCursorLocks = 0
@@ -231,9 +355,6 @@ public class WlrootsOutput(
 
         if (removeFromLayout && layoutAdded) {
             layoutAdded = false
-            // The output is still alive here (failed setup or server close),
-            // so it is safe to remove it from the layout before the backend
-            // tears outputs down.
             WlrootsNative.wlr_output_layout_remove(outputLayout, handle)
         }
 
@@ -320,9 +441,6 @@ public class WlrootsOutput(
 
     private fun handleDestroyed() {
         if (disposed) return
-        // The wlr_output is being torn down by wlroots. Its layout entry is
-        // removed by the output-layout addon after this signal; do not call
-        // wlr_output_layout_remove with a dying output here.
         disposeInternal(removeFromLayout = false)
         onDestroyed(this)
     }
@@ -345,4 +463,12 @@ public class WlrootsOutput(
     }
 
     override fun toString(): String = "WlrootsOutput(id=$id, state=${observation.value})"
+
+    public companion object {
+        /** Snaps a scale factor to `wp_fractional_scale_v1` 1/120 steps within `[0.5, 4.0]`. */
+        public fun snapFractionalScale(scale: Float): Float {
+            val clamped = scale.coerceIn(0.5f, 4.0f)
+            return (clamped * 120f).roundToInt() / 120f
+        }
+    }
 }

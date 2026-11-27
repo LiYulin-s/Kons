@@ -2,18 +2,22 @@ package uk.yurin.kons.shell.applets.brightness
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import uk.yurin.kons.scope.DisplayEffects
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.SettingSwitch
@@ -31,8 +35,8 @@ internal fun BrightnessPanel(
             .fillMaxWidth()
             .keyboardScrollable(scrollState, scope)
             .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         BrightnessControls(effects)
     }
@@ -45,7 +49,7 @@ internal fun BrightnessControls(
 ) {
     Column(
         modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         SettingSwitch("Night light", effects.nightLight, onChange = effects::setNightLight)
         BrightnessSlider(effects)
@@ -59,9 +63,20 @@ internal fun BrightnessSlider(
 ) {
     Column(
         modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        SectionTitle("Brightness")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionTitle("Brightness")
+            Text(
+                text = "${(effects.brightness * 100f).roundToInt()}%",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Slider(
             value = effects.brightness,
             onValueChange = effects::setBrightness,

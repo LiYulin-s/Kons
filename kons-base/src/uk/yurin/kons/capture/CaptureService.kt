@@ -236,6 +236,12 @@ class CaptureService internal constructor(private val runtime: CompositorRuntime
     internal fun draw(target: CaptureTarget, gpu: WlrootsCaptureTarget, snapshot: CaptureSourceSnapshot): Boolean {
         owner.assertThread()
         val bounds = snapshot.logicalBounds
+        if (runtime.isSessionLocked) {
+            // Defense in depth: never leak window surfaces (which bypass Compose) or desktop pixels while locked.
+            return gpu.draw(bounds.width.coerceAtLeast(1), bounds.height.coerceAtLeast(1)) { canvas ->
+                canvas.clear(0xFF000000.toInt())
+            }
+        }
         return when (val selection = target.selection) {
             is CaptureSelection.Source -> when (val source = selection.source) {
                 is CaptureSource.Monitor -> {

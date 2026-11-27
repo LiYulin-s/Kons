@@ -43,6 +43,11 @@ private data class CreditNotice(
 
 private val ThirdPartyCredits = listOf(
     CreditNotice(
+        name = "wlroots",
+        detail = "0.21 · Modular Wayland compositor library (privately built)",
+        license = "MIT",
+    ),
+    CreditNotice(
         name = "Skiko",
         detail = "JetBrains Skia bindings for Kotlin (local EGL/GLES wlroots renderer backend)",
         license = "Apache-2.0",

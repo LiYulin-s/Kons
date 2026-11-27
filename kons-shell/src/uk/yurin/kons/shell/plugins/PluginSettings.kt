@@ -117,7 +117,7 @@ internal fun SettingsPluginsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             ShellIcon(Res.drawable.ic_refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(if (plugins.scanning) "Scanning..." else "Rescan")
+                            Text(if (plugins.scanning) "Scanning…" else "Rescan")
                         }
                     }
                 }
@@ -145,7 +145,46 @@ internal fun SettingsPluginsScreen(
             }
         }
 
-        SectionTitle("Trust & Signature Policy")
+        SectionTitle("Installed plugins (${plugins.records.size})")
+        if (plugins.records.isEmpty()) {
+            SettingsCardGroup {
+                Text(
+                    "No plugins installed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                plugins.records.forEach { record ->
+                    val recordKey = record.jarPath.toString()
+                    key(recordKey) {
+                        val expanded = expandedPath == recordKey
+                        PluginRecordCard(
+                            record = record,
+                            allowUnsignedByHash = trustConfig.allowUnsignedByHash,
+                            expanded = expanded,
+                            onToggleExpanded = { expandedPath = if (expanded) null else recordKey },
+                            onToggleEnabled = { enabled ->
+                                scope.launch { plugins.setPluginEnabled(record.pluginId, enabled) }
+                            },
+                            onTrustSigner = { signer ->
+                                scope.launch { plugins.trustSigner(signer) }
+                            },
+                            onTrustUnsignedJar = {
+                                scope.launch { plugins.trustUnsignedJar(record) }
+                            },
+                            onRevokeUnsignedJar = { sha256 ->
+                                scope.launch { plugins.revokeUnsignedJar(sha256) }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        SectionTitle("Trust & signature policy")
         SettingsCardGroup {
             Column(
                 Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -156,22 +195,13 @@ internal fun SettingsPluginsScreen(
                     checked = trustConfig.allowUnsignedByHash,
                     onChange = { allowed -> scope.launch { plugins.setAllowUnsignedByHash(allowed) } },
                 )
-                Text(
-                    if (trustConfig.allowUnsignedByHash) {
-                        "Unsigned JARs can be individually trusted by their SHA-256 digest. Any file modification immediately revokes trust."
-                    } else {
-                        "Strict mode active: only JARs with a valid X.509 signature from a trusted signer can load."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
                 Text("Trusted signers", style = MaterialTheme.typography.titleSmall)
                 if (trustConfig.trustedSigners.isEmpty() && plugins.directoryTrustedSigners.isEmpty()) {
                     Text(
-                        "No trusted certificates yet. Trust a signer on a discovered signed JAR or import a PEM/DER certificate below.",
+                        "No trusted certificates yet.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -307,45 +337,6 @@ internal fun SettingsPluginsScreen(
                                 )
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        SectionTitle("Discovered Plugins (${plugins.records.size})")
-        if (plugins.records.isEmpty()) {
-            SettingsCardGroup {
-                Text(
-                    "No plugin JARs found. Place signed plugin JARs into ${plugins.userPluginsDir} and click Rescan.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                plugins.records.forEach { record ->
-                    val recordKey = record.jarPath.toString()
-                    key(recordKey) {
-                        val expanded = expandedPath == recordKey
-                        PluginRecordCard(
-                            record = record,
-                            allowUnsignedByHash = trustConfig.allowUnsignedByHash,
-                            expanded = expanded,
-                            onToggleExpanded = { expandedPath = if (expanded) null else recordKey },
-                            onToggleEnabled = { enabled ->
-                                scope.launch { plugins.setPluginEnabled(record.pluginId, enabled) }
-                            },
-                            onTrustSigner = { signer ->
-                                scope.launch { plugins.trustSigner(signer) }
-                            },
-                            onTrustUnsignedJar = {
-                                scope.launch { plugins.trustUnsignedJar(record) }
-                            },
-                            onRevokeUnsignedJar = { sha256 ->
-                                scope.launch { plugins.revokeUnsignedJar(sha256) }
-                            },
-                        )
                     }
                 }
             }

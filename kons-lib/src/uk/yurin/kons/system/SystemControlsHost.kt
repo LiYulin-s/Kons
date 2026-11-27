@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharedFlow
 import uk.yurin.kons.scope.AudioControls
 import uk.yurin.kons.scope.BluetoothControls
 import uk.yurin.kons.scope.NetworkControls
@@ -34,6 +35,9 @@ class SystemControlsHost internal constructor(
     override val bluetooth: BluetoothControls get() = bluetoothHost
     override val audio: AudioControls get() = audioHost
     override val power: PowerControls get() = powerHost
+    val sessionEvents: SharedFlow<SessionPowerEvent> get() = powerHost.sessionEvents
+
+    fun setLockedHint(locked: Boolean) = powerHost.setLockedHint(locked)
 
     fun start() {
         if (closed.get() || !started.compareAndSet(false, true)) return

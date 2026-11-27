@@ -70,7 +70,9 @@ import uk.yurin.kons.shell.appearance.Wallpaper
 import uk.yurin.kons.shell.appearance.WallpaperKind
 import uk.yurin.kons.shell.appearance.WallpaperPreferences
 import uk.yurin.kons.shell.applets.BuiltInApplets
+import uk.yurin.kons.shell.applets.audio.AudioApplet
 import uk.yurin.kons.shell.applets.brightness.BrightnessApplet
+import uk.yurin.kons.shell.applets.power.PowerApplet
 import uk.yurin.kons.shell.applets.screenshot.ScreenshotApplet
 import uk.yurin.kons.shell.applets.screenshot.ScreenshotPreferences
 import uk.yurin.kons.shell.chrome.ControlCenter
@@ -216,23 +218,19 @@ class ShellControlsTest {
     @Test
     fun brightnessTileExpansionDoesNotToggleAndFullControlsShareTheEffect() {
         val applets = AppletHost(BuiltInApplets)
-        var expanded by mutableStateOf(false)
         val scene = testShellScene(420, 700, shell) {
             MaterialTheme {
                 Column {
-                    applets.RenderTile(BrightnessApplet, onExpand = { expanded = !expanded })
-                    if (expanded) {
-                        applets.RenderFull(BrightnessApplet)
-                    }
+                    applets.RenderTile(BrightnessApplet, onExpand = {})
+                    applets.RenderFull(BrightnessApplet)
                 }
             }
         }
         fun mainRoot() = scene.semanticsOwners.first().rootSemanticsNode
         try {
             scene.frame()
-            scene.click(requireNotNull(findDescription(mainRoot(), "Expand Brightness")).boundsInRoot.center)
-            assertTrue(expanded)
-            assertFalse(shell.displayEffects.nightLight, "expansion must not invoke the adjacent toggle")
+            // Brightness tile already exposes both Night light & slider inline, so no redundant expand chevron.
+            assertNull(findDescription(mainRoot(), "Expand Brightness"))
             val switches = findAllByRole(mainRoot(), Role.Switch)
             assertEquals(2, switches.size)
             scene.click(switches.first().boundsInRoot.center)
@@ -520,24 +518,18 @@ class ShellControlsTest {
         val scene = controlCenterScene(applets, backStack = backStack, onClose = { closes++ })
         try {
             scene.frame()
-            scene.click(requireNotNull(findDescription(scene.root(), "Expand Brightness")).boundsInRoot.center)
-            scene.awaitFrame("visible Brightness full control") {
-                val detail = findTag(scene.root(), "applet-detail-${BrightnessApplet.id}")
-                val toggle = detail?.let { findAllByRole(it, Role.Switch).singleOrNull() }
-                toggle != null && toggle.boundsInRoot.height >= 48f
+            scene.click(requireNotNull(findDescription(scene.root(), "Audio devices")).boundsInRoot.center)
+            scene.awaitFrame("visible Audio full control") {
+                findTag(scene.root(), "applet-detail-${AudioApplet.id}") != null
             }
-            assertFalse(shell.displayEffects.nightLight, "the chevron does not activate the tile")
-            val brightness = requireNotNull(findTag(scene.root(), "applet-detail-${BrightnessApplet.id}"))
-            scene.click(requireNotNull(findText(brightness, "Night light")).boundsInRoot.center)
-            assertTrue(shell.displayEffects.nightLight)
 
             scene.click(requireNotNull(findDescription(scene.root(), "Expand Screenshot")).boundsInRoot.center)
-            scene.awaitFrame("Screenshot detail replacing Brightness") {
+            scene.awaitFrame("Screenshot detail replacing Audio") {
                 findTag(scene.root(), "capture-screen-button") != null &&
-                    findTag(scene.root(), "applet-detail-${BrightnessApplet.id}") == null
+                    findTag(scene.root(), "applet-detail-${AudioApplet.id}") == null
             }
             assertNotNull(findDescription(scene.root(), "Collapse Screenshot"))
-            assertNull(findDescription(scene.root(), "Collapse Brightness"))
+            assertNull(findDescription(scene.root(), "Collapse Audio"))
             assertNull(shell.screenCapture.lastCapture, "expansion must not capture")
             assertEquals(1, findAll(scene.root()) {
                 it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("applet-detail-") == true
@@ -556,40 +548,37 @@ class ShellControlsTest {
 
     @Test
     fun disablingOrRemovingADrawerAppletClearsItsDetailAndCancelsItsPressWithoutResettingEffects() {
-        val applets = AppletHost(listOf(BrightnessApplet))
+        val applets = AppletHost(listOf(ScreenshotApplet))
         val scene = controlCenterScene(applets)
         try {
             scene.frame()
-            scene.click(requireNotNull(findText(scene.root(), "Night light")).boundsInRoot.center)
+            shell.displayEffects.setNightLight(true)
             assertTrue(shell.displayEffects.nightLight)
 
             for (disable in listOf(true, false)) {
-                scene.click(requireNotNull(findDescription(scene.root(), "Expand Brightness")).boundsInRoot.center)
-                scene.awaitFrame("visible Brightness full control") {
-                    val detail = findTag(scene.root(), "applet-detail-${BrightnessApplet.id}")
-                    val toggle = detail?.let { findAllByRole(it, Role.Switch).singleOrNull() }
-                    toggle != null && toggle.boundsInRoot.height >= 48f
+                scene.click(requireNotNull(findDescription(scene.root(), "Expand Screenshot")).boundsInRoot.center)
+                scene.awaitFrame("visible Screenshot full control") {
+                    findTag(scene.root(), "capture-screen-button") != null
                 }
-                val detail = requireNotNull(findTag(scene.root(), "applet-detail-${BrightnessApplet.id}"))
-                val nightLight = requireNotNull(findText(detail, "Night light")).boundsInRoot.center
-                scene.pointer(PointerEventType.Press, nightLight, true)
-                val placement = applets.placement(BrightnessApplet)
+                val captureBtn = requireNotNull(findTag(scene.root(), "capture-screen-button")).boundsInRoot.center
+                scene.pointer(PointerEventType.Press, captureBtn, true)
+                val placement = applets.placement(ScreenshotApplet)
                 applets.setPlacement(
-                    BrightnessApplet,
+                    ScreenshotApplet,
                     if (disable) placement.copy(enabled = false) else placement.copy(inDrawer = false),
                 )
                 scene.frame()
-                scene.pointer(PointerEventType.Release, nightLight, false)
+                scene.pointer(PointerEventType.Release, captureBtn, false)
                 scene.frame()
-                assertTrue(shell.displayEffects.nightLight, "closing intent gates the pending full-control press")
+                assertNull(shell.screenCapture.lastCapture, "closing intent gates the pending full-control press")
                 scene.awaitFrame("removed applet detail exits") {
-                    findTag(scene.root(), "applet-detail-${BrightnessApplet.id}") == null
+                    findTag(scene.root(), "applet-detail-${ScreenshotApplet.id}") == null
                 }
                 assertNotNull(findText(scene.root(), "No controls enabled"))
 
-                applets.setPlacement(BrightnessApplet, placement)
-                scene.awaitFrame("Brightness tile restored") { findDescription(scene.root(), "Expand Brightness") != null }
-                assertNull(findDescription(scene.root(), "Collapse Brightness"), "restoring placement does not restore a stale selection")
+                applets.setPlacement(ScreenshotApplet, placement)
+                scene.awaitFrame("Screenshot tile restored") { findDescription(scene.root(), "Expand Screenshot") != null }
+                assertNull(findDescription(scene.root(), "Collapse Screenshot"), "restoring placement does not restore a stale selection")
                 assertTrue(shell.displayEffects.nightLight, "placement changes do not clear session effects")
             }
         } finally {
@@ -715,7 +704,7 @@ class ShellControlsTest {
         try {
             scene.frame()
             val root = scene.root()
-            assertNotNull(findTag(root, "kons-hero-card"), "Settings home renders the Kons hero card")
+            assertNull(findTag(root, "kons-hero-card"), "Settings home keeps the hero card exclusively on About & Credits")
             val appearanceTile = requireNotNull(
                 findAll(root) { it.config.getOrNull(SemanticsProperties.TestTag) == "nav-appearance" }.firstOrNull(),
             )
@@ -724,8 +713,8 @@ class ShellControlsTest {
             val vibrant = requireNotNull(findText(scene.root(), "Vibrant"))
             scene.click(vibrant.boundsInRoot.center)
             assertEquals(PaletteStyle.Vibrant, settings.paletteStyle)
-            scene.click(requireNotNull(findText(root, "Vibrant")).boundsInRoot.center)
-            assertEquals(PaletteStyle.Vibrant, settings.paletteStyle, "a radio choice never clears itself")
+            scene.click(requireNotNull(findText(scene.root(), "Vibrant")).boundsInRoot.center)
+            assertEquals(PaletteStyle.Vibrant, settings.paletteStyle, "selecting active palette keeps it selected")
             assertNull(findDescription(scene.root(), "Window gap"), "Appearance omits redundant Window gap slider")
         } finally {
             scene.close()
@@ -816,7 +805,7 @@ class ShellControlsTest {
             scene.frame()
             scene.click(requireNotNull(findText(scene.root(), action.label)).boundsInRoot.center)
             scene.frame()
-            val picker = requireNotNull(findDescription(scene.root(), "Key: DirectionLeft"))
+            val picker = requireNotNull(findDescription(scene.root(), "Key: Left arrow"))
             scene.click(picker.boundsInRoot.center)
             scene.frame()
             assertNotNull(scene.findAnyText("F"), "the key menu lists BindingKey members")
@@ -1239,7 +1228,7 @@ class ShellControlsTest {
 
             // Toggle control center visibility
             assertTrue(applets.placement(BrightnessApplet).inDrawer)
-            val controlCenterText = requireNotNull(findText(mainRoot(), "Brightness in control center"))
+            val controlCenterText = requireNotNull(findText(mainRoot(), "Control center"))
             val controlCenterToggle = requireNotNull(
                 findAll(mainRoot()) {
                     it.config.getOrNull(SemanticsProperties.ToggleableState) != null &&

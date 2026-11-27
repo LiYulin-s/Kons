@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.InternalComposeUiApi
@@ -46,6 +47,8 @@ class ComposeSceneHost(
     private val arena = Arena.ofShared()
     private val cursorNames = listOf("default", "pointer", "text", "crosshair").associateWith { arena.allocateCString(it) }
     private var cursorName = "default"
+    private var appliedCursorName: String? = null
+    private var outputScale by mutableFloatStateOf(1f)
     private var closed = false
     private var size by mutableStateOf(IntSize.Zero)
     private var modifiers by mutableStateOf(PointerKeyboardModifiers())
@@ -86,6 +89,7 @@ class ComposeSceneHost(
             CompositionLocalProvider(
                 LocalWlroots provides callbacks.backend,
                 LocalGraphics provides callbacks.graphics,
+                LocalOutputScale provides outputScale,
             ) {
                 Box(Modifier.fillMaxSize().then(callbacks.rootModifier())) {
                     content()
@@ -111,8 +115,23 @@ class ComposeSceneHost(
 
     fun updateModifiers(value: PointerKeyboardModifiers) { modifiers = value }
 
+    fun updateOutputScale(scale: Float) {
+        val normalized = scale.coerceIn(1f, 4f)
+        if (outputScale != normalized) {
+            outputScale = normalized
+            callbacks.invalidate()
+        }
+    }
+
+    fun invalidateAppliedPointerIcon() {
+        appliedCursorName = null
+    }
+
     fun applyPointerIcon() {
-        if (!closed) C.wlr_cursor_set_xcursor(callbacks.backend.cursor, callbacks.backend.xcursorManager, cursorNames.getValue(cursorName))
+        if (closed) return
+        if (appliedCursorName == cursorName) return
+        appliedCursorName = cursorName
+        C.wlr_cursor_set_xcursor(callbacks.backend.cursor, callbacks.backend.xcursorManager, cursorNames.getValue(cursorName))
     }
 
     override fun onRender(canvas: Canvas, width: Int, height: Int, nanoTime: Long) {

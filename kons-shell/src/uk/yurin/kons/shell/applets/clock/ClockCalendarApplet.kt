@@ -1,40 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package uk.yurin.kons.shell.applets.clock
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import java.time.ZoneOffset
+import java.time.DayOfWeek
+import java.time.YearMonth
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -44,10 +41,13 @@ import uk.yurin.kons.applet.applet
 import uk.yurin.kons.config.ComponentPreferences
 import uk.yurin.kons.resources.Res
 import uk.yurin.kons.resources.ic_calendar_today
+import uk.yurin.kons.resources.ic_chevron_left
+import uk.yurin.kons.resources.ic_chevron_right
 import uk.yurin.kons.resources.ic_schedule
 import uk.yurin.kons.shell.ui.QuickControlTile
+import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
-import uk.yurin.kons.shell.ui.keyboardScrollable
+import uk.yurin.kons.shell.ui.TooltipIconButton
 
 internal val LocalWallClock = compositionLocalOf<() -> ZonedDateTime> { { ZonedDateTime.now() } }
 
@@ -92,8 +92,8 @@ internal val ClockCalendarApplet: AppletSpec<ClockPreferences> = applet(
     id = "clock",
     defaultPreferences = { ClockPreferences() },
 ) {
-    defaultPlacement(inTopbar = true, inDrawer = true)
-    popoverSize(width = 360.dp, height = 480.dp, wrapHeight = false)
+    defaultPlacement(inTopbar = true, inDrawer = false)
+    popoverSize(width = 300.dp, height = 380.dp, wrapHeight = true)
 
     compact { _, modifier ->
         ShellIcon(Res.drawable.ic_schedule, null, modifier)
@@ -125,102 +125,174 @@ internal val ClockCalendarApplet: AppletSpec<ClockPreferences> = applet(
                 modifier = modifier,
                 expanded = expanded,
                 onExpand = ::toggleExpanded,
-                expandLabel = "Open Clock & Calendar",
+                expandLabel = "Open Calendar",
             )
         }
     }
 
     full { preferences, modifier ->
         ClockCalendarFullView(
-            preferences = preferences,
+            preferences = preferences.value,
             modifier = modifier,
         )
     }
+
+    configurator { preferences, modifier ->
+        ClockPreferenceControls(preferences, modifier)
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClockCalendarFullView(
+internal fun ClockPreferenceControls(
     preferences: ComponentPreferences<ClockPreferences>,
     modifier: Modifier = Modifier,
 ) {
     val prefs = preferences.value
-    val now = rememberCurrentZonedDateTime(tickSeconds = prefs.showSeconds)
-    val todayUtcMillis = remember(now.toLocalDate()) {
-        now.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        SettingSwitch("24-hour clock", prefs.use24Hour) { checked ->
+            preferences.update { it.copy(use24Hour = checked) }
+        }
+        SettingSwitch("Show seconds", prefs.showSeconds) { checked ->
+            preferences.update { it.copy(showSeconds = checked) }
+        }
+        SettingSwitch("Show date in top bar", prefs.showDateInTopbar) { checked ->
+            preferences.update { it.copy(showDateInTopbar = checked) }
+        }
     }
-    val datePickerState = rememberDatePickerState(
-        initialSelectedDateMillis = todayUtcMillis,
-        initialDisplayedMonthMillis = todayUtcMillis,
-    )
+}
 
-    val scrollState = rememberScrollState()
-    val scope = rememberCoroutineScope()
+@Composable
+private fun ClockCalendarFullView(
+    preferences: ClockPreferences,
+    modifier: Modifier = Modifier,
+) {
+    val now = rememberCurrentZonedDateTime(tickSeconds = preferences.showSeconds)
+    val today = now.toLocalDate()
+    val currentMonth = remember(today) { YearMonth.from(today) }
+    var displayedMonth by remember { mutableStateOf(currentMonth) }
+
     Column(
         modifier = modifier
-            .fillMaxSize()
-            .keyboardScrollable(scrollState, scope)
-            .verticalScroll(scrollState)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .fillMaxWidth()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = formatTimeText(now, prefs.use24Hour, prefs.showSeconds),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.getDefault())),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            FilledTonalButton(
-                onClick = {
-                    datePickerState.selectedDateMillis = todayUtcMillis
-                    datePickerState.displayedMonthMillis = todayUtcMillis
-                },
-            ) {
-                ShellIcon(Res.drawable.ic_calendar_today, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Today")
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilterChip(
-                selected = prefs.use24Hour,
-                onClick = { preferences.update { it.copy(use24Hour = !it.use24Hour) } },
-                label = { Text("24h") },
+        // Live clock header
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+            Text(
+                text = formatTimeText(now, preferences.use24Hour, preferences.showSeconds),
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface,
             )
-            FilterChip(
-                selected = prefs.showSeconds,
-                onClick = { preferences.update { it.copy(showSeconds = !it.showSeconds) } },
-                label = { Text("Seconds") },
-            )
-            FilterChip(
-                selected = prefs.showDateInTopbar,
-                onClick = { preferences.update { it.copy(showDateInTopbar = !it.showDateInTopbar) } },
-                label = { Text("Top bar date") },
+            Text(
+                text = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.getDefault())),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
-        DatePicker(
-            state = datePickerState,
+        // Compact monthly calendar card
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth(),
-            title = null,
-            headline = null,
-            showModeToggle = false,
-            colors = DatePickerDefaults.colors(containerColor = Color.Transparent),
-        )
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = displayedMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())),
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(start = 4.dp).weight(1f),
+                    )
+                    if (displayedMonth != currentMonth) {
+                        TextButton(onClick = { displayedMonth = currentMonth }) {
+                            Text("Today")
+                        }
+                    }
+                    TooltipIconButton(
+                        icon = Res.drawable.ic_chevron_left,
+                        label = "Previous month",
+                        onClick = { displayedMonth = displayedMonth.minusMonths(1) },
+                    )
+                    TooltipIconButton(
+                        icon = Res.drawable.ic_chevron_right,
+                        label = "Next month",
+                        onClick = { displayedMonth = displayedMonth.plusMonths(1) },
+                    )
+                }
+
+                // Weekday headers (Mon..Sun)
+                val weekDays = remember {
+                    listOf(
+                        DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY,
+                        DayOfWeek.THURSDAY, DayOfWeek.FRIDAY, DayOfWeek.SATURDAY, DayOfWeek.SUNDAY,
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    weekDays.forEach { dow ->
+                        Text(
+                            text = dow.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // Day grid
+                val firstDayOffset = displayedMonth.atDay(1).dayOfWeek.value - 1 // Monday=0
+                val daysInMonth = displayedMonth.lengthOfMonth()
+                val totalCells = ((firstDayOffset + daysInMonth + 6) / 7) * 7
+                val rows = totalCells / 7
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (row in 0 until rows) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            for (col in 0 until 7) {
+                                val cellIndex = row * 7 + col
+                                val dayNum = cellIndex - firstDayOffset + 1
+                                Box(
+                                    modifier = Modifier.weight(1f).padding(vertical = 2.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (dayNum in 1..daysInMonth) {
+                                        val isToday = displayedMonth == currentMonth && dayNum == today.dayOfMonth
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isToday) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = dayNum.toString(),
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
+                                                ),
+                                                color = if (isToday) {
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

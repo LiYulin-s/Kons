@@ -170,9 +170,14 @@ internal val Launcher: LauncherSpec<LauncherState> = launcher(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SectionTitle("Grid cell width")
+                        SectionTitle("Grid density")
+                        val densityLabel = when {
+                            current.gridMinCellWidthDp <= 96 -> "Compact"
+                            current.gridMinCellWidthDp >= 128 -> "Comfortable"
+                            else -> "Standard"
+                        }
                         Text(
-                            "${current.gridMinCellWidthDp} dp",
+                            densityLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

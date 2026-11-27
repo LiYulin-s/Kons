@@ -1,5 +1,7 @@
 package uk.yurin.kons.shell.chrome
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,6 +59,7 @@ import uk.yurin.kons.shell.workspace.AppletPlacement
 import uk.yurin.kons.shell.workspace.SlotId
 
 private val NotificationShadeWidth = 376.dp
+private val SettingsDrawerWidth = 560.dp
 
 /** A fixed top-right surface whose visible height follows the shared anchored drag position. */
 @Composable
@@ -95,6 +98,27 @@ internal fun NotificationShade(
     val density = LocalDensity.current
     val colors = MaterialTheme.colorScheme
     var surfacePlaced by remember { mutableStateOf(false) }
+    val desiredWidth = if (allowNotifications) NotificationShadeWidth else SettingsDrawerWidth
+    val widthAnimatable = remember { Animatable(desiredWidth, Dp.VectorConverter) }
+    var animateWidth by remember { mutableStateOf(false) }
+    val widthSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Dp>()
+    LaunchedEffect(surfacePlaced) {
+        if (!surfacePlaced) {
+            animateWidth = false
+            widthAnimatable.snapTo(desiredWidth)
+        } else {
+            widthAnimatable.snapTo(desiredWidth)
+            animateWidth = true
+        }
+    }
+    LaunchedEffect(desiredWidth) {
+        if (surfacePlaced && animateWidth) {
+            widthAnimatable.animateTo(desiredWidth, widthSpatialSpec)
+        } else {
+            widthAnimatable.snapTo(desiredWidth)
+        }
+    }
+    val targetDrawerWidth = if (surfacePlaced && animateWidth) widthAnimatable.value else desiredWidth
     val interactive = surfacePlaced && state.isSettled &&
         state.requestedStage != ShadeStage.Closed &&
         state.draggableState.settledValue != ShadeStage.Closed
@@ -257,7 +281,7 @@ internal fun NotificationShade(
         val bottomAndTop = with(density) { (TopBarHeight + 20.dp).roundToPx() }
         val availableHeight = (outputHeight - bottomAndTop).coerceAtLeast(0)
         val surfaceWidth = minOf(
-            with(density) { NotificationShadeWidth.roundToPx() },
+            with(density) { targetDrawerWidth.roundToPx() },
             (outputWidth - horizontalMargins).coerceAtLeast(0),
         )
         val notificationsHeight = minOf(

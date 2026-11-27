@@ -403,9 +403,19 @@ internal class KeyboardAdapter(
     }
 
     private fun dispatchKey(device: KeyboardDevice, event: MemorySegment, evdevCode: Int, pressed: Boolean, newPress: Boolean) {
+        runtime.recordUserActivity()
         val keyboard = device.keyboard
         selectKeyboard(keyboard)
         val time = wlr_keyboard_key_event.time_msec(event)
+        if (runtime.backend.sessionLock.state.value.active) {
+            C.wlr_seat_keyboard_notify_key(
+                seat,
+                time,
+                evdevCode,
+                if (pressed) C.WL_KEYBOARD_KEY_STATE_PRESSED() else C.WL_KEYBOARD_KEY_STATE_RELEASED(),
+            )
+            return
+        }
         val xkbState = wlr_keyboard.xkb_state(keyboard)
         val keycode = evdevCode + XKB_KEYCODE_OFFSET
         val keysym = if (!xkbState.isNullAddress()) C.xkb_state_key_get_one_sym(xkbState, keycode) else 0
@@ -1053,6 +1063,7 @@ private const val XKB_KEY_XF86AudioPause = 0x1008ff31
 private const val XKB_KEY_XF86AudioStop = 0x1008ff15
 private const val XKB_KEY_XF86AudioPrev = 0x1008ff16
 private const val XKB_KEY_XF86AudioNext = 0x1008ff17
+private const val XKB_KEY_XF86ScreenSaver = 0x1008ff2d
 
 private val LETTER_KEYS = arrayOf(
     Key.A, Key.B, Key.C, Key.D, Key.E, Key.F, Key.G, Key.H, Key.I, Key.J, Key.K, Key.L, Key.M,
@@ -1160,6 +1171,7 @@ private fun keyForKeysym(keysym: Int): Key {
         XKB_KEY_XF86AudioStop -> Key.MediaStop
         XKB_KEY_XF86AudioPrev -> Key.MediaPrevious
         XKB_KEY_XF86AudioNext -> Key.MediaNext
+        XKB_KEY_XF86ScreenSaver -> Key.Sleep
 
         else -> Key.Unknown
     }

@@ -68,7 +68,7 @@ internal class PipeWireAudioHost(
     private val commandRunner: AudioCommandRunner = SystemWpctlRunner(),
     private val dumpProcessFactory: () -> Process = {
         ProcessBuilder("pw-dump", "-m", "-N")
-            .redirectErrorStream(false)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
     },
     private val enableMonitor: Boolean = true,
@@ -126,6 +126,7 @@ internal class PipeWireAudioHost(
             }
 
             val frameBuffer = JsonArrayFrameBuffer()
+            parser.reset()
             val buffer = CharArray(8192)
             var receivedFrame = false
             try {
@@ -213,6 +214,9 @@ internal class PipeWireAudioHost(
 
     override suspend fun setDefaultSource(id: Int): String? =
         runWpctl("wpctl", "set-default", id.toString())
+
+    override suspend fun setCardProfile(cardId: Int, profileIndex: Int): String? =
+        runWpctl("wpctl", "set-profile", cardId.toString(), profileIndex.toString())
 
     private suspend fun runWpctl(vararg args: String): String? {
         val result = commandRunner.run(args.toList())

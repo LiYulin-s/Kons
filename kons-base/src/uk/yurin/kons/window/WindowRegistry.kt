@@ -239,6 +239,39 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
         }
     }
 
+    /**
+     * Synchronizes `wl_surface.enter/leave`, `wp_fractional_scale_v1`, and
+     * `wl_surface.preferred_buffer_scale/transform` for every live window surface
+     * against the current output layout.
+     */
+    fun syncSurfaceOutputs() {
+        runtime.backend.assertThread()
+        if (closed) return
+        val liveOutputs = runtime.backend.outputs.value.filter { it.isAlive && it.state.value.enabled }
+        val desktop = runtime.backend.desktopBounds
+        for (entry in windows.values) {
+            val window = entry.window
+            if (!window.isAlive) continue
+            val p = window.presentation
+            val coords = p?.coordinates?.takeIf { it.isAttached }
+            val overlapping = if (coords != null && p.size.width > 0 && p.size.height > 0) {
+                val nativeBounds = nativeSurfaceUnion(window.contentGeometry.size, window.surfaces)
+                val windowBounds = frameBounds(coords, nativeBounds, desktop)
+                val hits = liveOutputs.filter { windowBounds.intersects(it.state.value.bounds) }
+                hits.ifEmpty { liveOutputs.take(1) }
+            } else {
+                liveOutputs.take(1)
+            }
+            val maxScale = overlapping.maxOfOrNull { it.state.value.scale }?.coerceAtLeast(1f) ?: 1f
+            val preferredTransform = overlapping.firstOrNull()?.state?.value?.transform ?: 0
+            for (record in entry.records) {
+                if (record.value.isAlive) {
+                    record.syncOutputs(overlapping, maxScale, preferredTransform)
+                }
+            }
+        }
+    }
+
     /** Successful capture advances mapped clients even when no presentation/output currently sees them. */
     fun sendCapturedFrameDone(id: WindowId, nanoTime: Long) {
         runtime.backend.assertThread()
@@ -277,6 +310,41 @@ internal class WindowRegistry(private val runtime: CompositorRuntime) : AutoClos
         private val listeners = ArrayList<SignalListener>()
         private var inputRegionInitialized = false
         private val isRoot = value.handle.address() == entry.rootSurfaceAddress
+        private val enteredOutputs = LinkedHashMap<OutputId, WlrootsOutput>()
+        private var lastNotifiedScale: Float = -1f
+        private var lastNotifiedTransform: Int = -1
+
+        fun syncOutputs(overlapping: List<WlrootsOutput>, maxScale: Float, transform: Int) {
+            if (!value.isAlive) return
+            val targetIds = HashSet<OutputId>(overlapping.size)
+            for (output in overlapping) {
+                targetIds.add(output.id)
+                if (!enteredOutputs.containsKey(output.id)) {
+                    C.wlr_surface_send_enter(value.handle, output.handle)
+                    enteredOutputs[output.id] = output
+                }
+            }
+            val iter = enteredOutputs.entries.iterator()
+            while (iter.hasNext()) {
+                val (id, out) = iter.next()
+                if (id !in targetIds) {
+                    if (out.isAlive) C.wlr_surface_send_leave(value.handle, out.handle)
+                    iter.remove()
+                }
+            }
+            if (lastNotifiedScale != maxScale) {
+                lastNotifiedScale = maxScale
+                C.wlr_fractional_scale_v1_notify_scale(value.handle, maxScale.toDouble())
+                C.wlr_surface_set_preferred_buffer_scale(
+                    value.handle,
+                    kotlin.math.ceil(maxScale.toDouble()).toInt().coerceAtLeast(1),
+                )
+            }
+            if (lastNotifiedTransform != transform) {
+                lastNotifiedTransform = transform
+                C.wlr_surface_set_preferred_buffer_transform(value.handle, transform)
+            }
+        }
 
         init {
             val events = wlr_surface.events(value.handle)

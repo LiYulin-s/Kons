@@ -23,6 +23,15 @@ internal class DragIconRenderer(private val runtime: CompositorRuntime) : AutoCl
     private var closed = false
     private val drawIcon = wlr_surface_iterator_func_t.allocate({ surface, x, y, _ ->
         try {
+            val scale = runtime.outputScaleForPoint(
+                runtime.backend.desktopBounds.left + iconPosition.x,
+                runtime.backend.desktopBounds.top + iconPosition.y,
+            )
+            C.wlr_fractional_scale_v1_notify_scale(surface, scale.toDouble())
+            C.wlr_surface_set_preferred_buffer_scale(
+                surface,
+                kotlin.math.ceil(scale.toDouble()).toInt().coerceAtLeast(1),
+            )
             val current = wlr_surface.current(surface)
             runtime.graphics.drawSurface(
                 canvas = checkNotNull(drawingCanvas),

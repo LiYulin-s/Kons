@@ -397,7 +397,7 @@ internal fun InputMethodSettings(modifier: Modifier = Modifier) {
                         } else {
                             "Show ${systemAddons.size} system addons"
                         },
-                        subtitle = "Unconfigurable or inactive Fcitx5 modules",
+                        subtitle = "System modules",
                         enabled = true,
                         modifier = Modifier.testTag("ime-toggle-system-addons"),
                     ) {
@@ -449,7 +449,7 @@ private fun InputMethodInfo.displayName(): String = name.ifBlank { nativeName.if
 
 private fun OskMode.label(): String = when (this) {
     OskMode.AutoTouch -> "Show automatically for touch input"
-    OskMode.Always -> "Always show for editable targets"
+    OskMode.Always -> "Always show when typing"
     OskMode.Manual -> "Only show when requested"
 }
 

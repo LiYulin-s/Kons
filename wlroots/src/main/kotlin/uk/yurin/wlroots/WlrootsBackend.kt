@@ -32,10 +32,18 @@ import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_compositor_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_cursor_attach_output_layout
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_cursor_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_cursor_destroy
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_cursor_shape_manager_v1_create
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_cursor_shape_v1_name
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_data_device_manager_create
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_fractional_scale_manager_v1_create
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_idle_inhibit_v1_create
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_idle_notifier_v1_create
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_idle_notifier_v1_notify_activity
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_idle_notifier_v1_set_inhibited
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_output_layout_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_output_layout_destroy
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_output_layout_get_box
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_pointer_gestures_v1_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_renderer_autocreate
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_renderer_destroy
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_renderer_init_wl_display
@@ -48,9 +56,14 @@ import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_xcursor_manager_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_xcursor_manager_destroy
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_xcursor_manager_load
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_xdg_decoration_manager_v1_create
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_xdg_output_manager_v1_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_xdg_shell_create
 import uk.yurin.wlroots.ffm.generated.wlr_backend
 import uk.yurin.wlroots.ffm.generated.wlr_box
+import uk.yurin.wlroots.ffm.generated.wlr_cursor_shape_manager_v1
+import uk.yurin.wlroots.ffm.generated.wlr_cursor_shape_manager_v1_request_set_shape_event
+import uk.yurin.wlroots.ffm.generated.wlr_idle_inhibit_manager_v1
+import uk.yurin.wlroots.ffm.generated.wlr_idle_inhibitor_v1
 import uk.yurin.wlroots.ffm.generated.wlr_output_layout
 import uk.yurin.wlroots.ffm.generated.wlr_renderer
 import uk.yurin.wlroots.ffm.generated.wlr_xdg_decoration_manager_v1
@@ -73,6 +86,12 @@ public interface WlrootsEvents {
     fun newPopup(popup: MemorySegment) {}
     /** A validated xdg-activation request; the host applies normal WM/placement focus policy. */
     fun activationRequested(id: ToplevelId) {}
+    /** Client cursor-shape-v1 request for a pointer shape name (e.g. "pointer", "text"). */
+    fun cursorShapeRequested(seatClient: MemorySegment, serial: Int, shapeName: String) {}
+    /** Invoked when external `ext-session-lock-v1` state or surfaces change. */
+    fun externalSessionLockChanged() {}
+    /** Invoked when an external `ext-session-lock-v1` client dies while holding a lock. */
+    fun externalSessionLockClientDied() {}
 }
 
 /**
@@ -113,6 +132,10 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     private var seatPtr: MemorySegment = MemorySegment.NULL
     private var xdgShellPtr: MemorySegment = MemorySegment.NULL
     private var decorationManagerPtr: MemorySegment = MemorySegment.NULL
+    private var pointerGesturesPtr: MemorySegment = MemorySegment.NULL
+    private var cursorShapeManagerPtr: MemorySegment = MemorySegment.NULL
+    private var idleNotifierPtr: MemorySegment = MemorySegment.NULL
+    private var idleInhibitManagerPtr: MemorySegment = MemorySegment.NULL
 
     private var dispatcherValue: CompositorDispatcher? = null
 
@@ -130,6 +153,9 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     private var seatValue: WlrootsSeat? = null
     private var textInputManagerValue: WlrootsTextInputManager? = null
     private var desktopProtocols: XdgDesktopProtocols? = null
+    private var sessionLockValue: WlrootsSessionLock? = null
+    private val idleInhibitors = LinkedHashMap<Long, SignalListener>()
+    private val idleInhibitedObservation = NativeState(false, ::assertThread, ::reportFailure)
 
     private var socketNameValue: String? = null
     private var desktopBoundsValue: NativeRect = NativeRect.Empty
@@ -155,6 +181,8 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     private var decorationNewToplevelListener: SignalListener? = null
     private var layoutChangeListener: SignalListener? = null
     private var newSurfaceListener: SignalListener? = null
+    private var cursorShapeRequestListener: SignalListener? = null
+    private var newIdleInhibitorListener: SignalListener? = null
 
     val display: MemorySegment get() = displayPtr
     val eventLoop: MemorySegment get() = eventLoopPtr
@@ -170,6 +198,17 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
         get() = checkNotNull(textInputManagerValue) { "Text input manager is not initialized or has been closed" }
     val xdgShell: MemorySegment get() = xdgShellPtr
     val decorationManager: MemorySegment get() = decorationManagerPtr
+    val pointerGestures: MemorySegment get() = pointerGesturesPtr
+    val idleNotifier: MemorySegment get() = idleNotifierPtr
+    val sessionLock: WlrootsSessionLock
+        get() = checkNotNull(sessionLockValue) { "Session lock manager is not initialized" }
+    val idleInhibited: StateFlow<Boolean> get() = idleInhibitedObservation.flow
+
+    fun notifyUserActivity() {
+        assertThread()
+        if (closed.get() || idleNotifierPtr.isNullAddress() || seatPtr.isNullAddress()) return
+        wlr_idle_notifier_v1_notify_activity(idleNotifierPtr, seatPtr)
+    }
 
     val dispatcher: CompositorDispatcher
         get() = checkNotNull(dispatcherValue) { "WlrootsBackend is not initialized" }
@@ -252,10 +291,35 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
             check(!wlr_viewporter_create(displayPtr).isNullAddress()) {
                 "wlr_viewporter_create() failed"
             }
+            check(!wlr_fractional_scale_manager_v1_create(displayPtr, 1).isNullAddress()) {
+                "wlr_fractional_scale_manager_v1_create() failed"
+            }
 
             outputLayoutPtr = wlr_output_layout_create(displayPtr).also {
                 check(!it.isNullAddress()) { "wlr_output_layout_create() failed" }
             }
+            check(!wlr_xdg_output_manager_v1_create(displayPtr, outputLayoutPtr).isNullAddress()) {
+                "wlr_xdg_output_manager_v1_create() failed"
+            }
+            pointerGesturesPtr = wlr_pointer_gestures_v1_create(displayPtr).also {
+                check(!it.isNullAddress()) { "wlr_pointer_gestures_v1_create() failed" }
+            }
+            cursorShapeManagerPtr = wlr_cursor_shape_manager_v1_create(displayPtr, 1).also {
+                check(!it.isNullAddress()) { "wlr_cursor_shape_manager_v1_create() failed" }
+            }
+            idleNotifierPtr = wlr_idle_notifier_v1_create(displayPtr).also {
+                check(!it.isNullAddress()) { "wlr_idle_notifier_v1_create() failed" }
+            }
+            idleInhibitManagerPtr = wlr_idle_inhibit_v1_create(displayPtr).also {
+                check(!it.isNullAddress()) { "wlr_idle_inhibit_v1_create() failed" }
+            }
+            sessionLockValue = WlrootsSessionLock(
+                backend = this,
+                onStateChanged = { if (!closed.get() && !stopRequested) events.externalSessionLockChanged() },
+                onLockClientDiedWhileLocked = {
+                    if (!closed.get() && !stopRequested) events.externalSessionLockClientDied()
+                },
+            )
             cursorPtr = wlr_cursor_create().also {
                 check(!it.isNullAddress()) { "wlr_cursor_create() failed" }
             }
@@ -450,8 +514,14 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
         destroyClientsInternal()
         textInputManagerValue?.dispose()
         textInputManagerValue = null
+        sessionLockValue?.close()
+        sessionLockValue = null
         desktopProtocols?.close()
         desktopProtocols = null
+        for (inhibitorListener in idleInhibitors.values) closeListener(inhibitorListener)
+        idleInhibitors.clear()
+        idleInhibitedObservation.update(false)
+        idleInhibitedObservation.clearObservers()
         closeNativeListeners()
         for (toplevel in toplevelList.values.toList()) toplevel.dispose()
         toplevelList.clear()
@@ -503,6 +573,10 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
         eventLoopPtr = MemorySegment.NULL
         xdgShellPtr = MemorySegment.NULL
         decorationManagerPtr = MemorySegment.NULL
+        pointerGesturesPtr = MemorySegment.NULL
+        cursorShapeManagerPtr = MemorySegment.NULL
+        idleNotifierPtr = MemorySegment.NULL
+        idleInhibitManagerPtr = MemorySegment.NULL
 
         // Native destruction can emit late destroy callbacks. Their deferred
         // listener-arena cleanup must run outside the native stack.
@@ -561,6 +635,39 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
             wlr_output_layout.events.change(wlr_output_layout.events(outputLayoutPtr)),
         ) {
             handleLayoutChanged()
+        }
+        cursorShapeRequestListener = attachListener(
+            wlr_cursor_shape_manager_v1.events.request_set_shape(
+                wlr_cursor_shape_manager_v1.events(cursorShapeManagerPtr),
+            ),
+        ) { event ->
+            if (!closed.get() && !stopRequested && !event.isNullAddress()) {
+                val deviceType = wlr_cursor_shape_manager_v1_request_set_shape_event.device_type(event)
+                if (deviceType == uk.yurin.wlroots.ffm.generated.WlrootsNative.WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER()) {
+                    val seatClient = wlr_cursor_shape_manager_v1_request_set_shape_event.seat_client(event)
+                    val serial = wlr_cursor_shape_manager_v1_request_set_shape_event.serial(event)
+                    val shape = wlr_cursor_shape_manager_v1_request_set_shape_event.shape(event)
+                    val shapeName = wlr_cursor_shape_v1_name(shape).cStringOrNull() ?: "default"
+                    events.cursorShapeRequested(seatClient, serial, shapeName)
+                }
+            }
+        }
+        newIdleInhibitorListener = attachListener(
+            wlr_idle_inhibit_manager_v1.events.new_inhibitor(
+                wlr_idle_inhibit_manager_v1.events(idleInhibitManagerPtr),
+            ),
+        ) { inhibitor ->
+            if (!closed.get() && !inhibitor.isNullAddress()) {
+                val addr = inhibitor.address()
+                val destroyListener = attachListener(
+                    wlr_idle_inhibitor_v1.events.destroy(wlr_idle_inhibitor_v1.events(inhibitor)),
+                ) {
+                    idleInhibitors.remove(addr)?.close()
+                    updateIdleInhibited()
+                }
+                idleInhibitors[addr] = destroyListener
+                updateIdleInhibited()
+            }
         }
     }
 
@@ -656,6 +763,15 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
             refreshingLayout = false
         }
         publishDesktopBounds(force = anyOutputChanged)
+        sessionLockValue?.onOutputsChanged()
+    }
+
+    private fun updateIdleInhibited() {
+        val inhibited = idleInhibitors.isNotEmpty()
+        idleInhibitedObservation.update(inhibited)
+        if (!idleNotifierPtr.isNullAddress()) {
+            wlr_idle_notifier_v1_set_inhibited(idleNotifierPtr, inhibited)
+        }
     }
 
     private fun publishDesktopBounds(force: Boolean = false) {
@@ -766,6 +882,8 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
         decorationNewToplevelListener = closeListener(decorationNewToplevelListener)
         layoutChangeListener = closeListener(layoutChangeListener)
         newSurfaceListener = closeListener(newSurfaceListener)
+        cursorShapeRequestListener = closeListener(cursorShapeRequestListener)
+        newIdleInhibitorListener = closeListener(newIdleInhibitorListener)
     }
 
     private fun closeBackendListeners() {
@@ -890,7 +1008,7 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
             if (ownerDispatcher.get() === dispatcher) ownerDispatcher.remove()
         }
 
-        private const val COMPOSITOR_VERSION = 5
+        private const val COMPOSITOR_VERSION = 6
         private const val XDG_SHELL_VERSION = 3
         /** xdg-decoration-unstable-v1 protocol version advertised to clients. */
         private const val DECORATION_VERSION = 1

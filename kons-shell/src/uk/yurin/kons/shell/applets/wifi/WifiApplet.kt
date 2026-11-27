@@ -6,8 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -40,6 +42,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -83,7 +86,7 @@ internal val WifiApplet: AppletSpec<Unit> = applet(
     id = "wifi",
 ) {
     defaultPlacement(inTopbar = true, inDrawer = true)
-    popoverSize(width = 320.dp, height = 400.dp, wrapHeight = false)
+    popoverSize(width = 320.dp, height = 400.dp, wrapHeight = true)
 
     compact { _, modifier ->
         val state by system.network.state.collectAsState()
@@ -95,11 +98,11 @@ internal val WifiApplet: AppletSpec<Unit> = applet(
     grid { _ ->
         item(key = "wifi", span = AppletTileSpan.Half) { modifier ->
             val state by system.network.state.collectAsState()
+            val ethernetOnly = state.primaryType == NetworkKind.Ethernet && !state.wifiEnabled
             val label = when {
                 !state.available -> "Network"
                 state.activeSsid != null -> state.activeSsid!!
                 state.primaryType == NetworkKind.Ethernet -> "Ethernet"
-                state.wifiEnabled -> "Wi-Fi"
                 else -> "Wi-Fi"
             }
             val subtitle = when {
@@ -113,10 +116,16 @@ internal val WifiApplet: AppletSpec<Unit> = applet(
                 label = label,
                 subtitle = subtitle,
                 icon = { ShellIcon(networkIcon(state), null) },
-                onClick = { coroutineScope.launch { system.network.setWifiEnabled(!state.wifiEnabled) } },
+                onClick = {
+                    if (ethernetOnly) {
+                        toggleExpanded()
+                    } else {
+                        coroutineScope.launch { system.network.setWifiEnabled(!state.wifiEnabled) }
+                    }
+                },
                 modifier = modifier,
-                checked = state.available && state.wifiEnabled,
-                enabled = state.available && state.wifiHardwareEnabled,
+                checked = state.available && (state.wifiEnabled || state.primaryType == NetworkKind.Ethernet),
+                enabled = state.available && (ethernetOnly || state.wifiHardwareEnabled),
                 expanded = expanded,
                 onExpand = ::toggleExpanded,
                 expandLabel = "Manage networks",
@@ -144,28 +153,30 @@ private fun WifiFullPanel(
 ) {
     var passwordPromptSsid by remember { mutableStateOf<String?>(null) }
     var passwordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
-            .fillMaxSize()
+            .fillMaxWidth()
             .onPreviewKeyEvent { event ->
                 if (passwordPromptSsid != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                     passwordPromptSsid = null
                     passwordInput = ""
+                    showPassword = false
                     true
                 } else {
                     false
                 }
             }
-            .padding(16.dp),
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (!state.available) {
             Text(
-                text = state.errorMessage ?: "NetworkManager is unavailable on system D-Bus",
+                text = "Network unavailable",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             return
         }
@@ -177,6 +188,7 @@ private fun WifiFullPanel(
             SettingSwitch(
                 label = if (state.wifiHardwareEnabled) "Wi-Fi" else "Wi-Fi (hardware switch off)",
                 checked = state.wifiEnabled,
+                enabled = state.wifiHardwareEnabled,
                 modifier = Modifier.weight(1f),
                 onChange = { enabled ->
                     onAction { controls.setWifiEnabled(enabled).also { actionError = it } }
@@ -219,28 +231,21 @@ private fun WifiFullPanel(
             )
         }
 
-        if (!state.wifiEnabled) {
-            Text(
-                text = "Turn on Wi-Fi to view nearby networks",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            return
-        }
+        if (!state.wifiEnabled) return
 
-        SectionTitle(if (state.scanning) "Scanning networks…" else "Available networks")
+        SectionTitle(if (state.scanning) "Scanning…" else "Networks")
 
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (state.networks.isEmpty()) {
                 item(key = "empty") {
                     Text(
                         text = "No networks found",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
+                        modifier = Modifier.padding(vertical = 4.dp),
                     )
                 }
             }
@@ -250,29 +255,39 @@ private fun WifiFullPanel(
                     busy = state.busySsid == net.ssid,
                     expandedForPassword = passwordPromptSsid == net.ssid,
                     password = passwordInput,
+                    showPassword = showPassword,
+                    onToggleShowPassword = { showPassword = !showPassword },
                     onPasswordChange = { passwordInput = it },
                     onRowClick = {
                         actionError = null
                         if (net.connected) {
-                            passwordPromptSsid = null
-                            onAction { controls.disconnect().also { actionError = it } }
+                            // Keep explicit Disconnect button so clicking the connected row doesn't accidentally drop Wi-Fi.
+                            return@WifiNetworkRow
                         } else if (!net.secured || net.saved) {
                             passwordPromptSsid = null
                             onAction { controls.connect(net.ssid, null).also { actionError = it } }
                         } else {
                             passwordInput = ""
+                            showPassword = false
                             passwordPromptSsid = if (passwordPromptSsid == net.ssid) null else net.ssid
                         }
+                    },
+                    onDisconnect = {
+                        actionError = null
+                        passwordPromptSsid = null
+                        onAction { controls.disconnect().also { actionError = it } }
                     },
                     onSubmitPassword = {
                         val pw = passwordInput
                         passwordPromptSsid = null
                         passwordInput = ""
+                        showPassword = false
                         onAction { controls.connect(net.ssid, pw).also { actionError = it } }
                     },
                     onCancelPassword = {
                         passwordPromptSsid = null
                         passwordInput = ""
+                        showPassword = false
                     },
                 )
             }
@@ -286,8 +301,11 @@ private fun WifiNetworkRow(
     busy: Boolean,
     expandedForPassword: Boolean,
     password: String,
+    showPassword: Boolean,
+    onToggleShowPassword: () -> Unit,
     onPasswordChange: (String) -> Unit,
     onRowClick: () -> Unit,
+    onDisconnect: () -> Unit,
     onSubmitPassword: () -> Unit,
     onCancelPassword: () -> Unit,
 ) {
@@ -306,22 +324,23 @@ private fun WifiNetworkRow(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val shape = MaterialTheme.shapes.medium
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = shape,
         color = container,
         contentColor = content,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clip(shape),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !busy, onClick = onRowClick)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .clickable(enabled = !busy && !network.connected, onClick = onRowClick)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ShellIcon(signalIcon(network.strength), null, Modifier.size(20.dp))
+                ShellIcon(signalIcon(network.strength), null, Modifier.size(18.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = network.ssid,
@@ -341,7 +360,11 @@ private fun WifiNetworkRow(
                         color = supporting,
                     )
                 }
-                if (network.secured) {
+                if (network.connected) {
+                    TextButton(onClick = onDisconnect, enabled = !busy) {
+                        Text("Disconnect")
+                    }
+                } else if (network.secured) {
                     ShellIcon(Res.drawable.ic_lock, "Secured", Modifier.size(16.dp))
                 }
             }
@@ -359,8 +382,13 @@ private fun WifiNetworkRow(
                         value = password,
                         onValueChange = onPasswordChange,
                         singleLine = true,
-                        label = { Text("Wi-Fi password") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("Password") },
+                        trailingIcon = {
+                            TextButton(onClick = onToggleShowPassword) {
+                                Text(if (showPassword) "Hide" else "Show")
+                            }
+                        },
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
                             onDone = { if (password.isNotEmpty() && !busy) onSubmitPassword() },

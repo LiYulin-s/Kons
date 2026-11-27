@@ -8,13 +8,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.input.key.KeyEvent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import uk.yurin.kons.inputmethod.InputMethodAvailability
 import uk.yurin.kons.portal.globalshortcuts.GlobalShortcutActivation
 import uk.yurin.kons.runtime.KeyBindingEvent
 import uk.yurin.kons.runtime.KeyBindingHandler
+import uk.yurin.kons.runtime.LocalCompositorController
 import uk.yurin.kons.runtime.LocalKeyBindings
+import uk.yurin.kons.runtime.LocalWlroots
 import uk.yurin.kons.scope.ShellScope
 import uk.yurin.kons.shell.chrome.ActiveDrawer
 import uk.yurin.kons.shell.chrome.ShellNavigationState
@@ -23,6 +27,7 @@ import uk.yurin.kons.portal.dialog.PortalPrompt
 import uk.yurin.kons.shell.inputmethod.InputMethodOwner
 import uk.yurin.kons.shell.inputmethod.ShellInputMethodHost
 import uk.yurin.kons.shell.keybind.InputMethodActionIds
+import uk.yurin.kons.system.SessionPowerEvent
 
 /**
  * A ready, editable portal modal may still switch engines or show the OSK, but
@@ -62,6 +67,10 @@ internal fun rememberShellKeybinds(
             toggleShortcutSheet = navigation::toggleShortcuts,
             toggleControlCenter = navigation::toggleControlCenter,
             openSettings = navigation::toggleSettings,
+            lockScreen = {
+                navigation.closePanels()
+                session.lockScreen.lock()
+            },
             applets = session.applets,
             settings = session.settings,
             store = session.store.preferences,
@@ -81,7 +90,88 @@ internal fun ShellBindings(
     scope: ShellScope,
 ) {
     val portalPrompt by session.portal.dialogs.prompt.collectAsState()
-    val overlayOwnsFocus = navigation.ownsKeyboardFocus || portalPrompt?.modal == true || session.portal.dialogState.ownsKeyboardFocus
+    val compositorController = LocalCompositorController.current
+    val wlroots = LocalWlroots.current
+    val outputs by wlroots.outputs.collectAsState()
+    val externalLockActive = compositorController?.externalLockActive?.collectAsState()?.value ?: false
+    val isLocked = session.lockScreen.locked || externalLockActive
+    val overlayOwnsFocus = isLocked || navigation.ownsKeyboardFocus || portalPrompt?.modal == true || session.portal.dialogState.ownsKeyboardFocus
+
+    // Sync mouse/touchpad libinput preferences whenever settings change.
+    val inputPrefs = session.settings.state.input
+    LaunchedEffect(compositorController, inputPrefs) {
+        compositorController?.applyInputConfig(inputPrefs.toInputDeviceConfig())
+    }
+
+    // Auto-apply persisted HiDPI / display settings when outputs are connected.
+    val displayPrefs = session.settings.state.displays.outputs
+    val appliedOutputs = remember { HashMap<String, uk.yurin.kons.shell.settings.DisplayOutputPreference>() }
+    LaunchedEffect(compositorController, outputs, displayPrefs) {
+        val controller = compositorController ?: return@LaunchedEffect
+        for (output in outputs) {
+            val outState = output.state.value
+            if (!outState.isAlive) continue
+            val saved = displayPrefs[outState.configKey] ?: displayPrefs[outState.name] ?: continue
+            if (appliedOutputs[outState.configKey] == saved) continue
+            if (controller.applyOutputConfig(output.id, saved.toOutputConfigRequest()).isSuccess) {
+                appliedOutputs[outState.configKey] = saved
+            }
+        }
+    }
+
+    // Collect logind lock/unlock and PrepareForSleep events.
+    LaunchedEffect(session.system, session.lockScreen) {
+        session.system.sessionEvents.collect { event ->
+            when (event) {
+                SessionPowerEvent.LockRequested -> {
+                    navigation.closePanels()
+                    session.lockScreen.lock()
+                }
+                SessionPowerEvent.UnlockRequested -> {
+                    session.lockScreen.unlockImmediate()
+                }
+                is SessionPowerEvent.PrepareForSleep -> {
+                    if (event.starting) {
+                        if (session.settings.state.lock.lockBeforeSleep && !isLocked) {
+                            navigation.closePanels()
+                            session.lockScreen.lock()
+                            // Let the lock screen compose and present a frame before releasing sleep delay inhibitor.
+                            runCatching { withFrameNanos { } }
+                        }
+                        event.onReadyForSleep()
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback to built-in lock screen if an external ext-session-lock-v1 client crashes while locked.
+    val externalLockCrashCount = compositorController?.externalLockCrashCount?.collectAsState()?.value ?: 0L
+    LaunchedEffect(externalLockCrashCount) {
+        if (externalLockCrashCount > 0L) {
+            navigation.closePanels()
+            session.lockScreen.lock()
+        }
+    }
+
+    // Idle auto-lock timer respecting Wayland idle-inhibit-v1.
+    val autoLockMinutes = session.settings.state.lock.autoLockTimeoutMinutes
+    LaunchedEffect(compositorController, autoLockMinutes, isLocked) {
+        val controller = compositorController ?: return@LaunchedEffect
+        if (autoLockMinutes <= 0 || isLocked) return@LaunchedEffect
+        val timeoutNanos = autoLockMinutes.toLong() * 60_000_000_000L
+        while (true) {
+            delay(5_000L)
+            if (session.lockScreen.locked || controller.externalLockActive.value) break
+            if (controller.idleInhibited.value) continue
+            val elapsed = System.nanoTime() - controller.lastActivityNanos.value
+            if (elapsed >= timeoutNanos) {
+                navigation.closePanels()
+                session.lockScreen.lock()
+                break
+            }
+        }
+    }
     DisposableEffect(session, navigation, actions) {
         val scene = session.portal.bindScene {
             navigation.closePanels()
@@ -185,6 +275,15 @@ internal fun ShellBindings(
         val registration = try {
             bindings.register(object : KeyBindingHandler {
                 override fun onPress(event: KeyEvent, physical: KeyBindingEvent): Boolean {
+                    val lockedNow = session.lockScreen.locked || (compositorController?.externalLockActive?.value == true)
+                    if (lockedNow) {
+                        val actionId = keybinds.matchActionId(event) ?: return false
+                        val allowedWhileLocked = actionId in InputMethodActionIds ||
+                            actionId.startsWith("audio.") ||
+                            actionId.startsWith("uk.yurin.kons.shell.BrightnessState.")
+                        if (!allowedWhileLocked) return true
+                        return keybinds.dispatchMatched(actionId, currentScope)
+                    }
                     if (session.portal.modalVisible) {
                         if (!session.portal.keyboardFocusReady) return true
                         val actionId = keybinds.matchActionId(event) ?: return false

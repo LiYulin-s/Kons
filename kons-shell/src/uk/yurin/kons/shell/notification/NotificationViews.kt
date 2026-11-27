@@ -65,6 +65,7 @@ import uk.yurin.kons.resources.ic_notifications
 import uk.yurin.kons.resources.ic_notifications_off
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.shellFocusHighlight
+import uk.yurin.kons.runtime.LocalOutputScale
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
 
@@ -403,7 +404,8 @@ private fun NotificationAvatar(
     loader: AppIconLoader?,
     size: Dp,
 ) {
-    val px = with(LocalDensity.current) { size.roundToPx() }
+    val outputScale = LocalOutputScale.current
+    val px = kotlin.math.ceil(with(LocalDensity.current) { size.toPx() } * outputScale).toInt().coerceAtLeast(16)
     val bitmap by produceState<ImageBitmap?>(null, image, iconName, px, loader) {
         value = image ?: if (iconName.isBlank() || loader == null) {
             null

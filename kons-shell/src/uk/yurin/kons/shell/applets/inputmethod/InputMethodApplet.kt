@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,12 +38,6 @@ import uk.yurin.kons.shell.ui.QuickControlTile
 import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
 
-/**
- * The real input method status and controls as a built-in applet. Engine
- * selection and the on-screen keyboard go through the session input method
- * controls; the applet never takes keyboard focus away from the active editor,
- * so its chip and popover are marked editor-preserving by the top bar.
- */
 internal val InputMethodApplet: AppletSpec<Unit> = applet(
     label = "Input method",
     id = "uk.yurin.kons.shell.InputMethod",
@@ -64,7 +59,7 @@ internal val InputMethodApplet: AppletSpec<Unit> = applet(
     compactLabel { _ ->
         val state by inputMethod.state.collectAsState()
         val methods by inputMethod.methods.collectAsState()
-        inputMethodName(
+        inputMethodShortLabel(
             state.status,
             methods.current,
             state.currentMethod ?: methods.available.firstOrNull { it.id == methods.current },
@@ -121,29 +116,25 @@ internal val InputMethodApplet: AppletSpec<Unit> = applet(
             state.status == InputMethodStatus.Closed
         Column(
             modifier
+                .fillMaxWidth()
                 .testTag(ImeTags.Panel)
                 .imeNoFocus()
                 .verticalScroll(rememberScrollState())
-                .padding(8.dp),
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                "Input method",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
             InputMethodErrorText(
                 unavailable,
                 state.errorMessage,
                 operationError,
-                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                Modifier.padding(bottom = 2.dp),
             )
             if (methods.enabled.isEmpty()) {
                 Text(
-                    "No input methods are enabled",
-                    style = MaterialTheme.typography.bodyMedium,
+                    "No engines enabled",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(vertical = 4.dp),
                 )
             }
             val byId = methods.available.associateBy(InputMethodSummary::id)
@@ -158,8 +149,12 @@ internal val InputMethodApplet: AppletSpec<Unit> = applet(
                     onSelect = { coroutineScope.launch { operationError = inputMethod.select(id) } },
                 )
             }
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+            )
             SettingSwitch(
-                label = if (state.panelVisible) "Hide on-screen keyboard" else "Show on-screen keyboard",
+                label = "On-screen keyboard",
                 checked = state.panelVisible,
                 modifier = Modifier.testTag(ImeTags.OskToggle).imeNoFocus(),
             ) { inputMethod.togglePanel() }
@@ -167,17 +162,33 @@ internal val InputMethodApplet: AppletSpec<Unit> = applet(
     }
 }
 
-/** Backend state is rendered by the applet, not by special-purpose shell chrome. */
+/** Concise top-bar indicator label so input method chips don't crowd the top bar. */
+internal fun inputMethodShortLabel(
+    status: InputMethodStatus,
+    current: String,
+    method: InputMethodSummary?,
+    noEnabled: Boolean,
+): String = when {
+    status == InputMethodStatus.Starting -> "…"
+    status == InputMethodStatus.Unavailable || status == InputMethodStatus.Closed -> "!"
+    noEnabled -> ""
+    method != null -> method.label.takeIf { it.isNotBlank() && it.length <= 6 }
+        ?: method.languageCode.takeIf { it.isNotBlank() }?.substringBefore("_")?.uppercase()
+        ?: method.name.take(6)
+    else -> current.removePrefix("keyboard-").uppercase().take(4)
+}
+
+/** Full engine name used in Control Center tiles and accessibility descriptions. */
 internal fun inputMethodName(
     status: InputMethodStatus,
     current: String,
     method: InputMethodSummary?,
     noEnabled: Boolean,
 ): String = when {
-    status == InputMethodStatus.Starting -> "Starting"
+    status == InputMethodStatus.Starting -> "Starting…"
     status == InputMethodStatus.Unavailable -> "Unavailable"
     status == InputMethodStatus.Closed -> "Closed"
-    noEnabled -> "No input methods"
+    noEnabled -> "None"
     method != null -> method.name
     else -> current.ifEmpty { "Unknown" }
 }
@@ -190,7 +201,7 @@ private fun InputMethodErrorText(
     modifier: Modifier = Modifier,
 ) {
     val detail = when {
-        unavailable -> stateError ?: "Input method engine is not available"
+        unavailable -> stateError ?: "Input method unavailable"
         else -> operationError ?: return
     }
     Text(

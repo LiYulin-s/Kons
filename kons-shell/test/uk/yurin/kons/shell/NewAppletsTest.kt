@@ -139,6 +139,11 @@ class NewAppletsTest {
         return node.children.firstNotNullOfOrNull { findByText(it, substring) }
     }
 
+    private fun findByTag(node: SemanticsNode, tag: String): SemanticsNode? {
+        if (node.config.getOrNull(SemanticsProperties.TestTag) == tag) return node
+        return node.children.firstNotNullOfOrNull { findByTag(it, tag) }
+    }
+
     private fun collectText(node: SemanticsNode, out: MutableList<String> = mutableListOf()): List<String> {
         node.config.getOrNull(SemanticsProperties.Text)?.forEach { out += it.text }
         node.children.forEach { collectText(it, out) }
@@ -220,7 +225,7 @@ class NewAppletsTest {
         }
         try {
             scene.pump()
-            val allowBtn = assertNotNull(findByText(scene.root(), "Allow firefox for lyrics"))
+            val allowBtn = assertNotNull(findByText(scene.root(), "Enable for"))
             // Click 1-click whitelist opt-in.
             allowBtn.config.getOrNull(SemanticsProperties.Text)
             scene.clickNode(allowBtn)
@@ -285,8 +290,10 @@ class NewAppletsTest {
             scene.pump()
             val allText = collectText(scene.root()).joinToString("\n")
             assertTrue(allText.contains("09:05"), "Expected 09:05 clock header, got: $allText")
-            assertTrue(allText.contains("Today"), "Expected Today button")
-            assertTrue(allText.contains("2026"), "Expected DatePicker header year 2026")
+            assertTrue(allText.contains("2026"), "Expected calendar year 2026, got: $allText")
+            assertTrue(allText.contains("20"), "Expected day 20 in calendar grid, got: $allText")
+            // Embedded preferences must live in configurator {}, not inside the calendar popover.
+            assertFalse(allText.contains("Top bar date"), "Calendar popover must not embed config chips")
         } finally {
             scene.close()
             scope.cancel()
@@ -365,7 +372,7 @@ class NewAppletsTest {
             assertNotNull(findByText(wifiScene.root(), "Ethernet connected"))
             val row = assertNotNull(findByText(wifiScene.root(), "CafeWifi"))
             wifiScene.clickNode(row)
-            val pwNode = assertNotNull(findByText(wifiScene.root(), "Wi-Fi password"))
+            val pwNode = assertNotNull(findByText(wifiScene.root(), "Password"))
             val setText = pwNode.config.getOrNull(SemanticsActions.SetText)
             if (setText != null) {
                 setText.action?.invoke(androidx.compose.ui.text.AnnotatedString("secret123"))
@@ -388,10 +395,9 @@ class NewAppletsTest {
         }
         try {
             btScene.pump()
-            assertNotNull(findByText(btScene.root(), "Studio Headphones"))
-            assertNotNull(findByText(btScene.root(), "Battery 85%"))
-            val connectBtn = assertNotNull(findByText(btScene.root(), "Connect"))
-            btScene.clickNode(connectBtn)
+            val devRow = assertNotNull(findByText(btScene.root(), "Studio Headphones"))
+            assertNotNull(findByText(btScene.root(), "85%"))
+            btScene.clickNode(devRow)
             assertTrue("connect:AA:BB:CC:DD:EE:FF" in system.bluetooth.actions)
         } finally {
             btScene.close()
@@ -425,15 +431,17 @@ class NewAppletsTest {
         try {
             powerScene.pump()
             assertNotNull(findByText(powerScene.root(), "72%"))
-            val saverChip = assertNotNull(findByText(powerScene.root(), "Power Saver"))
+            val saverChip = assertNotNull(findByText(powerScene.root(), "Power saver"))
             powerScene.clickNode(saverChip)
             assertTrue("setPowerProfile:power-saver" in system.power.actions)
 
-            val rebootBtn = assertNotNull(findByText(powerScene.root(), "Reboot"))
+            val rebootBtn = assertNotNull(findByText(powerScene.root(), "Restart"))
             powerScene.clickNode(rebootBtn)
-            // First tap must only reveal confirmation, NOT execute reboot yet!
+            powerScene.pump(frames = 12)
+            // First tap replaces the grid in-place with confirmation, NOT executing reboot yet.
             assertFalse("reboot" in system.power.actions)
-            val confirmBtn = assertNotNull(findByText(powerScene.root(), "Confirm Reboot"))
+            assertNotNull(findByText(powerScene.root(), "Restart now?"))
+            val confirmBtn = assertNotNull(findByTag(powerScene.root(), "power-confirm-button"))
             powerScene.clickNode(confirmBtn)
             assertTrue("reboot" in system.power.actions)
         } finally {
@@ -479,7 +487,7 @@ class NewAppletsTest {
             val row = assertNotNull(findByText(wifiScene.root(), "CafeWifi"))
             wifiScene.clickNode(row)
             wifiScene.pump(frames = 8)
-            val pwNode = assertNotNull(findByText(wifiScene.root(), "Wi-Fi password"))
+            val pwNode = assertNotNull(findByText(wifiScene.root(), "Password"))
             assertEquals(true, pwNode.config.getOrNull(SemanticsProperties.Focused))
         } finally {
             wifiScene.close()
@@ -494,17 +502,17 @@ class NewAppletsTest {
         }
         try {
             powerScene.pump()
-            val rebootBtn = assertNotNull(findByText(powerScene.root(), "Reboot"))
+            val rebootBtn = assertNotNull(findByText(powerScene.root(), "Restart"))
             powerScene.clickNode(rebootBtn)
-            powerScene.pump(frames = 8)
+            powerScene.pump(frames = 12)
             val cancelBtn = assertNotNull(findByText(powerScene.root(), "Cancel"))
             assertEquals(true, cancelBtn.config.getOrNull(SemanticsProperties.Focused))
             powerScene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown))
             powerScene.pump(frames = 2)
             powerScene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyUp))
-            powerScene.pump(frames = 4)
+            powerScene.pump(frames = 12)
             assertFalse("reboot" in system.power.actions)
-            assertEquals(null, findByText(powerScene.root(), "Confirm Reboot"))
+            assertEquals(null, findByText(powerScene.root(), "Restart now?"))
         } finally {
             powerScene.close()
             scope.cancel()

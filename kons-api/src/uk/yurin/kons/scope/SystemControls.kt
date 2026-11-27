@@ -88,6 +88,38 @@ interface BluetoothControls {
     suspend fun remove(address: String): String?
 }
 
+/** Visual/semantic form factor for an audio device. */
+enum class AudioDeviceFormFactor {
+    Speaker,
+    Headphones,
+    Headset,
+    HandsFree,
+    Microphone,
+    Hdmi,
+    LineOut,
+    Unknown,
+}
+
+/** One selectable profile on an audio card (e.g. Bluetooth A2DP vs HSP/HFP). */
+@Immutable
+data class AudioProfileSummary(
+    val index: Int,
+    val name: String,
+    val description: String,
+    val available: Boolean = true,
+)
+
+/** Read-only summary of an audio card (`PipeWire:Interface:Device`), such as `bluez_card.*` or `alsa_card.*`. */
+@Immutable
+data class AudioCardSummary(
+    val id: Int,
+    val name: String,
+    val description: String,
+    val isBluetooth: Boolean = false,
+    val activeProfileIndex: Int = -1,
+    val profiles: List<AudioProfileSummary> = emptyList(),
+)
+
 /** Read-only summary of an audio sink or source node. */
 @Immutable
 data class AudioDeviceSummary(
@@ -97,6 +129,10 @@ data class AudioDeviceSummary(
     val volume: Float,
     val muted: Boolean,
     val isDefault: Boolean,
+    val cardId: Int? = null,
+    val isBluetooth: Boolean = false,
+    val formFactor: AudioDeviceFormFactor = AudioDeviceFormFactor.Unknown,
+    val available: Boolean = true,
 )
 
 /** Session audio volume and device routing snapshot. */
@@ -111,6 +147,9 @@ data class AudioState(
     val inputMuted: Boolean = false,
     val defaultSourceId: Int? = null,
     val sources: List<AudioDeviceSummary> = emptyList(),
+    val cards: List<AudioCardSummary> = emptyList(),
+    val unavailableSinks: List<AudioDeviceSummary> = emptyList(),
+    val unavailableSources: List<AudioDeviceSummary> = emptyList(),
     val errorMessage: String? = null,
 )
 
@@ -126,6 +165,7 @@ interface AudioControls {
     suspend fun setInputVolume(volume: Float): String?
     suspend fun setInputMuted(muted: Boolean): String?
     suspend fun setDefaultSource(id: Int): String?
+    suspend fun setCardProfile(cardId: Int, profileIndex: Int): String? = null
 }
 
 /** Battery charging/discharging state reported by UPower. */
