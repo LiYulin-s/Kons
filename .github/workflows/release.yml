@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version label for manual dry-run artifacts (e.g. v0.1.0-rc1)'
+        required: false
+        default: 'snapshot'
+
+permissions:
+  contents: write
+
+env:
+  JAVA_HOME: /usr/lib/jvm/java-27-openjdk
+  ARCH_BUILD_PACKAGES: >-
+    jdk-openjdk cmake meson ninja pkgconf git curl
+    wayland wayland-protocols libdrm libxkbcommon pixman libglvnd mesa
+    libinput seatd libdisplay-info libliftoff hwdata
+    libx11 fontconfig ttf-dejavu dbus libpipewire xdg-desktop-portal
+    extra-cmake-modules gettext libuv boost zstd opencc nlohmann-json
+
+jobs:
+  release:
+    name: Build Release Distribution & Arch Package
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed $ARCH_BUILD_PACKAGES
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="${{ inputs.version }}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare optional plugin signing material
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.KONS_PLUGIN_KEYSTORE_BASE64 }}
+          CERT_PEM: ${{ secrets.KONS_PLUGIN_CERT_PEM }}
+        run: |
+          SIGN_DIR="/tmp/kons-signing"
+          mkdir -p "$SIGN_DIR"
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$SIGN_DIR/plugins.p12"
+            chmod 644 "$SIGN_DIR/plugins.p12"
+            echo "keystore=$SIGN_DIR/plugins.p12" >> "$GITHUB_OUTPUT"
+            if [[ -n "$CERT_PEM" ]]; then
+              printf '%s\n' "$CERT_PEM" > "$SIGN_DIR/plugins.pem"
+              chmod 644 "$SIGN_DIR/plugins.pem"
+              echo "cert=$SIGN_DIR/plugins.pem" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Build distribution tarball and signed :extra plugins
+        env:
+          KONS_PLUGIN_KEYSTORE: ${{ steps.signing.outputs.keystore }}
+          KONS_PLUGIN_STORE_PASS: ${{ secrets.KONS_PLUGIN_STORE_PASS }}
+          KONS_PLUGIN_KEY_ALIAS: ${{ secrets.KONS_PLUGIN_KEY_ALIAS }}
+          KONS_PLUGIN_KEY_PASS: ${{ secrets.KONS_PLUGIN_KEY_PASS }}
+        run: |
+          # Release binaries omit runner-specific AOTCache; bin/kons-shell trains
+          # a native CPU/JDK-matched cache automatically into ~/.cache/Kons/<hash>.
+          GRADLE_ARGS=(--no-daemon -PkonsAotCache=false)
+          if [[ -n "${KONS_PLUGIN_KEYSTORE:-}" ]]; then
+            GRADLE_ARGS+=("-PkonsPluginKeystore=${KONS_PLUGIN_KEYSTORE}")
+            if [[ -n "${KONS_PLUGIN_STORE_PASS:-}" ]]; then
+              GRADLE_ARGS+=("-PkonsPluginStorePass=${KONS_PLUGIN_STORE_PASS}")
+            fi
+            if [[ -n "${KONS_PLUGIN_KEY_ALIAS:-}" ]]; then
+              GRADLE_ARGS+=("-PkonsPluginKeyAlias=${KONS_PLUGIN_KEY_ALIAS}")
+            fi
+            if [[ -n "${KONS_PLUGIN_KEY_PASS:-}" ]]; then
+              GRADLE_ARGS+=("-PkonsPluginKeyPass=${KONS_PLUGIN_KEY_PASS}")
+            fi
+          fi
+          ./gradlew "${GRADLE_ARGS[@]}" :kons-shell:distTar :extra:stagePlugins
+
+      - name: Build Arch Linux package
+        env:
+          KONS_PLUGIN_KEYSTORE: ${{ steps.signing.outputs.keystore }}
+          KONS_PLUGIN_CERT_PEM: ${{ steps.signing.outputs.cert }}
+          KONS_PLUGIN_STORE_PASS: ${{ secrets.KONS_PLUGIN_STORE_PASS }}
+          KONS_PLUGIN_KEY_ALIAS: ${{ secrets.KONS_PLUGIN_KEY_ALIAS }}
+          KONS_PLUGIN_KEY_PASS: ${{ secrets.KONS_PLUGIN_KEY_PASS }}
+        run: |
+          git config --system --add safe.directory '*'
+          useradd -m builder
+          mkdir -p /tmp/pkgbuild /home/builder/.gradle
+          cp packaging/arch/PKGBUILD /tmp/pkgbuild/PKGBUILD
+          sed -i "s|git+https://github.com/LiYulin-s/Kons.git|git+file://$GITHUB_WORKSPACE|" /tmp/pkgbuild/PKGBUILD
+          if [ -d ~/.gradle ]; then
+            cp -a ~/.gradle/. /home/builder/.gradle/
+          fi
+          chown -R builder:builder /tmp/pkgbuild /home/builder/.gradle
+
+          su - builder -c "cd /tmp/pkgbuild && \
+            GRADLE_USER_HOME=/home/builder/.gradle \
+            KONS_AOT_CACHE=false \
+            KONS_PLUGIN_KEYSTORE='${KONS_PLUGIN_KEYSTORE:-}' \
+            KONS_PLUGIN_CERT_PEM='${KONS_PLUGIN_CERT_PEM:-}' \
+            KONS_PLUGIN_STORE_PASS='${KONS_PLUGIN_STORE_PASS:-}' \
+            KONS_PLUGIN_KEY_ALIAS='${KONS_PLUGIN_KEY_ALIAS:-}' \
+            KONS_PLUGIN_KEY_PASS='${KONS_PLUGIN_KEY_PASS:-}' \
+            makepkg --noconfirm"
+
+      - name: Assemble release assets and SHA-256 checksums
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          CERT_PEM_PATH: ${{ steps.signing.outputs.cert }}
+        run: |
+          mkdir -p release-assets
+          cp kons-shell/build/distributions/kons-shell.tar \
+            "release-assets/kons-shell-${VERSION}-linux-x86_64.tar"
+
+          EXTRA_STAGE="$(mktemp -d)"
+          mkdir -p "$EXTRA_STAGE/plugins"
+          cp extra/build/staged-plugins/*.jar "$EXTRA_STAGE/plugins/"
+          if [[ -n "${CERT_PEM_PATH:-}" && -f "$CERT_PEM_PATH" ]]; then
+            cp "$CERT_PEM_PATH" "$EXTRA_STAGE/kons-extra.pem"
+          elif [[ -f extra/build/dev-signing/dev-plugins.pem ]]; then
+            cp extra/build/dev-signing/dev-plugins.pem "$EXTRA_STAGE/kons-extra.pem"
+          fi
+          tar -czf "release-assets/kons-extra-plugins-${VERSION}.tar.gz" -C "$EXTRA_STAGE" .
+          rm -rf "$EXTRA_STAGE"
+
+          cp /tmp/pkgbuild/kons-git-*.pkg.tar.zst release-assets/
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kons-release-${{ steps.meta.outputs.version }}
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

@@ -1,0 +1,223 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_HOME: /usr/lib/jvm/java-27-openjdk
+  ARCH_BUILD_PACKAGES: >-
+    jdk-openjdk cmake meson ninja pkgconf git curl
+    wayland wayland-protocols libdrm libxkbcommon pixman libglvnd mesa
+    libinput seatd libdisplay-info libliftoff hwdata
+    libx11 fontconfig ttf-dejavu dbus libpipewire xdg-desktop-portal
+    python-dbus python-gobject
+    extra-cmake-modules gettext libuv boost zstd opencc nlohmann-json
+
+jobs:
+  build-and-test:
+    name: Build, Test & Headless Smoke (Arch)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+    steps:
+      - name: Install native build and test dependencies
+        run: |
+          pacman -Syu --noconfirm --needed $ARCH_BUILD_PACKAGES
+          useradd -m builder
+          "$JAVA_HOME/bin/java" --version
+          meson --version
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Gradle and pinned native downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            wlroots/build/downloads
+            skiko/build/downloads
+            fcitx5/build/downloads
+          key: kons-arch-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'wlroots/sources.lock.json', 'skiko/build.gradle.kts', 'fcitx5/sources.lock.json') }}
+          restore-keys: |
+            kons-arch-
+
+      - name: Prepare non-root workspace and cache permissions
+        run: |
+          git config --system --add safe.directory '*'
+          mkdir -p "$HOME/.gradle"
+          chmod 755 "$HOME"
+          chown -R builder:builder "$GITHUB_WORKSPACE" "$HOME/.gradle"
+
+      - name: Build and run routine test suite
+        run: |
+          runuser -u builder -- env \
+            HOME=/home/builder \
+            GRADLE_USER_HOME="$HOME/.gradle" \
+            JAVA_HOME="$JAVA_HOME" \
+            bash -euo pipefail -c '
+              env -u WLR_BACKENDS -u KONS_SLOT_NATIVE_SMOKE -u KONS_SIZING_CLIENT \
+                ./gradlew --no-daemon build :extra:stagePlugins -PkonsAotCache=false
+            '
+
+      - name: Verify runtime JVM flags, bundled wlroots, and launcher distribution
+        run: |
+          runuser -u builder -- env \
+            HOME=/home/builder \
+            GRADLE_USER_HOME="$HOME/.gradle" \
+            JAVA_HOME="$JAVA_HOME" \
+            bash -euo pipefail -c '
+              ./gradlew --no-daemon :kons-shell:installDist -PkonsAotCache=false
+              sh -n kons-shell/build/install/kons-shell/bin/kons-shell
+              sh -n kons-shell/build/install/kons-shell/libexec/kons-aot.sh
+              grep -F -- "-XX:+UseG1GC" kons-shell/build/install/kons-shell/bin/kons-shell
+              grep -F -- "-Xmx512m" kons-shell/build/install/kons-shell/bin/kons-shell
+              test -f kons-shell/build/install/kons-shell/share/licenses/kons/wlroots-LICENSE
+              "$JAVA_HOME/bin/jar" tf kons-shell/build/install/kons-shell/lib/wlroots.jar \
+                | grep -Fxq "META-INF/native/linux-x64/libwlroots-0.21.so"
+              kons-shell/build/install/kons-shell/bin/kons-shell --help
+            '
+
+      - name: Train OpenJDK AOTCache, verify auto-retrain cache, and run headless smoke test (when DRM is available)
+        run: |
+          if ! compgen -G '/dev/dri/renderD*' >/dev/null; then
+            echo "No /dev/dri/renderD* DRM render node in this runner; skipping wlroots GLES2 AOTCache and headless smoke test."
+            exit 0
+          fi
+          runuser -u builder -- env \
+            HOME=/home/builder \
+            GRADLE_USER_HOME="$HOME/.gradle" \
+            JAVA_HOME="$JAVA_HOME" \
+            bash -euo pipefail <<'EOF'
+          SMOKE_ROOT="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_ROOT"' EXIT
+          mkdir -p "$SMOKE_ROOT"/{config,data,pictures,runtime,cache}
+          chmod 700 "$SMOKE_ROOT/runtime"
+          ./gradlew --no-daemon :kons-shell:generateAotCache :kons-shell:installDist
+          test -s kons-shell/build/aot/kons-shell.aot
+          XDG_CACHE_HOME="$SMOKE_ROOT/cache" KONS_SHELL_OPTS="-Xlog:aot=info" \
+            kons-shell/build/install/kons-shell/bin/kons-shell --help 2>&1 \
+            | grep -Fq 'Using AOT-linked classes: true'
+          # Simulate bundled AOTCache invalidation (incompatible object headers)
+          # and verify automatic retraining into $XDG_CACHE_HOME/Kons/<hash>/kons-shell.aot.
+          XDG_CACHE_HOME="$SMOKE_ROOT/cache" \
+            KONS_AOT_RETRAIN=sync KONS_SHELL_OPTS="-XX:-UseCompactObjectHeaders -Xlog:aot=info" \
+            kons-shell/build/install/kons-shell/bin/kons-shell --help 2>&1 \
+            | grep -Fq 'Using AOT-linked classes: true'
+          test -n "$(find "$SMOKE_ROOT/cache/Kons" -mindepth 2 -maxdepth 2 -name kons-shell.aot -size +0c)"
+          dbus-run-session -- env \
+            WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 \
+            XDG_CONFIG_HOME="$SMOKE_ROOT/config" \
+            XDG_DATA_HOME="$SMOKE_ROOT/data" \
+            XDG_PICTURES_DIR="$SMOKE_ROOT/pictures" \
+            XDG_RUNTIME_DIR="$SMOKE_ROOT/runtime" \
+            ./gradlew --no-daemon :kons-shell:test --rerun \
+            --tests 'uk.yurin.kons.shell.AppletModelTest.liveWlrootsGraphicsCaptureDesktopDoesNotCrash'
+          EOF
+
+      - name: Upload test reports and headless smoke screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-test-artifacts
+          if-no-files-found: ignore
+          path: |
+            **/build/test-results/test/**
+            kons-shell/build/native-smoke/**
+
+  arch-package:
+    name: Verify Arch PKGBUILD
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed $ARCH_BUILD_PACKAGES
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Restore Gradle and native download caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            wlroots/build/downloads
+            skiko/build/downloads
+            fcitx5/build/downloads
+          key: kons-arch-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'wlroots/sources.lock.json', 'skiko/build.gradle.kts', 'fcitx5/sources.lock.json') }}
+          restore-keys: |
+            kons-arch-
+
+      - name: Build Arch package with makepkg
+        run: |
+          git config --system --add safe.directory '*'
+          useradd -m builder
+          mkdir -p /tmp/pkgbuild /home/builder/.gradle
+          cp packaging/arch/PKGBUILD /tmp/pkgbuild/PKGBUILD
+          sed -i "s|git+https://github.com/LiYulin-s/Kons.git|git+file://$GITHUB_WORKSPACE|" /tmp/pkgbuild/PKGBUILD
+          if [ -d ~/.gradle ]; then
+            cp -a ~/.gradle/. /home/builder/.gradle/
+          fi
+          chown -R builder:builder /tmp/pkgbuild /home/builder/.gradle
+
+          su - builder -c "cd /tmp/pkgbuild && GRADLE_USER_HOME=/home/builder/.gradle makepkg --noconfirm"
+
+          PKG_FILE="$(ls /tmp/pkgbuild/kons-git-*.pkg.tar.zst | head -n 1)"
+          test -f "$PKG_FILE"
+          echo "Built package: $PKG_FILE"
+
+          CONTENTS="$(tar --zstd -tf "$PKG_FILE")"
+          for required in \
+            usr/bin/kons-shell \
+            usr/lib/kons/bin/kons-shell \
+            usr/lib/kons/libexec/kons-aot.sh \
+            usr/lib/kons/lib/wlroots.jar \
+            usr/lib/kons/libexec/kons-fcitx5/bin/kons-fcitx5 \
+            usr/share/wayland-sessions/kons.desktop \
+            usr/share/xdg-desktop-portal/kons-portals.conf \
+            usr/share/xdg-desktop-portal/portals/kons.portal \
+            usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.kons.service \
+            usr/share/kons/plugins/kons-extra-appindicator.jar \
+            usr/share/kons/plugins/kons-extra-launcher.jar \
+            usr/share/kons/plugins/kons-extra-layouts.jar \
+            usr/share/kons/plugins/kons-extra-wallpapers.jar \
+            etc/kons/trusted-certs/kons-extra.pem \
+            usr/share/licenses/kons-git/wlroots-LICENSE; do
+            printf '%s\n' "$CONTENTS" | grep -Fxq "$required" || {
+              echo "Missing expected file in Arch package: $required" >&2
+              exit 1
+            }
+          done
+          if printf '%s\n' "$CONTENTS" | grep -Eq '^(tmp|home|var)/'; then
+            echo "Arch package contains unexpected build staging paths!" >&2
+            printf '%s\n' "$CONTENTS" | grep -E '^(tmp|home|var)/' | head -n 20 >&2
+            exit 1
+          fi
+          if compgen -G '/dev/dri/renderD*' >/dev/null; then
+            printf '%s\n' "$CONTENTS" | grep -Fxq "usr/lib/kons/lib/kons-shell.aot" || {
+              echo "Missing expected AOTCache on DRM-capable runner" >&2
+              exit 1
+            }
+          fi
+
+          VERIFY_DIR="$(mktemp -d)"
+          tar --zstd -xf "$PKG_FILE" -C "$VERIFY_DIR" usr/lib/kons/bin/kons-shell usr/lib/kons/lib/wlroots.jar
+          grep -F -- '-XX:+UseG1GC' "$VERIFY_DIR/usr/lib/kons/bin/kons-shell"
+          grep -F -- '-Xmx512m' "$VERIFY_DIR/usr/lib/kons/bin/kons-shell"
+          "$JAVA_HOME/bin/jar" tf "$VERIFY_DIR/usr/lib/kons/lib/wlroots.jar" | grep -Fxq 'META-INF/native/linux-x64/libwlroots-0.21.so'
+          rm -rf "$VERIFY_DIR"

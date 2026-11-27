@@ -1,0 +1,179 @@
+# Maintainer: Yurin <https://github.com/LiYulin-s>
+pkgname=kons-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Wayland compositor and Material 3 desktop shell written in Kotlin and Jetpack Compose'
+arch=('x86_64')
+url='https://github.com/LiYulin-s/Kons'
+license=(
+    'GPL-3.0-or-later'
+    'MIT'
+    'Apache-2.0'
+    'LGPL-2.1-or-later'
+    'LGPL-2.0-or-later'
+    'BSD-3-Clause'
+)
+depends=(
+    'java-runtime-headless=27'
+    'wayland'
+    'libdrm'
+    'libxkbcommon'
+    'pixman'
+    'libglvnd'
+    'mesa'
+    'libinput'
+    'seatd'
+    'libdisplay-info'
+    'libliftoff'
+    'systemd-libs'
+    'libx11'
+    'fontconfig'
+    'ttf-font'
+    'dbus'
+    'libpipewire'
+    'xdg-desktop-portal'
+    'libuv'
+    'util-linux-libs'
+    'boost-libs'
+    'zstd'
+    'opencc'
+)
+makedepends=(
+    'git'
+    'java-environment=27'
+    'cmake'
+    'meson'
+    'ninja'
+    'pkgconf'
+    'curl'
+    'wayland-protocols'
+    'hwdata'
+    'extra-cmake-modules'
+    'gettext'
+    'boost'
+    'nlohmann-json'
+)
+optdepends=(
+    'pipewire: screen cast and capture support'
+    'wireplumber: PipeWire session manager for screen cast'
+)
+provides=('kons')
+conflicts=('kons')
+options=('!debug')
+source=("$pkgname::git+https://github.com/LiYulin-s/Kons.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$srcdir/$pkgname"
+    local tag
+    if tag="$(git describe --long --tags --abbrev=7 2>/dev/null)"; then
+        printf '%s\n' "$tag" | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+    else
+        printf '0.1.0.r%s.g%s\n' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+    fi
+}
+
+_kons_gradle_args() {
+    local aot_cache="${KONS_AOT_CACHE:-}"
+    # OpenJDK AOTCache training runs headless wlroots GLES2, which requires a
+    # DRM render node (/dev/dri/renderD*). In clean chroot/container builds
+    # without DRM, disable build-time AOTCache; bin/kons-shell automatically
+    # trains a machine-local cache into ~/.cache/Kons/<hash>/ on first launch.
+    if [[ -z "$aot_cache" ]] && ! compgen -G '/dev/dri/renderD*' >/dev/null; then
+        aot_cache=false
+    fi
+
+    _gradle_args=(--no-daemon)
+    if [[ -n "$aot_cache" ]]; then
+        _gradle_args+=("-PkonsAotCache=${aot_cache}")
+    fi
+    if [[ -n "${KONS_PLUGIN_KEYSTORE:-}" ]]; then
+        _gradle_args+=("-PkonsPluginKeystore=${KONS_PLUGIN_KEYSTORE}")
+    fi
+    if [[ -n "${KONS_PLUGIN_STORE_PASS:-}" ]]; then
+        _gradle_args+=("-PkonsPluginStorePass=${KONS_PLUGIN_STORE_PASS}")
+    fi
+    if [[ -n "${KONS_PLUGIN_KEY_ALIAS:-}" ]]; then
+        _gradle_args+=("-PkonsPluginKeyAlias=${KONS_PLUGIN_KEY_ALIAS}")
+    fi
+    if [[ -n "${KONS_PLUGIN_KEY_PASS:-}" ]]; then
+        _gradle_args+=("-PkonsPluginKeyPass=${KONS_PLUGIN_KEY_PASS}")
+    fi
+}
+
+build() {
+    cd "$srcdir/$pkgname"
+    export JAVA_HOME=/usr/lib/jvm/java-27-openjdk
+    export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$srcdir/.gradle}"
+
+    _kons_gradle_args
+    ./gradlew "${_gradle_args[@]}" :kons-shell:installDist :extra:stagePlugins
+}
+
+package() {
+    cd "$srcdir/$pkgname"
+    export JAVA_HOME=/usr/lib/jvm/java-27-openjdk
+    export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$srcdir/.gradle}"
+
+    _kons_gradle_args
+    # Stage the self-contained distribution under /usr/lib/kons so application
+    # JARs, AOTCache, and libexec/kons-fcitx5 never pollute /usr/lib while
+    # preserving JAR timestamps required by OpenJDK AOTCache and the relative
+    # prefix layout expected by DesktopSession and FcitxRuntime.
+    DESTDIR="$pkgdir" ./gradlew "${_gradle_args[@]}" \
+        :kons-shell:installPortal -PportalPrefix=/usr/lib/kons
+
+    # System launcher wrapper ensuring JDK 27 is selected even when another JDK
+    # is the system default.
+    install -dm755 "$pkgdir/usr/bin"
+    cat <<'EOF' > "$pkgdir/usr/bin/kons-shell"
+#!/bin/sh
+set -eu
+if [ -z "${JAVA_HOME:-}" ] && [ -x /usr/lib/jvm/java-27-openjdk/bin/java ]; then
+    export JAVA_HOME=/usr/lib/jvm/java-27-openjdk
+fi
+exec /usr/lib/kons/bin/kons-shell "$@"
+EOF
+    chmod 755 "$pkgdir/usr/bin/kons-shell"
+
+    # Point D-Bus portal activation at the /usr/bin/kons-shell wrapper.
+    sed -i 's|Exec=.*|Exec="/usr/bin/kons-shell" --activate-portal|' \
+        "$pkgdir/usr/lib/kons/share/dbus-1/services/org.freedesktop.impl.portal.desktop.kons.service"
+
+    # Install system-level Wayland session, portal, and D-Bus integration files.
+    install -Dm644 "$pkgdir/usr/lib/kons/share/wayland-sessions/kons.desktop" \
+        "$pkgdir/usr/share/wayland-sessions/kons.desktop"
+    install -Dm644 "$pkgdir/usr/lib/kons/share/xdg-desktop-portal/kons-portals.conf" \
+        "$pkgdir/usr/share/xdg-desktop-portal/kons-portals.conf"
+    install -Dm644 "$pkgdir/usr/lib/kons/share/xdg-desktop-portal/portals/kons.portal" \
+        "$pkgdir/usr/share/xdg-desktop-portal/portals/kons.portal"
+    install -Dm644 "$pkgdir/usr/lib/kons/share/dbus-1/services/org.freedesktop.impl.portal.desktop.kons.service" \
+        "$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.kons.service"
+
+    # Install signed :extra plugins and their trusted X.509 signing certificate.
+    install -dm755 "$pkgdir/usr/share/kons/plugins"
+    install -Dm644 extra/build/staged-plugins/*.jar -t "$pkgdir/usr/share/kons/plugins/"
+    install -dm755 "$pkgdir/etc/kons/trusted-certs"
+    if [[ -n "${KONS_PLUGIN_CERT_PEM:-}" && -f "${KONS_PLUGIN_CERT_PEM}" ]]; then
+        install -Dm644 "${KONS_PLUGIN_CERT_PEM}" \
+            "$pkgdir/etc/kons/trusted-certs/kons-extra.pem"
+    elif [[ -f extra/build/dev-signing/dev-plugins.pem ]]; then
+        install -Dm644 extra/build/dev-signing/dev-plugins.pem \
+            "$pkgdir/etc/kons/trusted-certs/kons-extra.pem"
+    elif [[ -n "${KONS_PLUGIN_KEYSTORE:-}" ]]; then
+        "$JAVA_HOME/bin/keytool" -exportcert -rfc \
+            -alias "${KONS_PLUGIN_KEY_ALIAS:-kons-extra-dev}" \
+            -keystore "${KONS_PLUGIN_KEYSTORE}" \
+            -storepass "${KONS_PLUGIN_STORE_PASS:-kons-dev-plugins}" \
+            -file "$pkgdir/etc/kons/trusted-certs/kons-extra.pem"
+        chmod 644 "$pkgdir/etc/kons/trusted-certs/kons-extra.pem"
+    fi
+
+    # Install license notices.
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 THIRD_PARTY_NOTICES "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES"
+    install -Dm644 skiko/LICENSE "$pkgdir/usr/share/licenses/$pkgname/skiko-LICENSE"
+    install -Dm644 skiko/NOTICE "$pkgdir/usr/share/licenses/$pkgname/skiko-NOTICE"
+    install -Dm644 wlroots/build/prefix/share/licenses/wlroots/LICENSE \
+        "$pkgdir/usr/share/licenses/$pkgname/wlroots-LICENSE"
+}
