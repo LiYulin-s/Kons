@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,6 +60,8 @@ import uk.yurin.kons.shell.lock.LocalLockSession
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
+import uk.yurin.kons.shell.ui.SingleChoiceRadioList
+import uk.yurin.kons.shell.ui.SingleChoiceSegmentedSelector
 import uk.yurin.kons.shell.ui.TooltipIconButton
 import uk.yurin.kons.shell.ui.keyboardScrollable
 import uk.yurin.wlroots.InputDeviceType
@@ -248,19 +251,14 @@ internal fun SettingsDisplaysScreen(
                     if (outState.enabled) {
                         // HiDPI scale selector
                         Text("Scale", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            ScalePresets.forEach { preset ->
-                                val selected = abs(outState.scale - preset) < 0.02f
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { applyOutput(outState, saved.copy(scale = preset)) },
-                                    label = { Text("${(preset * 100f).roundToInt()}%") },
-                                )
-                            }
-                        }
+                        SingleChoiceSegmentedSelector(
+                            options = ScalePresets,
+                            selected = ScalePresets.firstOrNull { abs(outState.scale - it) < 0.02f },
+                            onSelect = { preset -> applyOutput(outState, saved.copy(scale = preset)) },
+                            label = { preset -> "${(preset * 100f).roundToInt()}%" },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
 
                         // Resolution / refresh mode selector
                         if (outState.modes.isNotEmpty()) {
@@ -270,48 +268,40 @@ internal fun SettingsDisplaysScreen(
                                     .thenByDescending { it.refreshMHz })
                                 .distinctBy { Triple(it.width, it.height, (it.refreshMHz / 1000.0).roundToInt()) }
                                 .take(10)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                distinctModes.forEach { mode ->
-                                    val isCurrent = mode.width == outState.pixelWidth &&
-                                        mode.height == outState.pixelHeight &&
-                                        (outState.refreshMHz == 0 || abs(mode.refreshMHz - outState.refreshMHz) < 1000)
-                                    val hz = (mode.refreshMHz / 1000.0).roundToInt()
-                                    val modeLabel = if (hz > 0) "${mode.width}×${mode.height} @ ${hz}Hz" else "${mode.width}×${mode.height}"
-                                    FilterChip(
-                                        selected = isCurrent,
-                                        onClick = {
-                                            applyOutput(
-                                                outState,
-                                                saved.copy(
-                                                    modeWidth = mode.width,
-                                                    modeHeight = mode.height,
-                                                    modeRefreshMHz = mode.refreshMHz,
-                                                ),
-                                            )
-                                        },
-                                        label = { Text(modeLabel) },
-                                    )
-                                }
+                            val activeMode = distinctModes.firstOrNull { mode ->
+                                mode.width == outState.pixelWidth &&
+                                    mode.height == outState.pixelHeight &&
+                                    (outState.refreshMHz == 0 || abs(mode.refreshMHz - outState.refreshMHz) < 1000)
                             }
+                            SingleChoiceRadioList(
+                                options = distinctModes,
+                                selected = activeMode,
+                                onSelect = { mode ->
+                                    applyOutput(
+                                        outState,
+                                        saved.copy(
+                                            modeWidth = mode.width,
+                                            modeHeight = mode.height,
+                                            modeRefreshMHz = mode.refreshMHz,
+                                        ),
+                                    )
+                                },
+                                label = { mode ->
+                                    val hz = (mode.refreshMHz / 1000.0).roundToInt()
+                                    if (hz > 0) "${mode.width}×${mode.height} @ ${hz}Hz" else "${mode.width}×${mode.height}"
+                                },
+                            )
                         }
 
                         // Rotation selector
                         Text("Rotation", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            TransformOptions.forEach { (transformVal, label) ->
-                                FilterChip(
-                                    selected = outState.transform == transformVal,
-                                    onClick = { applyOutput(outState, saved.copy(transform = transformVal)) },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
+                        SingleChoiceSegmentedSelector(
+                            options = TransformOptions,
+                            selected = TransformOptions.firstOrNull { it.first == outState.transform },
+                            onSelect = { (transformVal, _) -> applyOutput(outState, saved.copy(transform = transformVal)) },
+                            label = { it.second },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -451,24 +441,13 @@ internal fun SettingsSoundScreen(
                             }
                             Text(card.description, style = MaterialTheme.typography.titleSmall)
                         }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            card.profiles.filter { it.available }.forEach { profile ->
-                                FilterChip(
-                                    selected = card.activeProfileIndex == profile.index,
-                                    onClick = { scope.launch { audio.setCardProfile(card.id, profile.index) } },
-                                    label = {
-                                        Text(
-                                            text = profile.description,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                )
-                            }
-                        }
+                        val availableProfiles = card.profiles.filter { it.available }
+                        SingleChoiceRadioList(
+                            options = availableProfiles,
+                            selected = availableProfiles.firstOrNull { it.index == card.activeProfileIndex },
+                            onSelect = { profile -> scope.launch { audio.setCardProfile(card.id, profile.index) } },
+                            label = { it.description },
+                        )
                     }
                 }
             }
@@ -628,28 +607,26 @@ internal fun SettingsInputDevicesScreen(
 
                 Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Scroll method", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("two_finger" to "Two-finger", "edge" to "Edge", "disabled" to "Off").forEach { (id, label) ->
-                            FilterChip(
-                                selected = input.touchpadScrollMethod == id,
-                                onClick = { updateInput { it.copy(touchpadScrollMethod = id) } },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
+                    val scrollMethods = listOf("two_finger" to "Two-finger", "edge" to "Edge", "disabled" to "Off")
+                    SingleChoiceSegmentedSelector(
+                        options = scrollMethods,
+                        selected = scrollMethods.firstOrNull { it.first == input.touchpadScrollMethod },
+                        onSelect = { (id, _) -> updateInput { it.copy(touchpadScrollMethod = id) } },
+                        label = { it.second },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Secondary click", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("clickfinger" to "Two-finger click", "button_areas" to "Bottom-right corner").forEach { (id, label) ->
-                            FilterChip(
-                                selected = input.touchpadClickMethod == id,
-                                onClick = { updateInput { it.copy(touchpadClickMethod = id) } },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
+                    val clickMethods = listOf("clickfinger" to "Two-finger click", "button_areas" to "Bottom-right corner")
+                    SingleChoiceSegmentedSelector(
+                        options = clickMethods,
+                        selected = clickMethods.firstOrNull { it.first == input.touchpadClickMethod },
+                        onSelect = { (id, _) -> updateInput { it.copy(touchpadClickMethod = id) } },
+                        label = { it.second },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
@@ -741,18 +718,15 @@ internal fun SettingsLockSecurityScreen(
         SettingsCardGroup {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Auto-lock after inactivity", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    listOf(0 to "Never", 1 to "1 min", 5 to "5 min", 10 to "10 min", 15 to "15 min", 30 to "30 min").forEach { (mins, label) ->
-                        FilterChip(
-                            selected = lockPrefs.autoLockTimeoutMinutes == mins,
-                            onClick = { updateLock { it.copy(autoLockTimeoutMinutes = mins) } },
-                            label = { Text(label) },
-                        )
-                    }
-                }
+                val lockTimeouts = listOf(0 to "Never", 1 to "1m", 5 to "5m", 10 to "10m", 15 to "15m", 30 to "30m")
+                SingleChoiceSegmentedSelector(
+                    options = lockTimeouts,
+                    selected = lockTimeouts.firstOrNull { it.first == lockPrefs.autoLockTimeoutMinutes },
+                    onSelect = { (mins, _) -> updateLock { it.copy(autoLockTimeoutMinutes = mins) } },
+                    label = { it.second },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                 SettingSwitch("Lock before sleep", lockPrefs.lockBeforeSleep) { enabled ->
                     updateLock { it.copy(lockBeforeSleep = enabled) }

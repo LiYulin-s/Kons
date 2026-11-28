@@ -342,7 +342,7 @@ class GesturesTest {
             assertEquals(WorkspaceId(2), drag.target)
             scene.pointer(PointerEventType.Release, target, false)
             assertEquals(WorkspaceId(2), wm.workspaceOf(requireNotNull(wm.slotId(id))))
-            assertEquals(Layout.Grid, wm.workspaces.single { it.id == WorkspaceId(2) }.layout)
+            assertEquals(Layout.Grid(), wm.workspaces.single { it.id == WorkspaceId(2) }.layout)
             assertNull(drag.payload)
             // Opened by the drag, so it closes again when the drag ends.
             assertEquals(ActiveDrawer.None, activeDrawer)

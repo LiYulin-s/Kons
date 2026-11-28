@@ -6,10 +6,10 @@ Kons 是一个用 Kotlin 编写、运行在 JVM 上的 Linux Wayland 合成器�
 
 ## 特性
 
-- 多工作区窗口管理，内置 Main/Sub、BSP、Niri（横向滚动列）与 Grid 四种布局
+- 多工作区窗口管理，内置全功能 Main/Sub（多主窗、四向摆放与提升主窗）、BSP（Balanced/Dwindle/Spiral 与节点独立比例/切分轴）、Niri（单列宽度预设、列内垂直堆叠 Consume/Expel 与聚焦居中）与可配置 Grid 四种布局
 - Material 3 桌面外壳，包含顶栏、工作区切换器、窗口与 Applet 侧栏、通知中心、控制中心、应用启动器与设置页
-- 内置音频、蓝牙、亮度与夜览、时钟日历、输入法、带同步歌词的媒体控制、电源、截图与 Wi-Fi 等常用 Applet
-- 原生 `text-input-v3` 输入法支持，自带私有 Fcitx5/libime 运行时与屏幕键盘
+- 内置音频、蓝牙、亮度与夜览、剪贴板历史（文本与图片缩略图、置顶、搜索、密码提示过滤、退出保活）、时钟日历、输入法、带同步歌词的媒体控制、电源、截图与 Wi-Fi 等常用 Applet
+- 原生 `text-input-v3` 输入法支持，自带私有 Fcitx5/libime 运行时与屏幕键盘，并支持 `ext-data-control-v1`、`wlr-data-control-v1` 与 `primary-selection-v1` 剪贴板协议
 - 完整桌面集成，包含 D-Bus 通知、内置 `xdg-desktop-portal` 后端与 PipeWire 录屏采集
 - 提供扩展 SDK（`:kons-api`）与 JAR 插件系统，支持 X.509 签名验证、信任策略设置与运行时热加载/卸载自定义 Applet、布局、启动器、壁纸与快捷键
 
@@ -64,7 +64,7 @@ WAYLAND_DISPLAY=<日志中的名称> your-wayland-client
 
 Kons 会按顺序扫描 `$XDG_DATA_HOME/kons/plugins`、`$XDG_DATA_DIRS/kons/plugins` 以及环境变量 `KONS_PLUGIN_DIRS` 中以冒号分隔的目录。默认开启严格签名校验：仅允许加载完整通过 X.509 签名验证且证书指纹在信任列表中的 JAR（可在「设置 → Plugins」中信任签名者、导入证书，或放置 PEM/DER 证书至 `$XDG_CONFIG_HOME/kons/trusted-certs`、`/etc/kons/trusted-certs`）；如需加载未签名 JAR，可在设置中显式开启 SHA-256 哈希信任开关。
 
-构建并签名 `:extra` 示例插件集（AppIndicator/StatusNotifierItem 托盘、额外布局、程序化壁纸、精简启动器与快捷键）：
+构建并签名 `:extra` 示例插件集（AppIndicator/StatusNotifierItem 托盘、全功能 Monocle/Centered Master 布局、渐变与本地文件夹轮播壁纸、精简启动器与快捷键）：
 
 ```sh
 ./gradlew :extra:stagePlugins
@@ -88,7 +88,9 @@ KONS_PLUGIN_DIRS="$PWD/extra/build/staged-plugins" WLR_BACKENDS=wayland WLR_REND
 | `Mod+C` / `Mod+Shift+C` | 打开或关闭通知中心 / 控制中心 |
 | `Mod+I` / `Mod+/` / `Mod+Esc` | 打开设置 / 快捷键帮助 / 关闭所有抽屉 |
 | `Mod+,` / `Mod+.` | 切换上一个 / 下一个布局 |
-| `Mod+-` / `Mod+=` / `Mod+\` / `Mod+[` / `Mod+]` | 调整布局比例、分割方向或 Niri 列宽与滚动 |
+| `Mod+-` / `Mod+=` / `Mod+\` / `Mod+[` / `Mod+]` / `Mod+R` / `Mod+Enter` / `Mod+0` | 调整布局比例、分割轴/模式、提升主窗、Niri 预设与 Consume/Expel 或重置 |
+| `Mod+V` | 打开剪贴板历史 |
+| `Mod+Shift+W` / `Mod+Shift+B` / `Mod+Shift+P` | 轮播壁纸下一张 / 上一张 / 暂停（启用轮播壁纸时生效） |
 | `Mod+F` / `Mod+M` / `Mod+N` / `Mod+Q` | 全屏 / 最大化 / 最小化 / 关闭当前槽位 |
 | `Ctrl+Space` / `Ctrl+Shift+Space` | 开关 / 轮换输入法 |
 | `BrightnessUp` / `BrightnessDown` / `Mod+B` | 调节亮度 / 开关夜览 |

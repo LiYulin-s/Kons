@@ -42,8 +42,8 @@ tasks.jar {
         attributes(
             "Kons-Plugin-Id" to "uk.yurin.kons.extra.layouts",
             "Kons-Plugin-Name" to "Extra Layouts",
-            "Kons-Plugin-Version" to "1.0.0",
-            "Kons-Plugin-Description" to "Adds Monocle and Centered Master tiling layouts.",
+            "Kons-Plugin-Version" to "1.1.0",
+            "Kons-Plugin-Description" to "Adds full-featured Monocle (with deck peek & stack navigation) and Centered Master tiling layouts.",
             "Kons-Plugin-Author" to "Kons Extra",
             "Kons-Plugin-Api-Version" to "1",
         )

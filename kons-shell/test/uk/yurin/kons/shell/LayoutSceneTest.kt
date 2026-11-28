@@ -51,7 +51,7 @@ class LayoutSceneTest {
             Layout.MainSub() to listOf(IntRect(0, 0, 594, 600), IntRect(604, 0, 1000, 295), IntRect(604, 305, 1000, 600)),
             Layout.Bsp() to listOf(IntRect(0, 0, 495, 600), IntRect(505, 0, 1000, 295), IntRect(505, 305, 1000, 600)),
             Layout.Niri(firstVisible = 1) to listOf(IntRect(-505, 0, -10, 600), IntRect(0, 0, 495, 600), IntRect(505, 0, 1000, 600)),
-            Layout.Grid to listOf(IntRect(0, 0, 495, 295), IntRect(505, 0, 1000, 295), IntRect(0, 305, 495, 600)),
+            Layout.Grid() to listOf(IntRect(0, 0, 495, 295), IntRect(505, 0, 1000, 295), IntRect(0, 305, 495, 600)),
         )
         for ((spec, bounds) in expected) {
             val probes = List(3) { Probe() }
@@ -197,7 +197,7 @@ class LayoutSceneTest {
                 scene {
                     ComposeLayout(
                         content = {
-                            Layout.Grid.Content(state = Layout.Grid, gap = 10.dp) {
+                            Layout.Grid().Content(state = Layout.Grid(), gap = 10.dp) {
                                 slot { Leaf(Probe()) }
                             }
                         },
@@ -218,7 +218,7 @@ class LayoutSceneTest {
     }
 
     @Test fun gapCannotManufactureOnePixelOutOfBoundsCells() {
-        for (spec in listOf(Layout.MainSub(), Layout.Bsp(), Layout.Grid)) {
+        for (spec in listOf(Layout.MainSub(), Layout.Bsp(), Layout.Grid())) {
             val probes = List(3) { Probe() }
             assertFailsWith<LayoutConstraintException> {
                 scene {
@@ -230,7 +230,7 @@ class LayoutSceneTest {
             assertEquals(listOf(0, 0, 0), probes.map { it.measures })
         }
         scene {
-            Layout.Grid.Content(state = Layout.Grid, gap = 8.dp, modifier = Modifier.fillMaxSize()) {}
+            Layout.Grid().Content(state = Layout.Grid(), gap = 8.dp, modifier = Modifier.fillMaxSize()) {}
         }
     }
 }

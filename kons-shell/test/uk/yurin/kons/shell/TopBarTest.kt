@@ -530,7 +530,7 @@ class TopBarTest {
             expanded = false
             scene.frame()
             val rootDisabled = scene.semanticsOwners.single().rootSemanticsNode
-            assertNull(findDescription(rootDisabled, "Stack below"), "disabled parameters expose no actions")
+            assertNull(findDescription(rootDisabled, "Orientation: Left"), "disabled parameters expose no actions")
             scene.pressKey(Key.DirectionRight)
             assertEquals(initialRatio, (wm.layout as Layout.MainSub).mainRatio, "disabled slider must not step")
             repeat(10) { scene.pressKey(Key.Tab) }
@@ -542,7 +542,7 @@ class TopBarTest {
             expanded = true
             scene.settle()
             val root = scene.semanticsOwners.single().rootSemanticsNode
-            val toggle = requireNotNull(findDescription(root, "Stack below"))
+            val toggle = requireNotNull(findDescription(root, "Orientation: Left"))
             val center = toggle.boundsInRoot.center
             scene.click(center)
             assertFalse((wm.layout as Layout.MainSub).horizontal, "re-enabled orientation control works")

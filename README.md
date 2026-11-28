@@ -6,10 +6,10 @@ Kons is a Linux Wayland compositor and desktop shell written in Kotlin on the JV
 
 ## Features
 
-- Multi-workspace window management with Main/Sub, BSP, Niri (scrolling columns), and Grid layouts
+- Multi-workspace window management with full-featured Main/Sub (multi-master, 4-way orientation, promote), BSP (Balanced/Dwindle/Spiral, per-node ratios & axis toggle), Niri (per-column widths, vertical column stacking, consume/expel, focus centering), and configurable Grid layouts
 - Material 3 desktop shell with a top bar, workspace switcher, window and applet drawer, notification shade, control center, app launcher, and settings
-- Built-in applets for audio, Bluetooth, brightness and night light, clock and calendar, input methods, media playback with synced lyrics, power, screenshots, and Wi-Fi
-- Native `text-input-v3` input method support backed by a private Fcitx5/libime runtime and an on-screen keyboard
+- Built-in applets for audio, Bluetooth, brightness and night light, clipboard history (text & image previews, pinning, search, password hint filtering, client-exit persistence), clock and calendar, input methods, media playback with synced lyrics, power, screenshots, and Wi-Fi
+- Native `text-input-v3` input method support backed by a private Fcitx5/libime runtime and an on-screen keyboard, plus Wayland `ext-data-control-v1`, `wlr-data-control-v1`, and `primary-selection-v1` clipboard protocols
 - Desktop integration including D-Bus notifications, a built-in `xdg-desktop-portal` backend, and PipeWire screen capture
 - An extension SDK (`:kons-api`) and JAR plugin host with X.509 signature verification, trust settings, and runtime hot-load/unload for custom applets, layouts, launchers, wallpapers, and keybindings
 
@@ -64,7 +64,7 @@ You can also pass `DESTDIR` when staging packages.
 
 Kons discovers plugin JARs from `$XDG_DATA_HOME/kons/plugins`, `$XDG_DATA_DIRS/kons/plugins`, and any colon-separated paths in `KONS_PLUGIN_DIRS`. Strict signature verification is enabled by default: only JARs with a valid X.509 signature from a trusted signer (user trust store in Settings → Plugins, or PEM/DER certificates in `$XDG_CONFIG_HOME/kons/trusted-certs` and `/etc/kons/trusted-certs`) can load. Unsigned JARs remain blocked unless you opt in to SHA-256 hash pinning in Settings → Plugins.
 
-Build and sign the bundled `:extra` plugins (AppIndicator/StatusNotifierItem tray, extra layouts, procedural wallpapers, compact launcher & shortcuts):
+Build and sign the bundled `:extra` plugins (AppIndicator/StatusNotifierItem tray, full-featured Monocle & Centered Master layouts, Gradient Studio & Slideshow wallpapers, compact launcher & shortcuts):
 
 ```sh
 ./gradlew :extra:stagePlugins
@@ -88,7 +88,9 @@ KONS_PLUGIN_DIRS="$PWD/extra/build/staged-plugins" WLR_BACKENDS=wayland WLR_REND
 | `Mod+C` / `Mod+Shift+C` | Toggle notifications / control center |
 | `Mod+I` / `Mod+/` / `Mod+Esc` | Open settings / shortcut help / close drawers |
 | `Mod+,` / `Mod+.` | Previous / next layout |
-| `Mod+-` / `Mod+=` / `Mod+\` / `Mod+[` / `Mod+]` | Adjust layout ratio, split axis, or Niri columns |
+| `Mod+-` / `Mod+=` / `Mod+\` / `Mod+[` / `Mod+]` / `Mod+R` / `Mod+Enter` / `Mod+0` | Adjust layout ratio, split axis/mode, promote to main, Niri presets/consume/expel, or reset |
+| `Mod+V` | Open clipboard history |
+| `Mod+Shift+W` / `Mod+Shift+B` / `Mod+Shift+P` | Slideshow wallpaper next / previous / pause (when active) |
 | `Mod+F` / `Mod+M` / `Mod+N` / `Mod+Q` | Fullscreen / maximize / minimize / close slot |
 | `Ctrl+Space` / `Ctrl+Shift+Space` | Toggle / cycle input method |
 | `BrightnessUp` / `BrightnessDown` / `Mod+B` | Adjust brightness / toggle night light |

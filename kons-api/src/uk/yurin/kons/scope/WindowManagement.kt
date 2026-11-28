@@ -41,4 +41,10 @@ interface WindowManagement {
     fun cycleLayout(step: Int)
     fun focusWindow(id: WindowId): Boolean
     fun closeWindow(id: WindowId): Boolean
+    /** Focuses the active workspace slot at zero-based [index]. */
+    fun focusSlot(index: Int): Boolean = false
+    /** Swaps two active workspace slots by their zero-based indices. */
+    fun swapSlots(indexA: Int, indexB: Int): Boolean = false
+    /** Moves the active workspace slot at [fromIndex] to [toIndex]. */
+    fun moveSlot(fromIndex: Int, toIndex: Int): Boolean = false
 }

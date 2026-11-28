@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -117,6 +118,7 @@ import uk.yurin.kons.scope.MediaSessionState
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
+import uk.yurin.kons.shell.ui.SingleChoiceSegmentedSelector
 import uk.yurin.kons.shell.ui.TileExpandButton
 import uk.yurin.kons.shell.ui.TooltipIconButton
 import uk.yurin.kons.shell.ui.keyboardScrollable
@@ -479,7 +481,6 @@ private fun MediaFullPanel(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerSwitcherRow(
     session: MediaSessionState,
@@ -487,24 +488,19 @@ private fun PlayerSwitcherRow(
     media: MediaControls,
 ) {
     if (session.players.size <= 1) return
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        session.players.forEach { candidate ->
-            FilterChip(
-                selected = candidate.busName == active.busName,
-                onClick = { media.selectPlayer(candidate.busName) },
-                label = {
-                    Text(
-                        candidate.identity.ifBlank { normalizePlayerToken(candidate.busName) },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-            )
-        }
+    val rowModifier = if (session.players.size > 4) {
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+    } else {
+        Modifier.fillMaxWidth()
     }
+    SingleChoiceSegmentedSelector(
+        options = session.players,
+        selected = session.players.firstOrNull { it.busName == active.busName },
+        onSelect = { candidate -> media.selectPlayer(candidate.busName) },
+        label = { candidate -> candidate.identity.ifBlank { normalizePlayerToken(candidate.busName) } },
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        modifier = rowModifier,
+    )
 }
 
 @Composable
@@ -1148,18 +1144,14 @@ internal fun MediaPreferenceControls(
         )
 
         SectionTitle("Word animation")
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            LyricsWordAnimationStyle.entries.forEach { style ->
-                FilterChip(
-                    selected = prefs.animationStyle == style,
-                    onClick = { preferences.update { it.copy(animationStyle = style) } },
-                    label = { Text(style.name) },
-                )
-            }
-        }
+        SingleChoiceSegmentedSelector(
+            options = LyricsWordAnimationStyle.entries,
+            selected = prefs.animationStyle,
+            onSelect = { style -> preferences.update { it.copy(animationStyle = style) } },
+            label = { it.name },
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),

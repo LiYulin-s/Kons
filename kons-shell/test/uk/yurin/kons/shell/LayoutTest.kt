@@ -7,14 +7,21 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import uk.yurin.kons.layout.Axis
 import uk.yurin.kons.layout.FocusTransition
+import uk.yurin.kons.shell.layout.BspMode
+import uk.yurin.kons.shell.layout.CenterFocusedColumn
 import uk.yurin.kons.shell.layout.Layout
+import uk.yurin.kons.shell.layout.MainOrientation
 import uk.yurin.kons.shell.layout.SplitAxis
+import uk.yurin.kons.shell.layout.adjustBspFocusedSplit
 import uk.yurin.kons.shell.layout.bspRects
+import uk.yurin.kons.shell.layout.cycleNiriFocusedColumnPreset
 import uk.yurin.kons.shell.layout.gridColumns
 import uk.yurin.kons.shell.layout.gridRects
 import uk.yurin.kons.shell.layout.gridRows
 import uk.yurin.kons.shell.layout.mainSubRects
 import uk.yurin.kons.shell.layout.niriColumnsPerScreen
+import uk.yurin.kons.shell.layout.niriConsumeIntoColumn
+import uk.yurin.kons.shell.layout.niriExpelFromColumn
 import uk.yurin.kons.shell.layout.niriRects
 import uk.yurin.kons.shell.workspace.Direction
 import uk.yurin.kons.shell.workspace.directionalNeighborIndex
@@ -49,12 +56,12 @@ class LayoutTest {
         assertEquals(FocusTransition.Directional(h, -1), Layout.Bsp(SplitAxis.Horizontal).move(3, 2))
         assertEquals(FocusTransition.Directional(v, 1), Layout.Bsp(SplitAxis.Horizontal).move(0, 3))
         // Grid 3×2 for five slots: row, column, or an ordered diagonal jump.
-        assertEquals(FocusTransition.Directional(h, 1), Layout.Grid.move(0, 2, count = 5))
-        assertEquals(FocusTransition.Directional(v, 1), Layout.Grid.move(1, 4, count = 5))
-        assertEquals(FocusTransition.Ordered(0, 4), Layout.Grid.move(0, 4, count = 5))
+        assertEquals(FocusTransition.Directional(h, 1), Layout.Grid().move(0, 2, count = 5))
+        assertEquals(FocusTransition.Directional(v, 1), Layout.Grid().move(1, 4, count = 5))
+        assertEquals(FocusTransition.Ordered(0, 4), Layout.Grid().move(0, 4, count = 5))
         assertEquals(FocusTransition.Directional(h, -1), Layout.Niri().move(3, 0))
-        assertEquals(FocusTransition.Instant, Layout.Grid.focusTransition(Layout.Grid, null, 1, 5))
-        assertEquals(FocusTransition.Instant, Layout.Grid.focusTransition(Layout.Grid, 0, 4, 2))
+        assertEquals(FocusTransition.Instant, Layout.Grid().focusTransition(Layout.Grid(), null, 1, 5))
+        assertEquals(FocusTransition.Instant, Layout.Grid().focusTransition(Layout.Grid(), 0, 4, 2))
     }
 
     @Test
@@ -141,6 +148,71 @@ class LayoutTest {
         assertEquals(0f, rects[3].left.value, 0.01f)
     }
 
+
+    @Test
+    fun mainSubSupportsMultiMasterAndAllFourOrientations() {
+        val multiMain = mainSubRects(4, Layout.MainSub(mainRatio = 0.6f, mainCount = 2), area, 10.dp)
+        assertEquals(4, multiMain.size)
+        // Two master panes stacked on left, two sub panes stacked on right.
+        assertRect(DpRect(0f.dp, 0f.dp, 594f.dp, 295f.dp), multiMain[0])
+        assertRect(DpRect(0f.dp, 305f.dp, 594f.dp, 600f.dp), multiMain[1])
+        assertRect(DpRect(604f.dp, 0f.dp, 1000f.dp, 295f.dp), multiMain[2])
+        assertRect(DpRect(604f.dp, 305f.dp, 1000f.dp, 600f.dp), multiMain[3])
+
+        val rightMain = mainSubRects(2, Layout.MainSub(mainRatio = 0.6f, orientation = MainOrientation.Right), area, 10.dp)
+        assertRect(DpRect(406f.dp, 0f.dp, 1000f.dp, 600f.dp), rightMain[0])
+        assertRect(DpRect(0f.dp, 0f.dp, 396f.dp, 600f.dp), rightMain[1])
+    }
+
+    @Test
+    fun bspSupportsDwindleSpiralAndPerNodeRatios() {
+        val dwindle = bspRects(4, Layout.Bsp(mode = BspMode.Dwindle), area, 10.dp)
+        assertEquals(4, dwindle.size)
+        // Slot 0 keeps full left half; slots 1..3 subdivide the right half recursively.
+        assertRect(DpRect(0f.dp, 0f.dp, 495f.dp, 600f.dp), dwindle[0])
+        assertRect(DpRect(505f.dp, 0f.dp, 1000f.dp, 295f.dp), dwindle[1])
+
+        val grown = adjustBspFocusedSplit(Layout.Bsp(mode = BspMode.Dwindle), focusedIndex = 0, count = 4, delta = 0.1f)
+        val grownRects = bspRects(4, grown, area, 10.dp)
+        assertEquals(594f, grownRects[0].right.value, 0.5f)
+    }
+
+    @Test
+    fun niriSupportsVerticalColumnStackingPresetsAndCenterFocused() {
+        val consumed = niriConsumeIntoColumn(Layout.Niri(), slotCount = 3, focusedIndex = 0)
+        assertEquals(listOf(2, 1), consumed.columnSizes)
+        val rects = niriRects(3, consumed, area, 10.dp)
+        // First two slots stack vertically in column 0; slot 2 sits in column 1.
+        assertEquals(rects[0].left, rects[1].left)
+        assertEquals(rects[0].right, rects[1].right)
+        assertEquals(295f, rects[0].bottom.value, 0.5f)
+        assertEquals(305f, rects[1].top.value, 0.5f)
+        assertEquals(505f, rects[2].left.value, 0.5f)
+        assertEquals(FocusTransition.Directional(Axis.Vertical, 1), consumed.focusTransition(consumed, 0, 1, 3))
+        assertEquals(FocusTransition.Directional(Axis.Horizontal, 1), consumed.focusTransition(consumed, 0, 2, 3))
+
+        val expelled = niriExpelFromColumn(consumed, slotCount = 3, colIdx = 0)
+        assertEquals(listOf(1, 1, 1), expelled.columnSizes)
+
+        val preset = cycleNiriFocusedColumnPreset(Layout.Niri(columnWidthFraction = 0.5f), slotCount = 2, focusedIndex = 0)
+        assertEquals(2f / 3f, preset.columnWidths[0] ?: 0f, 0.01f)
+
+        val centered = niriRects(
+            count = 3,
+            spec = Layout.Niri(columnWidthFraction = 0.5f, centerFocused = CenterFocusedColumn.Always, focusedIndex = 1),
+            area = area,
+            gap = 10.dp,
+        )
+        assertEquals(252.5f, centered[1].left.value, 0.5f)
+    }
+
+    @Test
+    fun gridSupportsFillLastRowAndFixedColumns() {
+        val stretched = gridRects(3, area, 10.dp, Layout.Grid(fixedColumns = 2, fillLastRow = true))
+        assertEquals(3, stretched.size)
+        // Slot 2 alone in the second row stretches across the entire viewport width.
+        assertRect(DpRect(0f.dp, 305f.dp, 1000f.dp, 600f.dp), stretched[2])
+    }
 
     private fun assertRect(expected: DpRect, actual: DpRect) {
         assertEquals(expected.left.value, actual.left.value, 0.01f, "left of $actual")

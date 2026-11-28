@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.jetbrains.skia.Canvas
 import uk.yurin.kons.capture.CaptureService
 import uk.yurin.kons.capture.LocalCaptureService
+import uk.yurin.kons.clipboard.CompositorClipboardPlatform
+import uk.yurin.kons.clipboard.LocalClipboardPlatform
 import uk.yurin.kons.input.InputDeviceConfig
 import uk.yurin.kons.input.SeatInputRouter
 import uk.yurin.kons.portal.platform.CompositorPortalPlatform
@@ -57,6 +59,7 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
     override val backend = WlrootsBackend(this)
     internal val lifecycle = CompositorLifecycle(backend)
     private val portalPlatform = CompositorPortalPlatform(this)
+    private val clipboardPlatform = CompositorClipboardPlatform(backend)
     internal var focusedWindow: NativeWindow? = null
         set(value) {
             if (field === value) return
@@ -169,6 +172,7 @@ internal class CompositorRuntime(content: @Composable () -> Unit) : WlrootsEvent
                     LocalKeyBindings provides keyBindings,
                     LocalPortalPlatform provides portalPlatform,
                     LocalCaptureService provides capture,
+                    LocalClipboardPlatform provides clipboardPlatform,
                     LocalInputMethodPlatform provides inputMethod,
                     LocalCompositorController provides controller,
                 ) {

@@ -497,17 +497,19 @@ class KeybindTest {
         assertTrue(world.press(Key.Backslash, meta = true))
         assertFalse((world.wm.layout as Layout.MainSub).horizontal)
 
-        // Switch to BSP: Mod+\ toggles splitFirst on BSP, not MainSub
+        // Switch to BSP: Mod+\ flips focused split node, Mod+Shift+\ toggles root splitFirst
         world.wm.selectLayout(LayoutKind.Bsp)
         assertEquals(SplitAxis.Vertical, (world.wm.layout as Layout.Bsp).splitFirst)
         assertTrue(world.press(Key.Backslash, meta = true))
+        assertTrue((world.wm.layout as Layout.Bsp).flippedNodes.isNotEmpty())
+        assertTrue(world.press(Key.Backslash, meta = true, shift = true))
         assertEquals(SplitAxis.Horizontal, (world.wm.layout as Layout.Bsp).splitFirst)
 
-        // Switch to Niri: Mod+= widens columnWidthFraction, Mod+] scrolls right
+        // Switch to Niri: Mod+= widens focused column width, Mod+] scrolls right
         world.wm.selectLayout(LayoutKind.Niri)
         assertEquals(0.5f, (world.wm.layout as Layout.Niri).columnWidthFraction, 0.001f)
         assertTrue(world.press(Key.Equals, meta = true))
-        assertEquals(0.55f, (world.wm.layout as Layout.Niri).columnWidthFraction, 0.001f)
+        assertEquals(0.55f, (world.wm.layout as Layout.Niri).columnWidths[0] ?: 0f, 0.001f)
         assertTrue(world.press(Key.RightBracket, meta = true))
         assertEquals(1, (world.wm.layout as Layout.Niri).firstVisible)
 

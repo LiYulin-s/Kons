@@ -1009,3 +1009,25 @@
 --include-constant LIBINPUT_CONFIG_DWT_ENABLED
 --include-constant LIBINPUT_CONFIG_MIDDLE_EMULATION_DISABLED
 --include-constant LIBINPUT_CONFIG_MIDDLE_EMULATION_ENABLED
+# Clipboard, data-control, and primary selection
+--include-struct pollfd
+--include-struct wlr_data_control_manager_v1
+--include-struct wlr_ext_data_control_manager_v1
+--include-struct wlr_primary_selection_source_impl
+--include-struct wlr_primary_selection_v1_device_manager
+--include-function pipe2
+--include-function poll
+--include-function free
+--include-function wlr_data_source_init
+--include-function wlr_data_source_send
+--include-function wlr_data_source_destroy
+--include-function wlr_data_control_manager_v1_create
+--include-function wlr_ext_data_control_manager_v1_create
+--include-function wlr_primary_selection_v1_device_manager_create
+--include-function wlr_seat_set_primary_selection
+--include-constant O_CLOEXEC
+--include-constant O_NONBLOCK
+--include-constant POLLIN
+--include-constant POLLOUT
+--include-constant POLLHUP
+--include-constant POLLERR

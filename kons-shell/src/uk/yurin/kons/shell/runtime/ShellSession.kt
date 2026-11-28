@@ -29,6 +29,8 @@ import uk.yurin.kons.apps.XdgDirs
 import uk.yurin.kons.apps.createAppIconLoader
 import uk.yurin.kons.capture.ScreenCaptureHost
 import uk.yurin.kons.capture.LocalCaptureService
+import uk.yurin.kons.clipboard.ClipboardHost
+import uk.yurin.kons.clipboard.LocalClipboardPlatform
 import uk.yurin.kons.display.DisplayEffectsHost
 import uk.yurin.kons.inputmethod.InputMethodHost
 import uk.yurin.kons.inputmethod.rememberInputMethodHost
@@ -99,6 +101,7 @@ internal class ShellSession(
     val lyrics: LyricsHost,
     val mediaArtwork: MediaArtworkLoader,
     val system: SystemControlsHost,
+    val clipboard: ClipboardHost,
     val lockScreen: LockScreenController,
     val launches: ShellLaunchCoordinator,
     val focus: ShellFocusController,
@@ -135,6 +138,7 @@ internal class ShellSession(
             lyrics,
             media,
             system,
+            clipboard,
             inputMethod,
             inputMethodPreferences,
             portal,
@@ -166,6 +170,11 @@ internal class ShellSession(
             }
             try {
                 system.awaitClosed()
+            } catch (error: Throwable) {
+                record(error)
+            }
+            try {
+                clipboard.awaitClosed()
             } catch (error: Throwable) {
                 record(error)
             }
@@ -214,10 +223,11 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
     val compositorController = LocalCompositorController.current
     val portalPlatform = LocalPortalPlatform.current
     val capture = LocalCaptureService.current
+    val clipboardPlatform = LocalClipboardPlatform.current
     val windows = LocalWindows.current.collectAsState()
     val scope = rememberCoroutineScope()
     val inputMethod = rememberInputMethodHost(scope)
-    val session = remember(wlroots, graphics, compositorController, windows, scope, portalPlatform, capture, inputMethod, startPortalEagerly) {
+    val session = remember(wlroots, graphics, compositorController, windows, scope, portalPlatform, capture, clipboardPlatform, inputMethod, startPortalEagerly) {
         val layoutRegistry = builtInLayoutRegistry()
         val wm = WindowManagerState(layoutRegistry = layoutRegistry)
         val persistenceScope = CoroutineScope(
@@ -264,6 +274,11 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
         val lyricsHost = LyricsHost(scope, mediaHost)
         val mediaArtwork = lyricsHost.createArtworkLoader()
         val systemHost = SystemControlsHost(scope)
+        val clipboardHost = ClipboardHost(
+            parentScope = scope,
+            platform = clipboardPlatform,
+            storageDir = dirs.dataHome.resolve("kons/clipboard"),
+        )
         val lockScreen = LockScreenController(
             scope = scope,
             onLockStateChanged = { locked ->
@@ -298,6 +313,7 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
             lyrics = lyricsHost,
             mediaArtwork = mediaArtwork,
             system = systemHost,
+            clipboard = clipboardHost,
             lockScreen = lockScreen,
             launches = launches,
             focus = ShellFocusController(wm, launches),
@@ -313,6 +329,7 @@ internal fun rememberShellSession(startPortalEagerly: Boolean = true): ShellSess
         session.media.start()
         session.lyrics.start()
         session.system.start()
+        session.clipboard.start()
         onDispose {
             session.close()
             // Keep the shutdown barrier registered until its asynchronous IO has drained.

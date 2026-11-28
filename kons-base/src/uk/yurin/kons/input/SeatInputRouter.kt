@@ -57,6 +57,7 @@ import uk.yurin.wlroots.ffm.generated.wlr_pointer_swipe_update_event
 import uk.yurin.wlroots.ffm.generated.wlr_seat
 import uk.yurin.wlroots.ffm.generated.wlr_seat_pointer_request_set_cursor_event
 import uk.yurin.wlroots.ffm.generated.wlr_seat_pointer_state
+import uk.yurin.wlroots.ffm.generated.wlr_seat_request_set_primary_selection_event
 import uk.yurin.wlroots.ffm.generated.wlr_seat_request_set_selection_event
 import uk.yurin.wlroots.ffm.generated.wlr_seat_request_start_drag_event
 import uk.yurin.wlroots.ffm.generated.wlr_touch_cancel_event
@@ -855,6 +856,7 @@ internal class SeatInputRouter(
         val events = wlr_seat.events(seatHandle)
         seatListeners.add(listener(wlr_seat.events.request_set_cursor(events)) { handleRequestSetCursor(it) })
         seatListeners.add(listener(wlr_seat.events.request_set_selection(events)) { handleRequestSetSelection(it) })
+        seatListeners.add(listener(wlr_seat.events.request_set_primary_selection(events)) { handleRequestSetPrimarySelection(it) })
         seatListeners.add(listener(wlr_seat.events.request_start_drag(events)) { handleRequestStartDrag(it) })
         seatListeners.add(listener(wlr_seat.events.start_drag(events)) { handleStartDrag(it) })
     }
@@ -1597,6 +1599,15 @@ internal class SeatInputRouter(
             seatHandle,
             wlr_seat_request_set_selection_event.source(event),
             wlr_seat_request_set_selection_event.serial(event),
+        )
+    }
+
+    private fun handleRequestSetPrimarySelection(event: MemorySegment) {
+        if (closed) return
+        C.wlr_seat_set_primary_selection(
+            seatHandle,
+            wlr_seat_request_set_primary_selection_event.source(event),
+            wlr_seat_request_set_primary_selection_event.serial(event),
         )
     }
 

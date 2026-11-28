@@ -23,6 +23,8 @@ interface ShellScope {
     val media: MediaControls
     /** Host system controls (network, Bluetooth, audio, battery & power). */
     val system: SystemControls
+    /** Session clipboard history and selection publishing controls. */
+    val clipboard: ClipboardControls
 }
 
 val LocalShellScope = staticCompositionLocalOf<ShellScope> {

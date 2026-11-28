@@ -191,14 +191,15 @@ val GradientStudioWallpaperSpec: WallpaperSpec<GradientStudioPreferences> = wall
 class GradientWallpaperPlugin : KonsPlugin {
     override val metadata: PluginMetadata = PluginMetadata(
         id = "uk.yurin.kons.extra.wallpapers",
-        name = "Gradient Studio Wallpaper",
-        version = "1.0.0",
-        description = "Procedural directional gradient wallpapers with Monet dynamic color seed.",
+        name = "Extra Wallpapers",
+        version = "1.1.0",
+        description = "Adds Gradient Studio procedural wallpapers and local folder Slideshow wallpaper with Monet accent extraction.",
         author = "Kons Extra",
         apiVersion = KONS_PLUGIN_API_VERSION,
     )
 
     override fun PluginContributionsBuilder.register(context: PluginContext) {
         wallpaper(GradientStudioWallpaperSpec)
+        wallpaper(SlideshowWallpaperSpec)
     }
 }

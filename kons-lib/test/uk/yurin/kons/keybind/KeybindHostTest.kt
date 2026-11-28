@@ -65,6 +65,7 @@ class KeybindHostTest {
         override val inputMethod: InputMethods get() = error("Host commands do not use input methods")
         override val media: MediaControls get() = error("Host commands do not use media")
         override val system: SystemControls get() = error("Host commands do not use system")
+        override val clipboard: uk.yurin.kons.scope.ClipboardControls get() = error("Host commands do not use clipboard")
     }
     private val dispatcher = KeybindDispatcher(commandScope) { handlers }
 

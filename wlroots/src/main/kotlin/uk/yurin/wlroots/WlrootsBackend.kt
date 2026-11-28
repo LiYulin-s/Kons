@@ -34,7 +34,9 @@ import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_cursor_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_cursor_destroy
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_cursor_shape_manager_v1_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_cursor_shape_v1_name
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_data_control_manager_v1_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_data_device_manager_create
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_ext_data_control_manager_v1_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_fractional_scale_manager_v1_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_idle_inhibit_v1_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_idle_notifier_v1_create
@@ -44,6 +46,7 @@ import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_output_layout_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_output_layout_destroy
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_output_layout_get_box
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_pointer_gestures_v1_create
+import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_primary_selection_v1_device_manager_create
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_renderer_autocreate
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_renderer_destroy
 import uk.yurin.wlroots.ffm.generated.WlrootsNative.wlr_renderer_init_wl_display
@@ -151,6 +154,7 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     private var nextToplevelId = 1L
     private var nextInputId = 1L
     private var seatValue: WlrootsSeat? = null
+    private var clipboardValue: WlrootsClipboard? = null
     private var textInputManagerValue: WlrootsTextInputManager? = null
     private var desktopProtocols: XdgDesktopProtocols? = null
     private var sessionLockValue: WlrootsSessionLock? = null
@@ -193,6 +197,9 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     val cursor: MemorySegment get() = cursorPtr
     val xcursorManager: MemorySegment get() = xcursorManagerPtr
     val seat: WlrootsSeat get() = checkNotNull(seatValue) { "Seat is not initialized" }
+    /** Backend-owned clipboard bridge; native operations require the owner thread. */
+    val clipboard: WlrootsClipboard
+        get() = checkNotNull(clipboardValue) { "Clipboard is not initialized or has been closed" }
     /** Backend-owned text-input-v3 manager; protocol events require the owner thread. */
     val textInputManager: WlrootsTextInputManager
         get() = checkNotNull(textInputManagerValue) { "Text input manager is not initialized or has been closed" }
@@ -278,6 +285,15 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
             check(!wlr_data_device_manager_create(displayPtr).isNullAddress()) {
                 "wlr_data_device_manager_create() failed"
             }
+            check(!wlr_ext_data_control_manager_v1_create(displayPtr, 1).isNullAddress()) {
+                "wlr_ext_data_control_manager_v1_create() failed"
+            }
+            check(!wlr_data_control_manager_v1_create(displayPtr).isNullAddress()) {
+                "wlr_data_control_manager_v1_create() failed"
+            }
+            check(!wlr_primary_selection_v1_device_manager_create(displayPtr).isNullAddress()) {
+                "wlr_primary_selection_v1_device_manager_create() failed"
+            }
             xdgShellPtr = wlr_xdg_shell_create(displayPtr, XDG_SHELL_VERSION).also {
                 check(!it.isNullAddress()) {
                     "wlr_xdg_shell_create() failed (version=$XDG_SHELL_VERSION)"
@@ -337,6 +353,7 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
                 check(!it.isNullAddress()) { "wlr_seat_create(display, \"seat0\") failed" }
             }
             seatValue = WlrootsSeat(this, seatPtr)
+            clipboardValue = WlrootsClipboard(this, seatPtr)
             textInputManagerValue = WlrootsTextInputManager(this)
             desktopProtocols = XdgDesktopProtocols(
                 backend = this,
@@ -512,6 +529,8 @@ public class WlrootsBackend(val events: WlrootsEvents = object : WlrootsEvents {
     private fun closeInternal() {
         stopRequested = true
         destroyClientsInternal()
+        clipboardValue?.close()
+        clipboardValue = null
         textInputManagerValue?.dispose()
         textInputManagerValue = null
         sessionLockValue?.close()

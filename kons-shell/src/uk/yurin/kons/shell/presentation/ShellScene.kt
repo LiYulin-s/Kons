@@ -26,6 +26,7 @@ import uk.yurin.kons.runtime.LocalCompositorController
 import uk.yurin.kons.scope.LocalShellScope
 import uk.yurin.kons.scope.ShellScope
 import uk.yurin.kons.shell.applets.audio.LocalAudioAllowOverdrive
+import uk.yurin.kons.shell.applets.clipboard.ClipboardApplet
 import uk.yurin.kons.shell.applets.clock.ClockCalendarApplet
 import uk.yurin.kons.shell.applets.media.LocalLyricsHost
 import uk.yurin.kons.shell.applets.media.LocalMediaArtworkLoader
@@ -81,8 +82,10 @@ internal fun ShellScene(
     val oskMode = session.inputMethodPreferences.value.oskMode
     val mediaPrefs = session.applets.preferences(MediaApplet).value
     val clockPrefs = session.applets.preferences(ClockCalendarApplet).value
+    val clipboardPrefs = session.applets.preferences(ClipboardApplet).value
     LaunchedEffect(inputMethod, oskMode) { inputMethod.setMode(oskMode) }
     LaunchedEffect(session.lyrics, mediaPrefs) { session.lyrics.updateConfig(mediaPrefs.toHostConfig()) }
+    LaunchedEffect(session.clipboard, clipboardPrefs) { session.clipboard.updateConfig(clipboardPrefs.toHostConfig()) }
     CompositionLocalProvider(
         LocalShellScope provides scope,
         LocalShellInputMethod provides inputMethod,

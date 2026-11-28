@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import uk.yurin.kons.shell.inputmethod.imePresentation
 import uk.yurin.kons.shell.workspace.SlotId
 import uk.yurin.kons.shell.interaction.shellInputGate
@@ -36,6 +37,7 @@ internal fun SlotSurface(
         focused = focused,
         fullscreen = fullscreen,
         modifier = Modifier
+            .zIndex(if (focused) 1f else 0f)
             .shellInputGate(visible)
             .animatePlacement(enabled = animatePositions, resetKey = workspaceId)
             .slotAppearance(appearance, id, workspaceId, visible)

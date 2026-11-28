@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -525,6 +526,7 @@ private fun KeyPicker(selected: BindingKey, enabled: Boolean, inline: Boolean, o
         )
         if (inline) {
             if (open) FlowRow(
+                modifier = Modifier.selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -534,7 +536,7 @@ private fun KeyPicker(selected: BindingKey, enabled: Boolean, inline: Boolean, o
                         onClick = { onPick(key); open = false },
                         label = { Text(key.toKeycap().spokenLabel) },
                         enabled = enabled,
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton },
                     )
                 }
             }

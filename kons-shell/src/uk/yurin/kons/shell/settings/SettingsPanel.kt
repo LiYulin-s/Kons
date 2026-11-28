@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -133,6 +134,8 @@ import uk.yurin.kons.wallpaper.WallpaperHost
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.SettingSwitch
 import uk.yurin.kons.shell.ui.ShellIcon
+import uk.yurin.kons.shell.ui.SingleChoiceRadioList
+import uk.yurin.kons.shell.ui.SingleChoiceSegmentedSelector
 import uk.yurin.kons.shell.ui.TooltipIconButton
 import uk.yurin.kons.shell.ui.TooltipIconToggleButton
 import uk.yurin.kons.shell.ui.keyboardScrollable
@@ -1005,38 +1008,13 @@ private fun ProviderSelectorList(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier.selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        items.forEach { (id, label) ->
-            val selected = id == selectedId
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 44.dp)
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                    )
-                    .selectable(
-                        selected = selected,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(id) },
-                    )
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = selected, onClick = null)
-                Text(
-                    label,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-    }
+    SingleChoiceRadioList(
+        options = items,
+        selected = items.firstOrNull { it.first == selectedId },
+        onSelect = { onSelect(it.first) },
+        label = { it.second },
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -1376,26 +1354,20 @@ private fun AppletPlacementRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PaletteStyleSelector(
     selected: PaletteStyle,
     onSelect: (PaletteStyle) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth().selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        PaletteStyles.forEach { style ->
-            FilterChip(
-                selected = selected == style,
-                onClick = { onSelect(style) },
-                label = { Text(formatPaletteStyleName(style)) },
-            )
-        }
-    }
+    SingleChoiceSegmentedSelector(
+        options = PaletteStyles,
+        selected = selected,
+        onSelect = onSelect,
+        label = ::formatPaletteStyleName,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        modifier = modifier.fillMaxWidth(),
+    )
 }
 
 /** Material You grouped container card used across Settings. */

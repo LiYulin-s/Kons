@@ -687,5 +687,6 @@ class AppletHostTest {
         override val inputMethod: InputMethods get() = error("Input methods are not used by this fixture")
         override val media: uk.yurin.kons.scope.MediaControls get() = error("Media is not used by this fixture")
         override val system: uk.yurin.kons.scope.SystemControls get() = error("System is not used by this fixture")
+        override val clipboard: uk.yurin.kons.scope.ClipboardControls get() = error("Clipboard is not used by this fixture")
     }
 }

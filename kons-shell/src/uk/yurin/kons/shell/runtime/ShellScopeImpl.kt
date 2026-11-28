@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import uk.yurin.kons.inputmethod.InputMethodErrorCode
 import uk.yurin.kons.inputmethod.InputMethodResult
 import uk.yurin.kons.scope.Applications
+import uk.yurin.kons.scope.ClipboardControls
 import uk.yurin.kons.scope.DisplayEffects
 import uk.yurin.kons.scope.InputMethodCatalog
 import uk.yurin.kons.scope.InputMethodSessionState
@@ -40,6 +41,7 @@ internal class ShellScopeImpl(
     override val inputMethod: InputMethods,
     override val media: MediaControls,
     override val system: SystemControls,
+    override val clipboard: ClipboardControls,
 ) : ShellScope
 
 @Composable
@@ -57,11 +59,21 @@ internal fun rememberShellScope(
         notifications = session.notifications,
         screenCapture = session.screenCapture,
         displayEffects = session.displayEffects,
-        chrome = ShellChromeImpl(actions::toggleLauncher, navigation::closePanels),
+        chrome = ShellChromeImpl(
+            onToggleLauncher = actions::toggleLauncher,
+            onClosePanels = navigation::closePanels,
+            onToggleAppletPopover = { appletId ->
+                val spec = session.applets.topbarApplets.firstOrNull { it.id == appletId }
+                if (spec != null) {
+                    navigation.selectTopbarApplet(if (navigation.selectedTopbarApplet == spec) null else spec)
+                }
+            },
+        ),
         shortcuts = keybinds.host,
         inputMethod = SessionInputMethodControls(session, inputMethod),
         media = session.media,
         system = session.system,
+        clipboard = session.clipboard,
     )
 }
 

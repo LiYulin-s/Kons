@@ -470,16 +470,18 @@ class UxOverhaulTest {
             assertEquals(WorkspaceId(2), wm.activeWorkspaceId)
             assertFalse(expanded, "Space on workspace indicator activates and closes expanded sheet")
 
-            // Switching to Grid layout removes empty parameter hole: Window gap slider sits centered cleanly.
+            // Switching to Grid layout shows full Grid parameter controls alongside Window gap inside the sheet.
             wm.selectLayout(LayoutKind.Grid)
             expanded = true
             repeat(30) { scene.frame() }
             val gapSlider = requireNotNull(findDescription(scene.root(), "Window gap")).boundsInRoot
             val sheet = requireNotNull(findTag(scene.root(), "topbar-surface")).boundsInRoot
             assertTrue(
-                abs(gapSlider.center.x - sheet.center.x) < 40f,
-                "Window gap centers near sheet midpoint when Grid has no parameters: slider=${gapSlider.center} sheet=${sheet.center}",
+                gapSlider.left >= sheet.left && gapSlider.right <= sheet.right,
+                "Window gap stays inside expanded sheet alongside Grid parameters: slider=$gapSlider sheet=$sheet",
             )
+            assertNotNull(findText(scene.root(), "Auto"), "Grid configurator exposes Auto column mode")
+            assertNotNull(findText(scene.root(), "Fill"), "Grid configurator exposes Fill last row toggle")
             // Inline keyboard cheat-sheet footer must be absent from expanded TopBar.
             assertTrue(
                 findAll(scene.root()) {

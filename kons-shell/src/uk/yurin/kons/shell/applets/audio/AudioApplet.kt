@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -53,6 +54,8 @@ import uk.yurin.kons.scope.AudioDeviceFormFactor
 import uk.yurin.kons.scope.AudioDeviceSummary
 import uk.yurin.kons.scope.AudioState
 import uk.yurin.kons.shell.ui.QuickSliderTile
+import uk.yurin.kons.shell.ui.SingleChoiceRadioList
+import uk.yurin.kons.shell.ui.SingleChoiceSegmentedSelector
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.ShellIcon
 import uk.yurin.kons.shell.ui.TooltipIconButton
@@ -258,23 +261,23 @@ private fun AudioFullPanel(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            card.profiles.filter { it.available }.forEach { profile ->
-                                FilterChip(
-                                    selected = card.activeProfileIndex == profile.index,
-                                    onClick = { onAction { controls.setCardProfile(card.id, profile.index) } },
-                                    label = {
-                                        Text(
-                                            text = shortProfileLabel(profile.name, profile.description),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                )
-                            }
+                        val availableProfiles = card.profiles.filter { it.available }
+                        if (availableProfiles.size <= 3) {
+                            SingleChoiceSegmentedSelector(
+                                options = availableProfiles,
+                                selected = availableProfiles.firstOrNull { it.index == card.activeProfileIndex },
+                                onSelect = { profile -> onAction { controls.setCardProfile(card.id, profile.index) } },
+                                label = { profile -> shortProfileLabel(profile.name, profile.description) },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            SingleChoiceRadioList(
+                                options = availableProfiles,
+                                selected = availableProfiles.firstOrNull { it.index == card.activeProfileIndex },
+                                onSelect = { profile -> onAction { controls.setCardProfile(card.id, profile.index) } },
+                                label = { profile -> shortProfileLabel(profile.name, profile.description) },
+                            )
                         }
                     }
                 }

@@ -50,6 +50,9 @@ data class ActiveLayout<S>(
     fun focusTransition(fromIndex: Int?, toIndex: Int, count: Int): FocusTransition =
         spec.focusTransition(state, fromIndex, toIndex, count)
 
+    fun focusNeighbor(fromIndex: Int, direction: LayoutDirection, count: Int): Int? =
+        spec.focusNeighbor(state, fromIndex, direction, count)
+
     fun suggestedSlotRects(count: Int, area: DpSize, gap: Dp): List<DpRect> =
         spec.suggestedSlotRects(state, count, area, gap)
 

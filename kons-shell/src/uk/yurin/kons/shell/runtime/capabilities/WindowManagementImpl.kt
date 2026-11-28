@@ -65,6 +65,12 @@ internal class WindowManagementImpl(
 
     override fun closeWindow(id: WindowId): Boolean = liveWindow(id)?.requestClose() ?: false
 
+    override fun focusSlot(index: Int): Boolean = state.focusSlotAtIndex(index)
+
+    override fun swapSlots(indexA: Int, indexB: Int): Boolean = state.swapSlotsAtIndices(indexA, indexB)
+
+    override fun moveSlot(fromIndex: Int, toIndex: Int): Boolean = state.moveSlotAtIndices(fromIndex, toIndex)
+
     private fun liveWindow(id: WindowId): WindowSlot? =
         windowsProvider().firstOrNull { it.id == id && it.isAlive && it.isMapped }
 }

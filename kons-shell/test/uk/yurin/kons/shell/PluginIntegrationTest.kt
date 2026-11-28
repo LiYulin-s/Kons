@@ -135,6 +135,7 @@ class PluginIntegrationTest {
             assertTrue(layoutRegistry.contains("extra.centered-master"))
             assertTrue(launcherHost.launchers.any { it.id == "extra.compact-launcher" })
             assertTrue(wallpaperHost.wallpapers.any { it.id == "extra.gradient" })
+            assertTrue(wallpaperHost.wallpapers.any { it.id == "extra.slideshow" })
             assertTrue(keybinds.host.entries.any { it.id == "extra.launcher.reset_gap" })
 
             // Select plugin layout, launcher, and wallpaper; dispatch standalone plugin keybind.
@@ -142,6 +143,8 @@ class PluginIntegrationTest {
             assertEquals("extra.monocle", wm.activeLayout.id)
             launcherHost.select("extra.compact-launcher")
             assertEquals("extra.compact-launcher", launcherHost.activeId)
+            wallpaperHost.select("extra.slideshow")
+            assertEquals("extra.slideshow", wallpaperHost.activeId)
             wallpaperHost.select("extra.gradient")
             assertEquals("extra.gradient", wallpaperHost.activeId)
 

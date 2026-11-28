@@ -41,9 +41,9 @@ tasks.jar {
     manifest {
         attributes(
             "Kons-Plugin-Id" to "uk.yurin.kons.extra.wallpapers",
-            "Kons-Plugin-Name" to "Gradient Studio Wallpaper",
-            "Kons-Plugin-Version" to "1.0.0",
-            "Kons-Plugin-Description" to "Procedural directional gradient wallpapers with Monet dynamic color seed.",
+            "Kons-Plugin-Name" to "Extra Wallpapers",
+            "Kons-Plugin-Version" to "1.1.0",
+            "Kons-Plugin-Description" to "Adds Gradient Studio procedural wallpapers and local folder Slideshow wallpaper with Monet accent extraction.",
             "Kons-Plugin-Author" to "Kons Extra",
             "Kons-Plugin-Api-Version" to "1",
         )

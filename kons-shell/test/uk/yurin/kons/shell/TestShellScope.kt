@@ -29,6 +29,10 @@ import uk.yurin.kons.scope.AudioControls
 import uk.yurin.kons.scope.AudioState
 import uk.yurin.kons.scope.BluetoothControls
 import uk.yurin.kons.scope.BluetoothState
+import uk.yurin.kons.scope.ClipboardControls
+import uk.yurin.kons.scope.ClipboardItem
+import uk.yurin.kons.scope.ClipboardItemKind
+import uk.yurin.kons.scope.ClipboardState
 import uk.yurin.kons.scope.InputMethods
 import uk.yurin.kons.scope.LocalShellScope
 import uk.yurin.kons.scope.MediaControls
@@ -76,6 +80,8 @@ internal class TestShellScope(
     override val inputMethod: InputMethods = TestInputMethodControls(),
     override val media: MediaControls = TestMediaControls(),
     override val system: SystemControls = TestSystemControls(),
+    override val clipboard: ClipboardControls = TestClipboardControls(),
+    onToggleAppletPopover: (String) -> Unit = {},
 ) : ShellScope {
     override val wm = WindowManagementImpl(wm, windowsProvider, onClosePanels)
     override val applications = TestApplications(
@@ -84,6 +90,7 @@ internal class TestShellScope(
     override val chrome = object : ShellChrome {
         override fun toggleLauncher() = onToggleLauncher()
         override fun closePanels() = onClosePanels()
+        override fun toggleAppletPopover(appletId: String) = onToggleAppletPopover(appletId)
     }
 }
 
@@ -370,3 +377,77 @@ internal class TestSystemControls(
     override val audio: TestAudioControls = TestAudioControls(),
     override val power: TestPowerControls = TestPowerControls(),
 ) : SystemControls
+
+internal open class TestClipboardControls(
+    initialState: ClipboardState = ClipboardState(),
+) : ClipboardControls {
+    val mutableState = MutableStateFlow(initialState)
+    override val state: StateFlow<ClipboardState> = mutableState.asStateFlow()
+    val thumbnails = mutableMapOf<Long, ImageBitmap>()
+    val actions = mutableListOf<String>()
+    private var nextId = (initialState.items.maxOfOrNull { it.id } ?: 0L) + 1L
+
+    override fun select(id: Long): Boolean {
+        if (mutableState.value.items.none { it.id == id }) return false
+        actions += "select:$id"
+        mutableState.value = mutableState.value.copy(activeItemId = id)
+        return true
+    }
+
+    override fun copyText(text: String) {
+        actions += "copyText:$text"
+        val item = ClipboardItem(
+            id = nextId++,
+            kind = ClipboardItemKind.Text,
+            mimeType = "text/plain;charset=utf-8",
+            textPreview = text,
+            byteSize = text.toByteArray().size,
+            timestampMillis = nextId * 1000L,
+        )
+        mutableState.value = mutableState.value.copy(
+            items = listOf(item) + mutableState.value.items,
+            activeItemId = item.id,
+        )
+    }
+
+    override fun togglePin(id: Long) {
+        actions += "togglePin:$id"
+        mutableState.value = mutableState.value.copy(
+            items = mutableState.value.items.map {
+                if (it.id == id) it.copy(pinned = !it.pinned) else it
+            }.sortedByDescending { it.pinned },
+        )
+    }
+
+    override fun remove(id: Long) {
+        actions += "remove:$id"
+        thumbnails.remove(id)
+        mutableState.value = mutableState.value.copy(
+            items = mutableState.value.items.filterNot { it.id == id },
+            activeItemId = mutableState.value.activeItemId?.takeIf { it != id },
+        )
+    }
+
+    override fun clearUnpinned() {
+        actions += "clearUnpinned"
+        val kept = mutableState.value.items.filter { it.pinned }
+        val keptIds = kept.mapTo(HashSet()) { it.id }
+        mutableState.value = mutableState.value.copy(
+            items = kept,
+            activeItemId = mutableState.value.activeItemId?.takeIf { it in keptIds },
+        )
+    }
+
+    override fun clearAll() {
+        actions += "clearAll"
+        thumbnails.clear()
+        mutableState.value = mutableState.value.copy(items = emptyList(), activeItemId = null)
+    }
+
+    override fun setPaused(paused: Boolean) {
+        actions += "setPaused:$paused"
+        mutableState.value = mutableState.value.copy(paused = paused)
+    }
+
+    override fun thumbnail(id: Long): ImageBitmap? = thumbnails[id]
+}

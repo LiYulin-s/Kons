@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,6 +80,7 @@ import uk.yurin.kons.shell.lock.LocalLockSession
 import uk.yurin.kons.shell.ui.QuickControlTile
 import uk.yurin.kons.shell.ui.SectionTitle
 import uk.yurin.kons.shell.ui.ShellIcon
+import uk.yurin.kons.shell.ui.SingleChoiceSegmentedSelector
 import uk.yurin.kons.shell.ui.keyboardScrollable
 
 internal val LocalShellExit = staticCompositionLocalOf<(() -> Unit)?> { null }
@@ -285,19 +287,15 @@ private fun PowerFullPanel(
 
         if (state.available && state.availableProfiles.isNotEmpty()) {
             SectionTitle("Power mode")
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                state.availableProfiles.forEach { profile ->
-                    FilterChip(
-                        selected = state.activeProfile == profile,
-                        onClick = { onAction { controls.setPowerProfile(profile).also { actionError = it } } },
-                        leadingIcon = { ShellIcon(profileIcon(profile), null, Modifier.size(16.dp)) },
-                        label = { Text(formatProfileName(profile)) },
-                    )
-                }
-            }
+            SingleChoiceSegmentedSelector(
+                options = state.availableProfiles,
+                selected = state.activeProfile,
+                onSelect = { profile -> onAction { controls.setPowerProfile(profile).also { actionError = it } } },
+                label = ::formatProfileName,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                icon = { profile -> ShellIcon(profileIcon(profile), null, Modifier.size(16.dp)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         val err = actionError ?: state.errorMessage.takeIf { !state.available && it != null }

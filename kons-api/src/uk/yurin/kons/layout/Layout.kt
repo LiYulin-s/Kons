@@ -23,6 +23,9 @@ import uk.yurin.kons.scope.ShellScope
 /** Screen axis of a focus migration. */
 enum class Axis { Horizontal, Vertical }
 
+/** Cardinal navigation direction passed to [LayoutSpec.focusNeighbor]. */
+enum class LayoutDirection { Left, Right, Up, Down }
+
 /**
  * How focus travels between two slots of one layout, as the layout itself
  * describes it. [Directional.direction] is +1 for right/down and -1 for left/up.
@@ -65,6 +68,7 @@ class LayoutSpec<S> internal constructor(
     val respectWindowHintsInTiledSlot: Boolean,
     private val keybindBinding: (LayoutStateController<S>) -> List<KeybindSpec>,
     private val transitionBlock: (state: S, fromIndex: Int?, toIndex: Int, count: Int) -> FocusTransition,
+    private val focusNeighborBlock: ((state: S, fromIndex: Int, direction: LayoutDirection, count: Int) -> Int?)?,
     private val suggestedBlock: (state: S, count: Int, area: DpSize, gap: Dp) -> List<DpRect>,
     private val planBlock: (
         state: S,
@@ -80,6 +84,13 @@ class LayoutSpec<S> internal constructor(
     /** Describes the focus migration from [fromIndex] to [toIndex] over [count] slots. */
     fun focusTransition(state: S, fromIndex: Int?, toIndex: Int, count: Int): FocusTransition =
         transitionBlock(state, fromIndex, toIndex, count)
+
+    /**
+     * Optional layout-specific neighbor lookup for cardinal focus movement.
+     * Returning null delegates to the host's geometric neighbor resolver.
+     */
+    fun focusNeighbor(state: S, fromIndex: Int, direction: LayoutDirection, count: Int): Int? =
+        focusNeighborBlock?.invoke(state, fromIndex, direction, count)
 
     /** The layout's own geometry suggestion per slot, before intrinsic expansion. */
     fun suggestedSlotRects(
@@ -122,6 +133,7 @@ class LayoutBuilder<S> internal constructor(
     private var scrollProgressBlock: (LayoutGeometryContext.(S) -> ScrollStripProgress?)? = null
     var respectWindowHintsInTiledSlot: Boolean = false
     private var transitionBlock: ((S, Int?, Int, Int) -> FocusTransition)? = null
+    private var focusNeighborBlock: ((S, Int, LayoutDirection, Int) -> Int?)? = null
     private var suggestedBlock: ((S, Int, DpSize, Dp) -> List<DpRect>)? = null
     private var planBlock: ((S, List<IntrinsicMeasurable>, DpSize, Dp, Density) -> SlotPlan)? = null
     private var configuratorBlock: @Composable ShellScope.(S, (S) -> Unit, Modifier) -> Unit = { _, _, _ -> }
@@ -152,6 +164,11 @@ class LayoutBuilder<S> internal constructor(
 
     fun focusTransition(block: (state: S, fromIndex: Int?, toIndex: Int, count: Int) -> FocusTransition) {
         transitionBlock = block
+    }
+
+    /** Optional override for cardinal focus navigation (useful for overlapping layouts like Monocle). */
+    fun focusNeighbor(block: (state: S, fromIndex: Int, direction: LayoutDirection, count: Int) -> Int?) {
+        focusNeighborBlock = block
     }
 
     fun suggestedSlotRects(block: (state: S, count: Int, area: DpSize, gap: Dp) -> List<DpRect>) {
@@ -195,6 +212,7 @@ class LayoutBuilder<S> internal constructor(
             respectWindowHintsInTiledSlot = respectWindowHintsInTiledSlot,
             keybindBinding = keybindBindings.build(),
             transitionBlock = transition,
+            focusNeighborBlock = focusNeighborBlock,
             suggestedBlock = suggested,
             planBlock = plan,
             configuratorRenderer = configuratorBlock,

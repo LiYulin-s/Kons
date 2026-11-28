@@ -13,6 +13,7 @@ import kotlin.math.abs
 import uk.yurin.kons.layout.ActiveLayout
 import uk.yurin.kons.layout.FocusTransition
 import uk.yurin.kons.applet.AppletSpec
+import uk.yurin.kons.layout.LayoutDirection
 import uk.yurin.kons.layout.LayoutGeometryContext
 import uk.yurin.kons.layout.LayoutRegistry
 import uk.yurin.kons.layout.createDefaultActiveLayout
@@ -496,8 +497,66 @@ internal class WindowManagerState(
         val slots = activeSlots()
         if (slots.isEmpty() || hasSpecialSlot(slots)) return false
         val from = focusedSlot?.let(slots::indexOf)?.takeIf { it >= 0 }
-        val target = if (from == null) 0 else directionalNeighborIndex(slotRects(slots), from, direction) ?: return false
+        val target = if (from == null) {
+            0
+        } else {
+            val layoutDir = when (direction) {
+                Direction.Left -> LayoutDirection.Left
+                Direction.Right -> LayoutDirection.Right
+                Direction.Up -> LayoutDirection.Up
+                Direction.Down -> LayoutDirection.Down
+            }
+            activeLayout.focusNeighbor(from, layoutDir, slots.size)?.takeIf { it in slots.indices && it != from }
+                ?: directionalNeighborIndex(slotRects(slots), from, direction)
+                ?: return false
+        }
         focusSlot(slots[target])
+        return true
+    }
+
+    fun focusSlotAtIndex(index: Int): Boolean {
+        val slots = activeSlots()
+        val id = slots.getOrNull(index) ?: return false
+        focusSlot(id)
+        return true
+    }
+
+    fun swapSlotsAtIndices(indexA: Int, indexB: Int): Boolean {
+        val slots = activeSlots()
+        val a = slots.getOrNull(indexA) ?: return false
+        val b = slots.getOrNull(indexB) ?: return false
+        if (a == b) return false
+        val swapped = swapSlots(a, b)
+        if (swapped) {
+            val focusedIdx = focusedSlot?.let { activeSlots().indexOf(it) }?.takeIf { it >= 0 }
+            if (focusedIdx != null) {
+                val active = activeWorkspace()
+                val updated = active.activeLayout.onFocusSlot(layoutGeometryContext(), focusedIdx)
+                if (updated != active.activeLayout) setActiveLayout(updated)
+            }
+        }
+        return swapped
+    }
+
+    fun moveSlotAtIndices(fromIndex: Int, toIndex: Int): Boolean {
+        val slots = activeSlots()
+        val fromId = slots.getOrNull(fromIndex) ?: return false
+        val toId = slots.getOrNull(toIndex) ?: return false
+        if (fromId == toId) return false
+        val workspace = activeWorkspace()
+        val rawFrom = workspace.slots.indexOfFirst { it.id == fromId }
+        val rawTo = workspace.slots.indexOfFirst { it.id == toId }
+        if (rawFrom < 0 || rawTo < 0 || rawFrom == rawTo) return false
+        val reordered = workspace.slots.toMutableList()
+        val moved = reordered.removeAt(rawFrom)
+        reordered.add(rawTo, moved)
+        replaceWorkspace(workspace.copy(slots = reordered))
+        val focusedIdx = focusedSlot?.let { activeSlots().indexOf(it) }?.takeIf { it >= 0 }
+        if (focusedIdx != null) {
+            val active = activeWorkspace()
+            val updated = active.activeLayout.onFocusSlot(layoutGeometryContext(), focusedIdx)
+            if (updated != active.activeLayout) setActiveLayout(updated)
+        }
         return true
     }
 
